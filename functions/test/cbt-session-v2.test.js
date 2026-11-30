@@ -463,7 +463,7 @@ test('Answer-key apply updates the private key and matching submitted attempts, 
 });
 
 test('Answer-key apply rejects a preview when the answer key changes after preview', async () => {
-  await createSubmittedMixedAttempt();
+  const submitted = await createSubmittedMixedAttempt();
   const preview = await functions.adminPreviewExamAnswerKeyCorrection(adminRequest({
     examId: 'exam-phase3',
     reason: 'Correct the published single answer',
@@ -482,7 +482,7 @@ test('Answer-key apply rejects a preview when the answer key changes after previ
   );
 
   assert.equal(store.get('examAnswerKeys/exam-phase3').questions[0].correctIndex, 3);
-  assert.equal(store.get('examAttempts/' + [...store.keys()].find(path => path.startsWith('examAttempts/')).split('/')[1]).score, 12);
+  assert.equal(store.get('examAttempts/' + submitted.attemptId).score, 12);
   assert.equal([...store.keys()].some(path => path.startsWith('examAnswerKeyAuditLogs/')), false);
 });
 
