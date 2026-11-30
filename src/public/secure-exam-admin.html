@@ -1130,8 +1130,17 @@ $("applyAnswerKeyCorrection").addEventListener("click", async () => {
 
 function answerKeyAuditValue(value, type) {
     if (type === "single") return "Correct option: " + (Number.isInteger(value?.correctIndex) ? String.fromCharCode(65 + value.correctIndex) : "—");
-    if (type === "multiple") return "Correct options: " + ((value?.correctIndices || []).map(index => String.fromCharCode(65 + index)).join(", ") || "—");
-    return "Correct answer: " + (value?.correctAnswer ?? "—") + " · Tolerance: ±" + (value?.tolerance ?? "—");
+    if (type === "multiple") {
+        const parts = [];
+        if (Array.isArray(value?.correctIndices)) parts.push("Correct options: " + value.correctIndices.map(index => String.fromCharCode(65 + index)).join(", "));
+        if (value?.maxMarks !== undefined) parts.push("Maximum marks: " + value.maxMarks);
+        if (value?.markingRules !== undefined) parts.push("16-combination marking table updated");
+        return parts.join(" · ") || "Multiple-correct marking details updated";
+    }
+    const parts = [];
+    if (value?.correctAnswer !== undefined) parts.push("Correct answer: " + value.correctAnswer);
+    if (value?.tolerance !== undefined) parts.push("Tolerance: ±" + value.tolerance);
+    return parts.join(" · ") || "Numerical answer details updated";
 }
 
 async function openAttemptAudit(attempt) {
