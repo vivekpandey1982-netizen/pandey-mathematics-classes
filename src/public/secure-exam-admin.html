@@ -194,6 +194,55 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
 
 @media(max-width:600px){.answer-key-dialog-inner{padding:14px}.answer-key-field{grid-template-columns:1fr}}
 
+
+/* Mobile answer-key correction: use one dialog scroller so question prompts
+   cannot be separated from their answer controls by a short nested viewport. */
+@media(max-width:600px){
+    .answer-key-dialog{
+        width:calc(100% - 16px);
+        height:calc(100vh - 20px);
+        max-height:calc(100vh - 20px);
+        margin:auto;
+        overflow:hidden;
+    }
+    @supports (height:100dvh){
+        .answer-key-dialog{
+            height:calc(100dvh - 20px);
+            max-height:calc(100dvh - 20px);
+        }
+    }
+    .answer-key-dialog-inner{
+        height:100%;
+        max-height:none;
+        min-height:0;
+        padding:14px 14px calc(10px + env(safe-area-inset-bottom));
+        overflow-y:auto;
+        overscroll-behavior:contain;
+        -webkit-overflow-scrolling:touch;
+    }
+    .answer-key-question-list{
+        overflow:visible;
+        min-height:0;
+        max-height:none;
+        padding:2px 2px 4px;
+    }
+    .answer-key-question{
+        scroll-margin-top:12px;
+    }
+    .answer-key-dialog-actions{
+        position:sticky;
+        bottom:0;
+        z-index:2;
+        margin-top:6px;
+        padding:10px 0 calc(8px + env(safe-area-inset-bottom));
+        background:#fff;
+        border-top:1px solid var(--border);
+    }
+    .answer-key-dialog-actions button{
+        margin:0;
+    }
+}
+
 </style>
 </head>
 <body>
