@@ -12,11 +12,13 @@ const ui = {
   title: $("examTitle"), student: $("studentMeta"), timer: $("examTimer"), save: $("saveStatus"), network: $("networkStatus"),
   tabs: $("subjectTabs"), instruction: $("questionInstruction"), question: $("questionScroll"), palette: $("questionPalette"),
   summary: $("paletteSummary"), candidate: $("candidateCard"),
-  instructionsButton: $("viewInstructions"), instructionsDialog: $("instructionsDialog"), instructionsText: $("instructionsText"), closeInstructions: $("closeInstructions")
+  instructionsButton: $("viewInstructions"), instructionsDialog: $("instructionsDialog"), instructionsText: $("instructionsText"), closeInstructions: $("closeInstructions"),
+  tabWarningDialog: $("tabSwitchWarningDialog"), tabWarningTitle: $("tabSwitchWarningTitle"),
+  tabWarningMessage: $("tabSwitchWarningMessage"), tabWarningAcknowledge: $("acknowledgeTabSwitchWarning")
 };
 let student = null, exam = null, timerHandle = null, saveHandle = null, mutationVersion = 0;
 let saveInFlight = false, saveQueued = false, submitting = false, submitted = false, deadlineReached = false, revisionConflict = false;
-let tabSwitchCount = 0, pendingKey = "", visibilityAttached = false, initializedUid = "";
+let tabSwitchCount = 0, pendingKey = "", tabWarningKey = "", lastAcknowledgedTabSwitchCount = 0, visibilityAttached = false, initializedUid = "";
 const errorText = error => error?.message || error?.details || "An unexpected error occurred.";
 const isBoolArray = (value,n) => Array.isArray(value) && value.length===n && value.every(v=>typeof v==="boolean");
 const isAnswerArray = (value,n) => Array.isArray(value) && value.length===n && value.every(v=>Number.isInteger(v)&&v>=-1&&v<=3);
@@ -52,7 +54,7 @@ function snapshot() {
 }
 function cachePending() {
   try {
-    sessionStorage.setItem(pendingKey, JSON.stringify({dirty:true,baseRevision:exam.progressRevision,answers:exam.answers,responses:exam.responses,visited:exam.visited,marked:exam.marked,currentQuestionIndex:exam.currentQuestionIndex}));
+    sessionStorage.setItem(pendingKey, JSON.stringify({dirty:true,baseRevision:exam.progressRevision,answers:exam.answers,responses:exam.responses,visited:exam.visited,marked:exam.marked,currentQuestionIndex:exam.currentQuestionIndex,tabSwitchCount}));
   } catch(error) { console.warn("Pending state could not be cached in this tab:",error); }
 }
 function restorePending(session) {
@@ -65,6 +67,8 @@ function restorePending(session) {
     if (local.responses !== undefined && !isResponseArray(local.responses,exam.questions)) return false;
     exam.answers=[...local.answers]; exam.responses=Array.isArray(local.responses)?local.responses.map(r=>r?JSON.parse(JSON.stringify(r)):null):Array(n).fill(null); exam.visited=[...local.visited]; exam.marked=[...local.marked];
     exam.currentQuestionIndex=Math.max(0,Math.min(n-1,Number(local.currentQuestionIndex)||0));
+    const cachedSwitchCount=Number(local.tabSwitchCount);
+    if(Number.isFinite(cachedSwitchCount)&&cachedSwitchCount>=0) tabSwitchCount=Math.max(tabSwitchCount,Math.min(10000,Math.floor(cachedSwitchCount)));
     return true;
   } catch(error) { console.warn("Pending local CBT state is invalid:",error); return false; }
 }
@@ -154,7 +158,8 @@ function renderQuestion() {
 }
 function goToQuestion(index) { if(submitted||!Number.isInteger(index)||index<0||index>=exam.questions.length)return;exam.currentQuestionIndex=index;renderQuestion();ui.question.scrollTop=0;markDirty(0); }
 function showResult(result) {
-  submitted=true;if(saveHandle)clearTimeout(saveHandle);if(timerHandle)clearInterval(timerHandle);if(visibilityAttached)document.removeEventListener("visibilitychange",onVisibility);sessionStorage.removeItem(pendingKey);
+  submitted=true;
+  if(ui.tabWarningDialog?.open) ui.tabWarningDialog.close();if(saveHandle)clearTimeout(saveHandle);if(timerHandle)clearInterval(timerHandle);if(visibilityAttached)document.removeEventListener("visibilitychange",onVisibility);sessionStorage.removeItem(pendingKey);
   ui.main.hidden=true;ui.loading.hidden=true;ui.result.hidden=false;ui.title.textContent="Examination submitted";ui.save.textContent="Submission recorded";ui.save.className="save-status";ui.timer.textContent="SUBMITTED";
   const panel=document.createElement("div");panel.className="result-panel";const h=document.createElement("h1");h.textContent="Examination Submitted Successfully";const score=document.createElement("div");score.className="result-score";score.textContent=`${result.score??"—"} / ${result.maxScore??"—"} marks`;const summary=document.createElement("p");const partialText=result.partialCount==null?"":` · ${result.partialCount} partial`;summary.textContent=`${result.percentage??0}% · ${result.correctCount??0} correct · ${result.incorrectCount??0} incorrect${partialText} · ${result.unattemptedCount??0} unattempted`;
   const note=document.createElement("p");note.textContent=result.autoSubmitted?"The server recorded this as a time-expired submission.":"Your answers have been saved and graded.";panel.append(h,score,summary,note);
@@ -174,7 +179,46 @@ function updateTimer() {
   const remain=Math.max(0,exam.deadlineMillis-(Date.now()+exam.serverTimeOffsetMillis));const mins=Math.floor(remain/60000),secs=Math.floor((remain%60000)/1000);ui.timer.textContent=`${String(mins).padStart(2,"0")}:${String(secs).padStart(2,"0")}`;ui.timer.classList.toggle("urgent",remain<=60000);
   if(remain<=0&&!deadlineReached){deadlineReached=true;submitCurrentAttempt(true);}
 }
-function onVisibility(){if(document.hidden&&!submitted){tabSwitchCount=Math.min(10000,tabSwitchCount+1);markDirty(0);}}
+function tabSwitchWarningCopy(count) {
+  if(count===1) return {
+    title:"Warning 1: Examination screen left",
+    message:"You have left the examination screen. This activity has been recorded. Please remain on the examination screen until you submit your test."
+  };
+  if(count===2) return {
+    title:"Warning 2: Repeated screen leaving",
+    message:"You have left the examination screen again. This activity is being recorded. Further occurrences will be flagged for review by the examination administrator."
+  };
+  if(count===3) return {
+    title:"Final warning: Attempt flagged for review",
+    message:"You have left the examination screen three times. Your attempt is now flagged for administrator review. No marks have been deducted and your examination will continue. Please remain on the examination screen."
+  };
+  return {
+    title:"Reminder: Attempt remains flagged",
+    message:`Screen-leaving event ${count} has been recorded. Your attempt remains flagged for administrator review. Please return to and remain on the examination screen.`
+  };
+}
+function showTabSwitchWarning() {
+  if(!exam||submitted||!ui.tabWarningDialog||tabSwitchCount<=lastAcknowledgedTabSwitchCount) return;
+  const warning=tabSwitchWarningCopy(tabSwitchCount);
+  ui.tabWarningTitle.textContent=warning.title;
+  ui.tabWarningMessage.textContent=warning.message;
+  if(!ui.tabWarningDialog.open) ui.tabWarningDialog.showModal();
+}
+function acknowledgeTabSwitchWarning() {
+  lastAcknowledgedTabSwitchCount=tabSwitchCount;
+  try { sessionStorage.setItem(tabWarningKey,String(lastAcknowledgedTabSwitchCount)); }
+  catch(error) { console.warn("Tab-switch warning acknowledgement could not be saved:",error); }
+  if(ui.tabWarningDialog?.open) ui.tabWarningDialog.close();
+}
+function onVisibility() {
+  if(!exam||submitted) return;
+  if(document.hidden) {
+    tabSwitchCount=Math.min(10000,tabSwitchCount+1);
+    markDirty(0);
+    return;
+  }
+  showTabSwitchWarning();
+}
 function showInstructions() {
  if (!exam || !ui.instructionsDialog || !ui.instructionsText) return;
  ui.instructionsText.textContent = String(exam.instructions || "").trim() || "No additional instructions have been provided for this examination.";
@@ -184,6 +228,8 @@ function showInstructions() {
 function attachControls(){
   ui.instructionsButton.addEventListener("click", showInstructions);
   ui.closeInstructions.addEventListener("click", () => ui.instructionsDialog.close());
+  ui.tabWarningAcknowledge.addEventListener("click", acknowledgeTabSwitchWarning);
+  ui.tabWarningDialog.addEventListener("cancel", event => event.preventDefault());
   const paletteToggle=$("paletteToggle"),paletteCard=$("paletteCard");
   if(paletteToggle&&paletteCard){
     paletteToggle.addEventListener("click",()=>{
@@ -205,9 +251,16 @@ function attachControls(){
 function initializeExam(data) {
   const s=data.session,questions=Array.isArray(s.questions)?s.questions:[];if(!questions.length)throw new Error("The active examination has no available questions.");const n=questions.length;
   exam={sessionId:s.sessionId,examId:data.examId||"",instructions:String(data.instructions||""),title:data.examTitle||"Secure Examination",questions,schemaVersion:Number(s.schemaVersion)|| (Array.isArray(s.responses)?2:1),answers:isAnswerArray(s.answers,n)?[...s.answers]:Array(n).fill(-1),responses:isResponseArray(s.responses,questions)?s.responses.map(r=>r?JSON.parse(JSON.stringify(r)):null):Array(n).fill(null),visited:isBoolArray(s.visited,n)?[...s.visited]:Array(n).fill(false),marked:isBoolArray(s.marked,n)?[...s.marked]:Array(n).fill(false),currentQuestionIndex:Math.max(0,Math.min(n-1,Number(s.currentQuestionIndex)||0)),deadlineMillis:Number(s.deadlineMillis),serverTimeOffsetMillis:Number(data.serverNowMillis)-Date.now(),progressRevision:Number(s.progressRevision)||0,marksCorrect:Number(s.markingScheme?.correct??4),marksWrong:Math.abs(Number(s.markingScheme?.incorrect??-1))};
-  pendingKey=`pmc-cbt-pending:${student.uid}:${exam.sessionId}`;const restored=restorePending(s);tabSwitchCount=Number(s.tabSwitchCount)||0;ui.title.textContent=exam.title;ui.student.textContent=`${student.name||"Student"} · Class ${student.class}`;ui.candidate.textContent=`${student.name||"Student"} · Class ${student.class}`;ui.loading.hidden=true;ui.main.hidden=false;attachControls();renderQuestion();markDirty(0);
+  tabSwitchCount=Math.max(0,Math.min(10000,Number(s.tabSwitchCount)||0));
+  pendingKey=`pmc-cbt-pending:${student.uid}:${exam.sessionId}`;
+  const restored=restorePending(s);
+  tabWarningKey=`pmc-cbt-tab-warning:${student.uid}:${exam.sessionId}`;
+  try { lastAcknowledgedTabSwitchCount=Math.min(tabSwitchCount,Math.max(0,Number(sessionStorage.getItem(tabWarningKey))||0)); }
+  catch(error) { lastAcknowledgedTabSwitchCount=0; }
+  ui.title.textContent=exam.title;ui.student.textContent=`${student.name||"Student"} · Class ${student.class}`;ui.candidate.textContent=`${student.name||"Student"} · Class ${student.class}`;ui.loading.hidden=true;ui.main.hidden=false;attachControls();renderQuestion();markDirty(0);
   if(restored){mutationVersion++;setSave("Restored pending changes · synchronizing…","pending");flushSaves();}else setSave("Connected to exam server","saved");
   updateTimer();timerHandle=setInterval(updateTimer,1000);document.addEventListener("visibilitychange",onVisibility);visibilityAttached=true;
+  showTabSwitchWarning();
 }
 async function initializeForUser(user){
   if(!user){location.replace("student-login.html");return;}if(initializedUid===user.uid)return;initializedUid=user.uid;
