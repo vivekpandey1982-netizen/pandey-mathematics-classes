@@ -200,38 +200,45 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
         max-height:96vh;
         overflow:hidden;
     }
+    /* Use explicit rows so preview details cannot push the action buttons below
+       the viewport. Only the question list and long score-detail panel scroll. */
     .answer-key-dialog-inner{
         box-sizing:border-box;
+        display:grid;
+        grid-template-rows:auto auto auto auto auto minmax(120px,1fr) auto auto auto auto;
+        align-content:stretch;
         height:100%;
         max-height:100%;
         min-height:0;
         gap:6px;
         overflow:hidden;
     }
-    /* Keep controls at their natural height and reserve the question area without
-       allowing empty status panels or the preview list to push actions below view. */
-    .answer-key-dialog-inner > :not(.answer-key-question-list){
-        flex:0 0 auto;
+    .answer-key-dialog-inner > *{
+        min-width:0;
     }
     .answer-key-dialog-message:empty{
         display:none;
     }
     .answer-key-question-list{
-        flex:1 1 120px;
-        min-height:120px;
+        min-height:0;
         max-height:none;
         overflow-y:auto;
         overscroll-behavior:contain;
     }
     .answer-key-reason{
-        flex:0 0 auto;
+        min-height:0;
     }
     .answer-key-reason textarea{
         max-width:none;
         width:100%;
     }
+    #answerKeyCorrectionPreviewDetails{
+        min-height:0;
+        max-height:10vh;
+        overflow-y:auto;
+        overscroll-behavior:contain;
+    }
     .answer-key-dialog-actions{
-        flex:0 0 auto;
         position:static;
         margin-top:0;
         padding:12px 0 10px;
