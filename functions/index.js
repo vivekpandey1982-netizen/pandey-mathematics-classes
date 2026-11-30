@@ -6,6 +6,7 @@ const {
   QuestionValidationError,
   normalizeTypedResponses,
   validateLegacyAnswersForQuestions,
+  validateAndNormalizeQuestion,
   gradeQuestionResponse
 } = require('./cbt-question-engine');
 
@@ -861,6 +862,349 @@ exports.adminRegradeExamAttempt = onCall({ region: REGION }, async (request) => 
     return { attemptId, auditId: auditRef.id, changedQuestionCount: changes.length, ...nextSummary };
   });
 
+  return result;
+});
+
+// Build a validated replacement answer key without accepting public-question edits.
+function buildCorrectedAnswerKey(exam, currentKeys, corrections) {
+  if (!Array.isArray(corrections) || corrections.length < 1 || corrections.length > 300) {
+    throw new HttpsError('invalid-argument', 'Provide at least one valid question-level answer-key correction.');
+  }
+  if (!Array.isArray(exam.questions) || !Array.isArray(currentKeys) || exam.questions.length !== currentKeys.length) {
+    throw new HttpsError('failed-precondition', 'The published question set and private answer key do not match.');
+  }
+
+  const nextKeys = currentKeys.map((key) => ({ ...key }));
+  const seen = new Set();
+  const normalizedChanges = [];
+
+  for (const correction of corrections) {
+    if (!correction || typeof correction !== 'object' || Array.isArray(correction)) {
+      throw new HttpsError('invalid-argument', 'Each answer-key correction must be an object.');
+    }
+    const questionIndex = Number(correction.questionIndex);
+    if (!Number.isInteger(questionIndex) || questionIndex < 0 || questionIndex >= exam.questions.length) {
+      throw new HttpsError('invalid-argument', 'A correction contains an invalid question number.');
+    }
+    if (seen.has(questionIndex)) {
+      throw new HttpsError('invalid-argument', 'A question can appear only once in a correction.');
+    }
+    seen.add(questionIndex);
+
+    const question = exam.questions[questionIndex];
+    const currentKey = currentKeys[questionIndex] || {};
+    const type = question.questionType || 'single';
+    const submittedKeys = Object.keys(correction).filter((key) => key !== 'questionIndex');
+    const allowed = type === 'single'
+      ? ['correctIndex']
+      : type === 'multiple'
+        ? ['correctIndices']
+        : type === 'numerical'
+          ? ['correctAnswer', 'tolerance']
+          : [];
+    if (!allowed.length || !submittedKeys.length || submittedKeys.some((key) => !allowed.includes(key))) {
+      throw new HttpsError('invalid-argument', 'Question ' + (questionIndex + 1) + ' contains unsupported answer-key fields.');
+    }
+
+    const subject = String(question.subject || exam.subjects?.[0] || 'Mathematics');
+    const candidate = {
+      questionType: type,
+      text: String(question.text || ''),
+      subject,
+      ...(Array.isArray(question.options) ? { options: question.options } : {}),
+      ...currentKey
+    };
+    for (const key of allowed) {
+      if (Object.prototype.hasOwnProperty.call(correction, key)) candidate[key] = correction[key];
+    }
+
+    let normalized;
+    try {
+      normalized = validateAndNormalizeQuestion(candidate, questionIndex, [subject]);
+    } catch (error) {
+      if (error instanceof QuestionValidationError) {
+        throw new HttpsError('invalid-argument', 'Question ' + (questionIndex + 1) + ': ' + error.message);
+      }
+      throw error;
+    }
+
+    nextKeys[questionIndex] = normalized.privateQuestion;
+    normalizedChanges.push({
+      questionIndex,
+      questionNumber: questionIndex + 1,
+      questionType: type,
+      before: currentKey,
+      after: normalized.privateQuestion
+    });
+  }
+
+  return { questions: nextKeys, changes: normalizedChanges };
+}
+
+function calculateSubmittedAttemptResult(exam, answerKey, session, attempt) {
+  const order = Array.isArray(session.questionOrder) ? session.questionOrder : [];
+  const answers = attempt.answers;
+  if (!Array.isArray(answers) || answers.length !== order.length || order.length !== session.questionCount) {
+    throw new HttpsError('failed-precondition', 'A submitted attempt has incomplete saved answers.');
+  }
+  const displayQuestions = order.map((originalIndex) => exam.questions?.[originalIndex]);
+  if (!displayQuestions.length || displayQuestions.some((question) => !question)) {
+    throw new HttpsError('failed-precondition', 'A submitted attempt does not match the published question set.');
+  }
+  try {
+    validateLegacyAnswersForQuestions(displayQuestions, answers);
+  } catch (error) {
+    if (error instanceof QuestionValidationError) throw new HttpsError('failed-precondition', error.message);
+    throw error;
+  }
+
+  let responses;
+  try {
+    responses = normalizeTypedResponses(displayQuestions, attempt.responses, session.responses);
+  } catch (error) {
+    if (error instanceof QuestionValidationError) throw new HttpsError('failed-precondition', error.message);
+    throw error;
+  }
+
+  const markingScheme = session.markingScheme || exam.markingScheme || { correct: 4, incorrect: -1, unattempted: 0 };
+  const isSchemaV2 = exam.schemaVersion === 2 || session.schemaVersion === 2;
+  let score = 0;
+  let correctCount = 0;
+  let partialCount = 0;
+  let incorrectCount = 0;
+  let unattemptedCount = 0;
+  const subjectBreakdown = {};
+
+  const questionSnapshot = order.map((originalIndex, displayIndex) => {
+    const question = exam.questions[originalIndex];
+    const key = answerKey[originalIndex];
+    if (!key) throw new HttpsError('failed-precondition', 'The private answer key is incomplete.');
+    const selected = answers[displayIndex];
+    const response = responses[displayIndex];
+    const subject = question.subject || 'Other';
+    let grade;
+    try {
+      grade = gradeQuestionResponse(question, key, selected, response, markingScheme);
+    } catch (error) {
+      if (error instanceof QuestionValidationError) throw new HttpsError('failed-precondition', error.message);
+      throw error;
+    }
+
+    const earned = Number(grade.marksAwarded);
+    const status = grade.status;
+    if (!Number.isFinite(earned) || !['correct', 'partial', 'incorrect', 'unattempted'].includes(status)) {
+      throw new HttpsError('failed-precondition', 'The grading engine returned an invalid result.');
+    }
+    score += earned;
+    if (status === 'correct') correctCount += 1;
+    else if (status === 'partial') partialCount += 1;
+    else if (status === 'incorrect') incorrectCount += 1;
+    else unattemptedCount += 1;
+
+    if (!subjectBreakdown[subject]) {
+      subjectBreakdown[subject] = isSchemaV2
+        ? { score: 0, correct: 0, partial: 0, incorrect: 0, unattempted: 0, total: 0 }
+        : { score: 0, correct: 0, incorrect: 0, unattempted: 0, total: 0 };
+    }
+    subjectBreakdown[subject].score += earned;
+    subjectBreakdown[subject].total += 1;
+    subjectBreakdown[subject][status] += 1;
+
+    if (!isSchemaV2 || (question.questionType || 'single') === 'single') {
+      return {
+        text: question.text, options: question.options, subject, selectedIndex: selected,
+        correctIndex: Number(key.correctIndex), explanation: String(key.explanation || ''),
+        status, marksAwarded: earned
+      };
+    }
+    if (question.questionType === 'multiple') {
+      return {
+        questionType: 'multiple', text: question.text, options: question.options, subject,
+        selectedIndices: response?.selectedIndices || [], correctIndices: key.correctIndices,
+        explanation: String(key.explanation || ''), status, marksAwarded: earned
+      };
+    }
+    return {
+      questionType: 'numerical', text: question.text, subject,
+      response: response?.value || '', correctAnswer: key.correctAnswer, tolerance: key.tolerance,
+      explanation: String(key.explanation || ''), status, marksAwarded: earned
+    };
+  });
+
+  const maxScore = exam.questions.reduce((sum, question, index) => {
+    const key = answerKey[index] || {};
+    if (question.questionType === 'multiple') return sum + Number(key.maxMarks || 0);
+    if (question.questionType === 'numerical') return sum + Number(key.numericalMarking?.correct || 0);
+    return sum + Number(markingScheme.correct);
+  }, 0);
+  const roundedScore = Math.round(score * 100) / 100;
+  const roundedMaxScore = Math.round(maxScore * 100) / 100;
+  const percentage = maxScore > 0 ? Math.round((score / maxScore) * 10000) / 100 : 0;
+
+  return {
+    score: roundedScore,
+    maxScore: roundedMaxScore,
+    percentage,
+    correctCount,
+    incorrectCount,
+    unattemptedCount,
+    ...(isSchemaV2 ? { partialCount, responses } : {}),
+    answers,
+    questionSnapshot,
+    subjectBreakdown
+  };
+}
+
+async function prepareAnswerKeyCorrectionPlan(examId, corrections, get) {
+  const examRef = db.doc('exams/' + examId);
+  const keyRef = db.doc('examAnswerKeys/' + examId);
+  const attemptQuery = db.collection('examAttempts').where('examId', '==', examId);
+  const [examSnap, keySnap, attemptsSnap] = await Promise.all([
+    get(examRef), get(keyRef), get(attemptQuery)
+  ]);
+  if (!examSnap.exists || !keySnap.exists) {
+    throw new HttpsError('not-found', 'The examination or its private answer key was not found.');
+  }
+  if (attemptsSnap.size > 200) {
+    throw new HttpsError('resource-exhausted', 'This examination has more than 200 submitted attempts. No changes were made. A larger batch re-evaluation workflow is required.');
+  }
+
+  const exam = examSnap.data();
+  const currentKeys = keySnap.data().questions || [];
+  const updated = buildCorrectedAnswerKey(exam, currentKeys, corrections);
+  const attemptDocs = attemptsSnap.docs;
+  const sessionSnaps = await Promise.all(attemptDocs.map((attemptDoc) => {
+    const sessionId = String(attemptDoc.data().sessionId || '');
+    if (!sessionId) throw new HttpsError('failed-precondition', 'A submitted attempt is missing its original session ID.');
+    return get(db.doc('examSessions/' + sessionId));
+  }));
+
+  const attempts = [];
+  let scoreChangedCount = 0;
+  const scoreChanges = [];
+  for (let index = 0; index < attemptDocs.length; index += 1) {
+    const attemptDoc = attemptDocs[index];
+    const attempt = attemptDoc.data();
+    const sessionSnap = sessionSnaps[index];
+    if (!sessionSnap.exists) throw new HttpsError('failed-precondition', 'The original session for attempt ' + attemptDoc.id + ' is unavailable.');
+    const session = sessionSnap.data();
+    if (session.status !== 'submitted' || session.attemptId !== attemptDoc.id || session.examId !== examId) {
+      throw new HttpsError('failed-precondition', 'Attempt ' + attemptDoc.id + ' is not linked to a completed session.');
+    }
+    const next = calculateSubmittedAttemptResult(exam, updated.questions, session, attempt);
+    const oldScore = Number(attempt.score) || 0;
+    const scoreChanged = Math.abs(oldScore - next.score) > 0.000001;
+    if (scoreChanged) scoreChangedCount += 1;
+    scoreChanges.push({
+      attemptId: attemptDoc.id,
+      studentName: String(attempt.studentName || 'Student'),
+      studentClass: String(attempt.studentClass || ''),
+      previousScore: oldScore,
+      revisedScore: next.score,
+      scoreChanged
+    });
+    attempts.push({ ref: attemptDoc.ref, id: attemptDoc.id, data: attempt, next });
+  }
+
+  return {
+    examRef, keyRef, exam, currentKeys, updatedKeys: updated.questions,
+    changes: updated.changes, attempts, scoreChangedCount, scoreChanges,
+    keyUpdatedAtMillis: keySnap.data().updatedAt?.toMillis?.() || 0
+  };
+}
+
+// Admin-only dry run. It calculates the impact but does not write any data.
+exports.adminPreviewExamAnswerKeyCorrection = onCall({ region: REGION }, async (request) => {
+  requireAdmin(request);
+  const examId = String(request.data?.examId || '').trim();
+  const reason = String(request.data?.reason || '').trim();
+  if (!examId) throw new HttpsError('invalid-argument', 'Exam ID is required.');
+  if (reason.length < 5 || reason.length > 500) {
+    throw new HttpsError('invalid-argument', 'Enter a reason for the answer-key correction (5 to 500 characters).');
+  }
+  const plan = await prepareAnswerKeyCorrectionPlan(
+    examId, request.data?.corrections, (ref) => ref.get()
+  );
+  return {
+    examId,
+    keyUpdatedAtMillis: plan.keyUpdatedAtMillis,
+    correctedQuestionCount: plan.changes.length,
+    affectedAttemptCount: plan.attempts.length,
+    scoreChangedCount: plan.scoreChangedCount,
+    scoreChanges: plan.scoreChanges.slice(0, 100)
+  };
+});
+
+// Admin-only atomic answer-key correction and batch re-evaluation.
+// One Firestore transaction updates the private key, every submitted result and its audit record.
+exports.adminApplyExamAnswerKeyCorrection = onCall({ region: REGION }, async (request) => {
+  const adminUid = requireAdmin(request);
+  const examId = String(request.data?.examId || '').trim();
+  const reason = String(request.data?.reason || '').trim();
+  const expectedKeyUpdatedAtMillis = Number(request.data?.expectedKeyUpdatedAtMillis);
+  if (!examId) throw new HttpsError('invalid-argument', 'Exam ID is required.');
+  if (reason.length < 5 || reason.length > 500) {
+    throw new HttpsError('invalid-argument', 'Enter a reason for the answer-key correction (5 to 500 characters).');
+  }
+  if (!Number.isFinite(expectedKeyUpdatedAtMillis) || expectedKeyUpdatedAtMillis < 0) {
+    throw new HttpsError('invalid-argument', 'Preview the correction again before applying it.');
+  }
+
+  const auditRef = db.collection('examAnswerKeyAuditLogs').doc();
+  const now = Timestamp.now();
+  const result = await db.runTransaction(async (tx) => {
+    const plan = await prepareAnswerKeyCorrectionPlan(
+      examId, request.data?.corrections, (ref) => tx.get(ref)
+    );
+    if (plan.keyUpdatedAtMillis !== expectedKeyUpdatedAtMillis) {
+      throw new HttpsError('failed-precondition', 'The answer key changed after your preview. Preview the correction again before applying it.');
+    }
+
+    tx.update(plan.keyRef, { questions: plan.updatedKeys, updatedAt: now });
+    const affectedAttemptResults = [];
+    for (const item of plan.attempts) {
+      const regradeCount = Number(item.data.regradeCount) || 0;
+      tx.update(item.ref, {
+        ...item.next,
+        regradeCount: regradeCount + 1,
+        lastRegradedAt: now,
+        lastRegradedBy: adminUid,
+        lastRegradeType: 'answer-key-correction',
+        latestRegradeAuditId: auditRef.id
+      });
+      affectedAttemptResults.push({
+        attemptId: item.id,
+        studentUid: String(item.data.studentUid || ''),
+        studentName: String(item.data.studentName || 'Student'),
+        studentClass: String(item.data.studentClass || ''),
+        previousScore: Number(item.data.score) || 0,
+        revisedScore: item.next.score,
+        previousPercentage: Number(item.data.percentage) || 0,
+        revisedPercentage: item.next.percentage
+      });
+    }
+
+    tx.create(auditRef, {
+      examId,
+      examTitle: String(plan.exam.title || 'Secure Examination'),
+      reason,
+      actorUid: adminUid,
+      actorEmail: request.auth?.token?.email || null,
+      correctedAt: now,
+      correctedQuestionCount: plan.changes.length,
+      corrections: plan.changes,
+      affectedAttemptCount: plan.attempts.length,
+      scoreChangedCount: plan.scoreChangedCount,
+      affectedAttemptResults
+    });
+
+    return {
+      auditId: auditRef.id,
+      correctedQuestionCount: plan.changes.length,
+      affectedAttemptCount: plan.attempts.length,
+      scoreChangedCount: plan.scoreChangedCount
+    };
+  });
   return result;
 });
 
