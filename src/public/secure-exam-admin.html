@@ -148,6 +148,25 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
 .exam-preview-actions button { margin:0; }
 @media(max-width:650px){.subject-choice-grid{grid-template-columns:1fr 1fr;}}
 
+
+.regrade-dialog{width:min(900px,calc(100% - 28px));max-height:90vh;border:0;border-radius:14px;padding:0;color:#182538;box-shadow:0 22px 70px rgba(15,23,42,.3)}
+.regrade-dialog::backdrop{background:rgba(15,23,42,.6)}
+.regrade-dialog-inner{padding:20px;max-height:90vh;display:flex;flex-direction:column;gap:12px}
+.regrade-dialog-inner h2{margin:0;color:#10233f}
+.regrade-note{margin:0;padding:10px 12px;border:1px solid #bfdbfe;border-radius:8px;background:#eff6ff;color:#1e3a8a;font-size:13px;line-height:1.5}
+.regrade-question-list{overflow:auto;min-height:100px;max-height:48vh;display:grid;gap:10px;padding:2px}
+.regrade-question{border:1px solid var(--border);border-radius:9px;padding:12px;background:#fff}
+.regrade-question p{margin:4px 0;line-height:1.5;overflow-wrap:anywhere}
+.regrade-question-controls{display:grid;grid-template-columns:minmax(120px,1fr) minmax(140px,1fr);gap:10px;margin-top:9px}
+.regrade-question-controls label,.regrade-reason-label{display:block;margin:0;font-size:13px;font-weight:700}
+.regrade-question-controls input,.regrade-question-controls select,.regrade-dialog textarea{margin-top:5px;width:100%;box-sizing:border-box}
+.regrade-question-controls input{min-height:38px;padding:7px;border:1px solid var(--border);border-radius:7px}
+.regrade-question-controls select{min-height:38px;padding:7px;border:1px solid var(--border);border-radius:7px;background:#fff}
+.regrade-dialog textarea{min-height:76px;resize:vertical;padding:9px;border:1px solid var(--border);border-radius:7px}
+.regrade-dialog-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.regrade-dialog-message{margin:0;min-height:18px;color:#475569;font-size:13px}
+@media(max-width:600px){.regrade-dialog-inner{padding:14px}.regrade-question-controls{grid-template-columns:1fr}}
+
 </style>
 </head>
 <body>
@@ -504,6 +523,23 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
     <div id="examAttemptList">Loading secure exam attempts...</div>
 </section>
 
+
+<dialog id="regradeDialog" class="regrade-dialog" aria-labelledby="regradeTitle">
+  <div class="regrade-dialog-inner">
+    <h2 id="regradeTitle">Re-evaluate submitted attempt</h2>
+    <p id="regradeAttemptSummary" class="hint"></p>
+    <p class="regrade-note">This changes only this student's submitted attempt. The published answer key, examination paper and other students' results remain unchanged. Every re-evaluation is recorded in an audit log.</p>
+    <div id="regradeQuestionList" class="regrade-question-list"></div>
+    <label class="regrade-reason-label" for="regradeReason">Reason for re-evaluation (required)</label>
+    <textarea id="regradeReason" maxlength="500" placeholder="Explain why this attempt is being re-evaluated."></textarea>
+    <p id="regradeDialogMessage" class="regrade-dialog-message" role="status"></p>
+    <div class="regrade-dialog-actions">
+      <button type="button" class="secondary-button" id="cancelRegradeButton">Cancel</button>
+      <button type="button" id="saveRegradeButton">Save re-evaluation</button>
+    </div>
+  </div>
+</dialog>
+
 <script type="module">
 import { app, auth, db, functions } from "./js/firebase-client.js";
 import { browserSessionPersistence, setPersistence, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
@@ -525,6 +561,7 @@ import { httpsCallable } from "https://www.gstatic.com/firebasejs/13.2.0/firebas
 const ADMIN_UID = "6Z7MBdLK3HT4HDlXGiCXmQFron42";
 const adminSaveExamCallable = httpsCallable(functions, "adminSaveExam");
 const adminGetExamCallable = httpsCallable(functions, "adminGetExam");
+const adminRegradeExamAttemptCallable = httpsCallable(functions, "adminRegradeExamAttempt");
 const $ = (id) => document.getElementById(id);
 
 // Keep administrator authentication isolated to this browser tab. Student sign-in
@@ -567,6 +604,7 @@ let secureExamsCache = [];
 let secureExamAttemptsCache = [];
 let examDraftQuestions = [];
 let savedExamId = null;
+let regradingAttempt = null;
 
 function updateOverview() {
     $("statTotalStudents").textContent = studentsCache.length;
@@ -794,6 +832,76 @@ async function loadSecureExams() {
     } catch (error) { console.error(error); list.textContent = "Could not load secure exams."; }
 }
 
+function regradeAnswerText(question) {
+    const type = question.questionType || "single";
+    if (type === "multiple") {
+        const format = indices => (Array.isArray(indices) ? indices : []).map(index =>
+            `${String.fromCharCode(65 + index)}. ${question.options?.[index] ?? ""}`).join("; ") || "Not attempted";
+        return `Student selected: ${format(question.selectedIndices)} · Correct options: ${format(question.correctIndices)}`;
+    }
+    if (type === "numerical") {
+        return `Student response: ${question.response || "Not attempted"} · Correct answer: ${question.correctAnswer ?? "Unavailable"} · Tolerance: ±${question.tolerance ?? "—"}`;
+    }
+    const selected = Number.isInteger(question.selectedIndex) && question.selectedIndex >= 0
+        ? question.options?.[question.selectedIndex] ?? "Unavailable" : "Not attempted";
+    const correct = Number.isInteger(question.correctIndex) && question.correctIndex >= 0
+        ? question.options?.[question.correctIndex] ?? "Unavailable" : "Unavailable";
+    return `Student answer: ${selected} · Correct answer: ${correct}`;
+}
+
+function openRegradeDialog(attempt) {
+    regradingAttempt = attempt;
+    const dialog = $("regradeDialog");
+    const host = $("regradeQuestionList");
+    host.replaceChildren();
+    $("regradeAttemptSummary").textContent =
+        `${attempt.studentName || "Student"} · Class ${attempt.studentClass} · ${attempt.examTitle || "Examination"} · Current score ${attempt.score ?? 0}/${attempt.maxScore ?? 0}`;
+    $("regradeReason").value = "";
+    $("regradeDialogMessage").textContent = "";
+
+    (attempt.questionSnapshot || []).forEach((question, index) => {
+        const row = document.createElement("section");
+        row.className = "regrade-question";
+        const prompt = document.createElement("p");
+        prompt.textContent = `Q${index + 1}. ${question.text || "Question text unavailable"}`;
+        const answer = document.createElement("p");
+        answer.className = "resource-meta";
+        answer.textContent = regradeAnswerText(question);
+        const current = document.createElement("p");
+        current.className = "resource-meta";
+        current.textContent = `Current evaluation: ${String(question.status || "unknown").toUpperCase()} · ${question.marksAwarded ?? 0} marks`;
+
+        const controls = document.createElement("div");
+        controls.className = "regrade-question-controls";
+        const marksLabel = document.createElement("label");
+        marksLabel.textContent = "Awarded marks";
+        const marksInput = document.createElement("input");
+        marksInput.type = "number"; marksInput.step = "any"; marksInput.required = true;
+        marksInput.value = String(question.marksAwarded ?? 0);
+        marksInput.dataset.regradeMarks = String(index);
+        marksLabel.appendChild(marksInput);
+
+        const statusLabel = document.createElement("label");
+        statusLabel.textContent = "Evaluation status";
+        const statusSelect = document.createElement("select");
+        statusSelect.dataset.regradeStatus = String(index);
+        [["correct","Correct"],["partial","Partial"],["incorrect","Incorrect"],["unattempted","Unattempted"]]
+            .forEach(([value,label]) => {
+                const option = document.createElement("option");
+                option.value = value; option.textContent = label;
+                statusSelect.appendChild(option);
+            });
+        statusSelect.value = ["correct","partial","incorrect","unattempted"].includes(question.status)
+            ? question.status : "incorrect";
+        statusLabel.appendChild(statusSelect);
+        controls.append(marksLabel,statusLabel);
+        row.append(prompt,answer,current,controls);
+        host.appendChild(row);
+    });
+    $("saveRegradeButton").disabled = false;
+    if (!dialog.open) dialog.showModal();
+}
+
 async function loadSecureExamAttempts() {
     const list = $("examAttemptList"); if (!list) return; list.replaceChildren();
     if (!(await requireAdminSession(dashboardMessage, list))) return;
@@ -807,10 +915,62 @@ async function loadSecureExamAttempts() {
             const heading = document.createElement("strong"); heading.textContent = `${attempt.studentName || "Student"} — ${attempt.examTitle || "Exam"}`;
             const detail = document.createElement("p"); detail.className = "resource-meta";
             detail.textContent = `Class ${attempt.studentClass} · Score ${attempt.score}/${attempt.maxScore} (${attempt.percentage}%) · Correct ${attempt.correctCount}, Incorrect ${attempt.incorrectCount}, Unattempted ${attempt.unattemptedCount} · ${attempt.submittedAt?.toDate ? attempt.submittedAt.toDate().toLocaleString() : "Date unavailable"}`;
-            card.append(heading, detail); list.appendChild(card);
+            if (Number(attempt.regradeCount) > 0) {
+                const audit = document.createElement("p"); audit.className = "resource-meta";
+                audit.textContent = `Re-evaluated ${attempt.regradeCount} time(s) · Latest update: ${attempt.lastRegradedAt?.toDate ? attempt.lastRegradedAt.toDate().toLocaleString() : "Date unavailable"}`;
+                card.append(heading,detail,audit);
+            } else card.append(heading,detail);
+            const regrade = document.createElement("button"); regrade.type = "button"; regrade.className = "secondary-button";
+            regrade.textContent = "Re-evaluate attempt";
+            regrade.addEventListener("click", () => openRegradeDialog(attempt));
+            card.appendChild(regrade);
+            list.appendChild(card);
         });
     } catch (error) { console.error(error); list.textContent = "Could not load secure exam reports."; }
 }
+
+$("cancelRegradeButton").addEventListener("click", () => $("regradeDialog").close());
+$("regradeDialog").addEventListener("close", () => { regradingAttempt = null; });
+$("saveRegradeButton").addEventListener("click", async () => {
+    if (!regradingAttempt) return;
+    const reason = $("regradeReason").value.trim();
+    if (reason.length < 5) { $("regradeDialogMessage").textContent = "Please enter a reason of at least 5 characters."; return; }
+    const questionResults = [];
+    const count = regradingAttempt.questionSnapshot?.length || 0;
+    for (let index=0; index<count; index++) {
+        const marksInput = $("regradeQuestionList").querySelector(`[data-regrade-marks="${index}"]`);
+        const statusInput = $("regradeQuestionList").querySelector(`[data-regrade-status="${index}"]`);
+        if (!marksInput || marksInput.value.trim() === "" || !Number.isFinite(Number(marksInput.value))) {
+            $("regradeDialogMessage").textContent = `Enter valid marks for Question ${index + 1}.`;
+            marksInput?.focus(); return;
+        }
+        questionResults.push({ marksAwarded: Number(marksInput.value), status: statusInput?.value || "incorrect" });
+    }
+    if (!questionResults.length) { $("regradeDialogMessage").textContent = "No question-level result is available to re-evaluate."; return; }
+    const changes = questionResults.filter((item,index) =>
+        Number(item.marksAwarded) !== Number(regradingAttempt.questionSnapshot[index].marksAwarded || 0) ||
+        item.status !== regradingAttempt.questionSnapshot[index].status).length;
+    if (!changes) { $("regradeDialogMessage").textContent = "No changes detected."; return; }
+    if (!confirm(`Save ${changes} question-level change(s) for this student's attempt? The action will be recorded in the audit log.`)) return;
+
+    const button = $("saveRegradeButton"); button.disabled = true;
+    $("regradeDialogMessage").textContent = "Saving the audited re-evaluation…";
+    try {
+        const response = await adminRegradeExamAttemptCallable({
+            attemptId: regradingAttempt.id, reason, questionResults
+        });
+        const updated = response.data || {};
+        $("regradeDialogMessage").textContent =
+            `Saved. Revised score: ${updated.score}/${updated.maxScore} (${updated.percentage}%). Audit record: ${updated.auditId}.`;
+        await loadSecureExamAttempts();
+        setTimeout(() => { if ($("regradeDialog").open) $("regradeDialog").close(); }, 900);
+    } catch (error) {
+        console.error("Secure CBT re-evaluation failed:", error);
+        $("regradeDialogMessage").textContent = error?.message || "Could not save the re-evaluation.";
+        button.disabled = false;
+    }
+});
+
 
 examForm.addEventListener("submit", (event) => {
     event.preventDefault();
