@@ -242,7 +242,11 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
     #answerKeyExamSummary{grid-area:summary}
     .answer-key-note{grid-area:note}
     .answer-key-warning{grid-area:warning}
-    .answer-key-dialog-inner > .resource-meta{grid-area:limit}
+    .answer-key-dialog-inner > .resource-meta{
+        grid-area:limit;
+        margin:0;
+        line-height:1.35;
+    }
     #answerKeyQuestionList{
         grid-area:questions;
         min-height:0;
