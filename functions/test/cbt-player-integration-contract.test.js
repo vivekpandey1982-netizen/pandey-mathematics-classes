@@ -77,6 +77,15 @@ test('Admin secure exam reports show screen-leaving count and review flag', () =
   assert.match(adminHtml, /Flagged for Admin review/);
 });
 
+test('Answer-key Apply is invalidated when correction fields change after Preview', () => {
+  assert.match(adminHtml, /function invalidateAnswerKeyCorrectionPreview\(\)/);
+  assert.match(adminHtml, /answerKeyCorrectionReason"\)\.addEventListener\("input", noteAnswerKeyCorrectionEdit\)/);
+  assert.match(adminHtml, /answerKeyQuestionList"\)\.addEventListener\("input", noteAnswerKeyCorrectionEdit\)/);
+  assert.match(adminHtml, /answerKeyQuestionList"\)\.addEventListener\("change", noteAnswerKeyCorrectionEdit\)/);
+  assert.match(adminHtml, /previewRevision !== answerKeyCorrectionEditRevision/);
+  assert.match(adminHtml, /JSON\.stringify\(currentCorrections\) === JSON\.stringify\(preview\.corrections\)/);
+});
+
 test('typed production examinations are not restricted by owner-pilot flags or UID allowlists', () => {
   assert.doesNotMatch(functions, /PMC_ENABLE_TYPED_EXAMS|PMC_TYPED_EXAM_TEST_UIDS|typedExamPilotUidAllowed/);
   assert.match(functions, /allowTypedInProduction: true/);
