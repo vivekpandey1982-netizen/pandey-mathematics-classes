@@ -558,6 +558,7 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
     <p id="answerKeyExamSummary" class="hint"></p>
     <p class="answer-key-note">This operation changes only the private answer key for the selected examination, then recalculates every submitted attempt using the original saved answers and the existing marking rules. Revised scores and answer reviews will appear in each affected student's portal. An audit record is created.</p>
     <p class="answer-key-warning">Preview first. No student result or answer key is changed until you select Apply after reviewing the impact.</p>
+    <p class="resource-meta">Atomic batch limit: up to 200 submitted attempts per examination in this release. If there are more, the operation stops without making changes.</p>
     <div id="answerKeyQuestionList" class="answer-key-question-list"></div>
     <label class="answer-key-reason" for="answerKeyCorrectionReason">Reason for the answer-key correction (required)
       <textarea id="answerKeyCorrectionReason" maxlength="500" placeholder="For example: The published answer key for Question 5 was incorrect after rechecking the solution."></textarea>
