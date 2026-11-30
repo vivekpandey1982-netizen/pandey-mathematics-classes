@@ -873,7 +873,7 @@ async function loadSecureExams() {
                 } catch (error) { console.error(error); $("examCreatorMessage").textContent = error?.message || "Unable to load the private answer key."; }
                 finally { edit.disabled = false; }
             });
-            const correctKey = document.createElement("button"); correctKey.type = "button"; correctKey.className = "secondary-button"; correctKey.textContent = "Correct Answer Key & Regrade All"; correctKey.addEventListener("click", () => openAnswerKeyCorrection(exam));
+            const correctKey = document.createElement("button"); correctKey.type = "button"; correctKey.className = "secondary-button"; correctKey.textContent = "Correct Answer Key & Regrade All"; correctKey.addEventListener("click", (event) => openAnswerKeyCorrection(exam, event.currentTarget));
             card.append(heading, detail, edit, correctKey); list.appendChild(card);
         });
     } catch (error) { console.error(error); list.textContent = "Could not load secure exams."; }
@@ -925,8 +925,7 @@ function appendAnswerKeyCorrectionQuestion(host, question, index) {
     host.appendChild(row);
 }
 
-async function openAnswerKeyCorrection(exam) {
-    const button = event?.currentTarget;
+async function openAnswerKeyCorrection(exam, button) {
     if (!(await requireAdminSession(dashboardMessage, $("examAttemptList")))) return;
     if (button) button.disabled = true;
     try {
