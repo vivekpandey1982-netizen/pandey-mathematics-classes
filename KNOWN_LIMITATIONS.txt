@@ -1,0 +1,7 @@
+KNOWN LIMITATIONS / RELEASE NOTES — PMC V13.3.2
+
+- All three schema-v2 question types are enabled for production: single-correct, multiple-correct and numerical.
+- Automated unit/contract tests and local emulator work are not a substitute for owner-operated live end-to-end testing.
+- After deployment, the owner should create a small mixed test exam and verify publishing, starting, saving, refresh/resume, timer submission, grading and answer review before admitting students.
+- The deployment script targets Hosting and all exported Functions only. Firestore rules/indexes remain as already published.
+- No student accounts or Firestore records are intentionally migrated, deleted, or recreated.

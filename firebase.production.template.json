@@ -1,0 +1,5 @@
+{
+  "functions": {"source": "functions", "runtime": "nodejs22"},
+  "firestore": {"rules": "firestore.rules", "indexes": "firestore.indexes.json"},
+  "hosting": {"public": "dist/production/public", "ignore": ["firebase.production.template.json", "**/.*", "**/node_modules/**"], "cleanUrls": false}
+}

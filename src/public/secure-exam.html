@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Secure Examinations | Pandey Mathematics Classes</title>
+<script>window.MathJax = { tex: { inlineMath: [["\\(","\\)"], ["$", "$" ]], displayMath: [["\\[", "\\]"]] }, options: { skipHtmlTags: ["script", "noscript", "style", "textarea", "pre", "code"] } };</script>
+<script id="mathjax-script" defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+<script>document.getElementById("mathjax-script").addEventListener("error",()=>{window.__pmcMathJaxLoadFailed=true;},{once:true});</script>
+<style>
+:root{--navy:#102a56;--blue:#2456a6;--paper:#f3f7fc;--line:#dbe4f0;--muted:#64748b;--green:#16834b}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:#172b4d;font-family:Arial,sans-serif}
+header{background:linear-gradient(135deg,#102a56,#24528b);color:#fff;padding:22px max(18px,calc((100% - 1000px)/2))}
+header .bar{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}h1{margin:0 0 6px;font-size:22px}header p{margin:0;color:#dbeafe;font-size:13px}
+main{max-width:1000px;margin:24px auto;padding:0 16px 32px}.welcome,.panel{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px;margin-bottom:18px}
+.welcome{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.welcome h2{margin:0 0 5px}.welcome p{margin:0;color:var(--muted)}.panel h2{margin:0 0 7px;color:var(--navy)}.intro{margin:0 0 14px;color:var(--muted);line-height:1.5}
+.exam-card,.history-card{border:1px solid var(--line);border-radius:9px;padding:15px;margin:10px 0;background:#fff}.exam-card h3,.history-card h3{margin:0 0 7px;color:var(--navy)}.meta{margin:0 0 12px;color:var(--muted);font-size:13px;line-height:1.5}
+button{border:0;border-radius:7px;padding:10px 15px;background:var(--blue);color:#fff;font-weight:700;cursor:pointer}button:disabled{opacity:.55;cursor:not-allowed}.secondary{background:#fff;color:var(--navy);border:1px solid #cbd5e1}.status{margin:12px 0;color:var(--muted);line-height:1.5}.empty{padding:15px;background:#f8fafc;border-radius:8px;color:var(--muted)}.history-card details summary{cursor:pointer;font-weight:700;color:var(--navy)}.review-item{padding:11px 0;border-top:1px solid var(--line)}.review-item p{margin:6px 0;line-height:1.5;font-size:13px}.review-item mjx-container[display="true"]{max-width:100%;overflow-x:auto;overflow-y:hidden;padding:2px 0}.result-line{font-weight:700;color:var(--green)}footer{text-align:center;color:var(--muted);font-size:12px;padding:18px}
+@media(max-width:600px){header{padding:18px}main{margin:14px auto}.welcome,.panel{padding:15px}h1{font-size:20px}}
+</style>
+</head><body>
+<header><div class="bar"><div><h1>PANDEY MATHEMATICS CLASSES</h1><p>From Basics to Brilliance · Secure Examination Centre</p></div><button class="secondary" id="backToPortal">Student Portal</button></div></header>
+<main>
+<section class="welcome"><div><h2 id="welcome">Verifying student account…</h2><p id="studentInfo">Please wait.</p></div><button class="secondary" id="logout" hidden>Sign out</button></section>
+<section class="panel"><h2>Available Secure Examinations</h2><p class="intro">Formal examinations use server-controlled sessions, saved progress and server-side grading. Starting an examination opens a dedicated examination screen.</p><div id="examMessage" class="status" role="status">Checking for an active examination…</div><div id="examList"><p class="empty">Loading available examinations…</p></div></section>
+<section class="panel"><h2>My Examination History</h2><p class="intro">Completed Secure CBT attempts and detailed result reviews.</p><div id="examHistory"><p class="empty">Loading examination history…</p></div></section>
+</main><footer>© Pandey Mathematics Classes, Rohtak · From Basics to Brilliance</footer>
+<script type="module">
+import { auth, db, functions } from "./js/firebase-client.js";
+import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
+import { doc, getDoc, collection, query, where, getDocs } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
+import { httpsCallable } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
+const $=id=>document.getElementById(id), startExam=httpsCallable(functions,"startExam"), getActiveExamSession=httpsCallable(functions,"getActiveExamSession");
+let student=null;
+function message(value,error=false){$("examMessage").textContent=value;$("examMessage").style.color=error?"#b42318":"#64748b";}
+function empty(container,text){const p=document.createElement("p");p.className="empty";p.textContent=text;container.replaceChildren(p);}
+let mathJaxReadyPromise=null;
+function waitForMathJax(){
+ if(window.MathJax?.typesetPromise){return Promise.resolve(window.MathJax.startup?.promise).then(()=>true).catch(()=>false);}
+ if(window.__pmcMathJaxLoadFailed)return Promise.resolve(false);
+ if(mathJaxReadyPromise)return mathJaxReadyPromise;
+ const script=document.getElementById("mathjax-script");
+ if(!script)return Promise.resolve(false);
+ mathJaxReadyPromise=new Promise(resolve=>{
+  const ready=async()=>{try{await window.MathJax?.startup?.promise;resolve(Boolean(window.MathJax?.typesetPromise));}catch(_){resolve(false);}};
+  script.addEventListener("load",ready,{once:true});
+  script.addEventListener("error",()=>{window.__pmcMathJaxLoadFailed=true;resolve(false);},{once:true});
+  if(window.MathJax?.typesetPromise)ready();
+  if(window.__pmcMathJaxLoadFailed)resolve(false);
+ });
+ return mathJaxReadyPromise;
+}
+function renderReview(container,attempt){const card=document.createElement("article");card.className="history-card";const h=document.createElement("h3");h.textContent=attempt.examTitle||"Secure Examination";const meta=document.createElement("p");meta.className="meta";meta.textContent=`${attempt.totalQuestions||0} questions · Score ${attempt.score??0}/${attempt.maxScore??0} · ${attempt.percentage??0}% · ${attempt.correctCount??0} correct · ${attempt.incorrectCount??0} incorrect · ${attempt.unattemptedCount??0} unattempted`;const result=document.createElement("p");result.className="result-line";result.textContent=attempt.submittedAt?.toDate?attempt.submittedAt.toDate().toLocaleString():"Submitted";const details=document.createElement("details");const summary=document.createElement("summary");summary.textContent="View answer review";details.appendChild(summary);
+// Typeset only when the learner opens a saved review. Ordinary text is left unchanged.
+details.addEventListener("toggle",async()=>{
+ if(!details.open||details.dataset.mathTypeset==="true")return;
+ try{if(await waitForMathJax()){await window.MathJax.typesetPromise([details]);details.dataset.mathTypeset="true";}}
+ catch(error){console.error("Secure CBT answer-review MathJax error:",error);}
+});
+(attempt.questionSnapshot||[]).forEach((q,i)=>{const row=document.createElement("div");row.className="review-item";const prompt=document.createElement("p");prompt.textContent=`${i+1}. ${q.text||"Question"}`;const answer=document.createElement("p");answer.textContent=`Your answer: ${q.options?.[q.selectedIndex]??"Not attempted"} · Correct answer: ${q.options?.[q.correctIndex]??"Unavailable"}`;const status=document.createElement("p");status.textContent=`${String(q.status||"").toUpperCase()} · ${q.marksAwarded??0} marks`;row.append(prompt,answer,status);if(q.explanation){const explanation=document.createElement("p");explanation.textContent=`Explanation: ${q.explanation}`;row.appendChild(explanation);}details.appendChild(row);});card.append(h,meta,result,details);container.appendChild(card);}
+async function loadExams(){const host=$("examList");host.replaceChildren();const q=query(collection(db,"exams"),where("targetClass","==",String(student.class)),where("status","==","published"));const snap=await getDocs(q);if(snap.empty){empty(host,"No published examinations are currently available for your class.");return;}snap.forEach(d=>{const exam=d.data(),card=document.createElement("article");card.className="exam-card";const title=document.createElement("h3");title.textContent=exam.title||"Secure Examination";const meta=document.createElement("p");meta.className="meta";const marks=exam.markingScheme||{};meta.textContent=`${(exam.subjects||[]).join(", ")} · ${exam.totalQuestions||exam.questions?.length||0} questions · ${exam.durationMinutes||0} minutes · +${marks.correct??4} / ${marks.incorrect??-1}`;const button=document.createElement("button");button.textContent="Start Secure Exam";button.addEventListener("click",async()=>{button.disabled=true;message("Creating or restoring your secure examination session…");try{await startExam({examId:d.id});location.assign("exam-player.html");}catch(e){message(e?.message||"Unable to start the examination.",true);button.disabled=false;}});card.append(title,meta,button);host.appendChild(card);});}
+async function loadHistory(){const host=$("examHistory");host.replaceChildren();const snap=await getDocs(query(collection(db,"examAttempts"),where("studentUid","==",student.uid)));if(snap.empty){empty(host,"No completed Secure CBT attempts yet.");return;}const attempts=snap.docs.map(d=>d.data()).sort((a,b)=>(b.submittedAt?.toMillis?.()||0)-(a.submittedAt?.toMillis?.()||0));attempts.forEach(attempt=>renderReview(host,attempt));}
+onAuthStateChanged(auth,async user=>{if(!user){location.replace("student-login.html");return;}try{const snap=await getDoc(doc(db,"students",user.uid));if(!snap.exists()||snap.data().status!=="approved"){await signOut(auth);location.replace("student-login.html");return;}student={uid:user.uid,...snap.data()};$("welcome").textContent=`Welcome, ${student.name||"Student"}`;$("studentInfo").textContent=`Approved Class ${student.class}`;$("logout").hidden=false;const active=await getActiveExamSession();if(active.data?.active){location.replace("exam-player.html");return;}message("No examination is currently in progress. Choose an available examination below.");await Promise.all([loadExams(),loadHistory()]);}catch(e){console.error(e);message("Unable to load the examination centre. Please try again.",true);}});
+$("logout").addEventListener("click",async()=>{await signOut(auth);location.replace("student-login.html");});$("backToPortal").addEventListener("click",()=>location.assign("student-portal.html"));
+</script></body></html>

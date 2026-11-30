@@ -1,0 +1,18 @@
+{
+  "name": "pmc-secure-cbt-functions",
+  "private": true,
+  "engines": {
+    "node": "22"
+  },
+  "main": "index.js",
+  "dependencies": {
+    "firebase-admin": "^14.5.1",
+    "firebase-functions": "^7.4.0"
+  },
+  "scripts": {
+    "seed:emulator": "node seed-emulator.js",
+    "test": "node --test"
+  },
+  "version": "13.3.2",
+  "description": "PMC V13.3.2 production candidate; Firebase Functions dependency refresh"
+}

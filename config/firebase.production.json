@@ -1,0 +1,13 @@
+{
+  "environment": "production",
+  "firebaseConfig": {
+    "apiKey": "AIzaSyB-iHtuA_hME0_uxezZij-_yeWPdi_kD04",
+    "authDomain": "pandey-mathematics-classes.firebaseapp.com",
+    "projectId": "pandey-mathematics-classes",
+    "storageBucket": "pandey-mathematics-classes.firebasestorage.app",
+    "messagingSenderId": "523762241856",
+    "appId": "1:523762241856:web:4402efc76a1f8463c66aa5"
+  },
+  "emulators": {},
+  "functionsRegion": "asia-south2"
+}
