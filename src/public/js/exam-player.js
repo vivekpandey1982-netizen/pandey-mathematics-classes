@@ -11,7 +11,8 @@ const ui = {
   loading: $("loadingState"), loadingMessage: $("loadingMessage"), main: $("examMain"), result: $("resultState"),
   title: $("examTitle"), student: $("studentMeta"), timer: $("examTimer"), save: $("saveStatus"), network: $("networkStatus"),
   tabs: $("subjectTabs"), instruction: $("questionInstruction"), question: $("questionScroll"), palette: $("questionPalette"),
-  summary: $("paletteSummary"), candidate: $("candidateCard")
+  summary: $("paletteSummary"), candidate: $("candidateCard"),
+  instructionsButton: $("viewInstructions"), instructionsDialog: $("instructionsDialog"), instructionsText: $("instructionsText"), closeInstructions: $("closeInstructions")
 };
 let student = null, exam = null, timerHandle = null, saveHandle = null, mutationVersion = 0;
 let saveInFlight = false, saveQueued = false, submitting = false, submitted = false, deadlineReached = false, revisionConflict = false;
@@ -174,7 +175,15 @@ function updateTimer() {
   if(remain<=0&&!deadlineReached){deadlineReached=true;submitCurrentAttempt(true);}
 }
 function onVisibility(){if(document.hidden&&!submitted){tabSwitchCount=Math.min(10000,tabSwitchCount+1);markDirty(0);}}
+function showInstructions() {
+ if (!exam || !ui.instructionsDialog || !ui.instructionsText) return;
+ ui.instructionsText.textContent = String(exam.instructions || "").trim() || "No additional instructions have been provided for this examination.";
+ if (!ui.instructionsDialog.open) ui.instructionsDialog.showModal();
+ if (window.MathJax?.typesetPromise) window.MathJax.typesetPromise([ui.instructionsText]).catch(() => {});
+}
 function attachControls(){
+  ui.instructionsButton.addEventListener("click", showInstructions);
+  ui.closeInstructions.addEventListener("click", () => ui.instructionsDialog.close());
   const paletteToggle=$("paletteToggle"),paletteCard=$("paletteCard");
   if(paletteToggle&&paletteCard){
     paletteToggle.addEventListener("click",()=>{
@@ -195,7 +204,7 @@ function attachControls(){
 }
 function initializeExam(data) {
   const s=data.session,questions=Array.isArray(s.questions)?s.questions:[];if(!questions.length)throw new Error("The active examination has no available questions.");const n=questions.length;
-  exam={sessionId:s.sessionId,title:data.examTitle||"Secure Examination",questions,schemaVersion:Number(s.schemaVersion)|| (Array.isArray(s.responses)?2:1),answers:isAnswerArray(s.answers,n)?[...s.answers]:Array(n).fill(-1),responses:isResponseArray(s.responses,questions)?s.responses.map(r=>r?JSON.parse(JSON.stringify(r)):null):Array(n).fill(null),visited:isBoolArray(s.visited,n)?[...s.visited]:Array(n).fill(false),marked:isBoolArray(s.marked,n)?[...s.marked]:Array(n).fill(false),currentQuestionIndex:Math.max(0,Math.min(n-1,Number(s.currentQuestionIndex)||0)),deadlineMillis:Number(s.deadlineMillis),serverTimeOffsetMillis:Number(data.serverNowMillis)-Date.now(),progressRevision:Number(s.progressRevision)||0,marksCorrect:Number(s.markingScheme?.correct??4),marksWrong:Math.abs(Number(s.markingScheme?.incorrect??-1))};
+  exam={sessionId:s.sessionId,examId:data.examId||"",instructions:String(data.instructions||""),title:data.examTitle||"Secure Examination",questions,schemaVersion:Number(s.schemaVersion)|| (Array.isArray(s.responses)?2:1),answers:isAnswerArray(s.answers,n)?[...s.answers]:Array(n).fill(-1),responses:isResponseArray(s.responses,questions)?s.responses.map(r=>r?JSON.parse(JSON.stringify(r)):null):Array(n).fill(null),visited:isBoolArray(s.visited,n)?[...s.visited]:Array(n).fill(false),marked:isBoolArray(s.marked,n)?[...s.marked]:Array(n).fill(false),currentQuestionIndex:Math.max(0,Math.min(n-1,Number(s.currentQuestionIndex)||0)),deadlineMillis:Number(s.deadlineMillis),serverTimeOffsetMillis:Number(data.serverNowMillis)-Date.now(),progressRevision:Number(s.progressRevision)||0,marksCorrect:Number(s.markingScheme?.correct??4),marksWrong:Math.abs(Number(s.markingScheme?.incorrect??-1))};
   pendingKey=`pmc-cbt-pending:${student.uid}:${exam.sessionId}`;const restored=restorePending(s);tabSwitchCount=Number(s.tabSwitchCount)||0;ui.title.textContent=exam.title;ui.student.textContent=`${student.name||"Student"} · Class ${student.class}`;ui.candidate.textContent=`${student.name||"Student"} · Class ${student.class}`;ui.loading.hidden=true;ui.main.hidden=false;attachControls();renderQuestion();markDirty(0);
   if(restored){mutationVersion++;setSave("Restored pending changes · synchronizing…","pending");flushSaves();}else setSave("Connected to exam server","saved");
   updateTimer();timerHandle=setInterval(updateTimer,1000);document.addEventListener("visibilitychange",onVisibility);visibilityAttached=true;
@@ -203,7 +212,15 @@ function initializeExam(data) {
 async function initializeForUser(user){
   if(!user){location.replace("student-login.html");return;}if(initializedUid===user.uid)return;initializedUid=user.uid;
   ui.loadingMessage.textContent="Verifying student approval…";const snap=await getDoc(doc(db,"students",user.uid));if(!snap.exists()||snap.data().status!=="approved"){location.replace("student-login.html");return;}student={uid:user.uid,...snap.data()};
-  ui.loadingMessage.textContent="Restoring your active examination…";const response=await getActiveExamSession();if(!response.data?.active){location.replace("secure-exam.html");return;}initializeExam(response.data);
+  ui.loadingMessage.textContent="Restoring your active examination…";const response=await getActiveExamSession();if(!response.data?.active){location.replace("secure-exam.html");return;}  const activeData = response.data;
+  let instructions = null;
+  try { instructions = sessionStorage.getItem("pmc-cbt-instructions:" + activeData.examId); } catch (_) {}
+  if (instructions === null) {
+   try { const examSnapshot = await getDoc(doc(db, "exams", activeData.examId)); if (examSnapshot.exists()) instructions = String(examSnapshot.data().instructions || ""); }
+   catch (error) { console.warn("Could not reload examination instructions:", error); }
+  }
+  activeData.instructions = instructions == null ? "" : String(instructions);
+  initializeExam(activeData);
 }
 window.addEventListener("offline",()=>{ui.network.textContent="Offline · changes will wait to synchronize";if(!submitted)setSave("Offline · waiting to sync","pending");});
 window.addEventListener("online",()=>{ui.network.textContent="Connection restored";if(!exam||submitted)return;if(Date.now()+exam.serverTimeOffsetMillis>=exam.deadlineMillis){deadlineReached=true;submitCurrentAttempt(true);}else flushSaves();});
