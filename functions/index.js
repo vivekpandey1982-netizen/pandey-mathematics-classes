@@ -1138,7 +1138,7 @@ exports.adminPreviewExamAnswerKeyCorrection = onCall({ region: REGION }, async (
     correctedQuestionCount: plan.changes.length,
     affectedAttemptCount: plan.attempts.length,
     scoreChangedCount: plan.scoreChangedCount,
-    scoreChanges: plan.scoreChanges.slice(0, 100)
+    scoreChanges: plan.scoreChanges.filter((item) => item.scoreChanged).slice(0, 100)
   };
 });
 
