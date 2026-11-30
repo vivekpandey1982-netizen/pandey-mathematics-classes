@@ -167,6 +167,28 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
 .regrade-dialog-message{margin:0;min-height:18px;color:#475569;font-size:13px}
 @media(max-width:600px){.regrade-dialog-inner{padding:14px}.regrade-question-controls{grid-template-columns:1fr}}
 
+
+.answer-key-dialog{width:min(980px,calc(100% - 28px));max-height:92vh;border:0;border-radius:14px;padding:0;color:#182538;box-shadow:0 22px 70px rgba(15,23,42,.3)}
+.answer-key-dialog::backdrop{background:rgba(15,23,42,.6)}
+.answer-key-dialog-inner{padding:20px;max-height:92vh;display:flex;flex-direction:column;gap:12px}
+.answer-key-dialog-inner h2{margin:0;color:#10233f}
+.answer-key-note{margin:0;padding:10px 12px;border:1px solid #bfdbfe;border-radius:8px;background:#eff6ff;color:#1e3a8a;font-size:13px;line-height:1.5}
+.answer-key-warning{margin:0;padding:10px 12px;border:1px solid #fed7aa;border-radius:8px;background:#fff7ed;color:#9a3412;font-size:13px;line-height:1.5}
+.answer-key-question-list{overflow:auto;min-height:100px;max-height:48vh;display:grid;gap:10px;padding:2px}
+.answer-key-question{border:1px solid var(--border);border-radius:9px;padding:12px;background:#fff}
+.answer-key-question p{margin:4px 0;line-height:1.5;overflow-wrap:anywhere}
+.answer-key-question .resource-meta{font-size:12px;color:#64748b}
+.answer-key-question label{display:inline-flex;align-items:center;gap:6px;margin:4px 12px 4px 0;font-size:13px}
+.answer-key-question select,.answer-key-question input[type=text]{margin-top:5px;min-height:36px;padding:7px;border:1px solid var(--border);border-radius:7px;background:#fff}
+.answer-key-field{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:8px}
+.answer-key-field>label{display:block;margin:0;font-weight:700}
+.answer-key-field input,.answer-key-field select{display:block;width:100%;box-sizing:border-box}
+.answer-key-reason{display:block;margin:0;font-size:13px;font-weight:700}
+.answer-key-reason textarea{display:block;width:100%;box-sizing:border-box;min-height:72px;margin-top:5px;padding:9px;border:1px solid var(--border);border-radius:7px;resize:vertical}
+.answer-key-dialog-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.answer-key-dialog-message{margin:0;min-height:18px;color:#334155;font-size:13px;line-height:1.5}
+@media(max-width:600px){.answer-key-dialog-inner{padding:14px}.answer-key-field{grid-template-columns:1fr}}
+
 </style>
 </head>
 <body>
@@ -524,6 +546,26 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
 </section>
 
 
+
+<dialog id="answerKeyCorrectionDialog" class="answer-key-dialog" aria-labelledby="answerKeyCorrectionTitle">
+  <div class="answer-key-dialog-inner">
+    <h2 id="answerKeyCorrectionTitle">Correct answer key and regrade all attempts</h2>
+    <p id="answerKeyExamSummary" class="hint"></p>
+    <p class="answer-key-note">This operation changes only the private answer key for the selected examination, then recalculates every submitted attempt using the original saved answers and the existing marking rules. Revised scores and answer reviews will appear in each affected student's portal. An audit record is created.</p>
+    <p class="answer-key-warning">Preview first. No student result or answer key is changed until you select Apply after reviewing the impact.</p>
+    <div id="answerKeyQuestionList" class="answer-key-question-list"></div>
+    <label class="answer-key-reason" for="answerKeyCorrectionReason">Reason for the answer-key correction (required)
+      <textarea id="answerKeyCorrectionReason" maxlength="500" placeholder="For example: The published answer key for Question 5 was incorrect after rechecking the solution."></textarea>
+    </label>
+    <p id="answerKeyCorrectionMessage" class="answer-key-dialog-message" role="status"></p>
+    <div class="answer-key-dialog-actions">
+      <button type="button" class="secondary-button" id="closeAnswerKeyCorrection">Close</button>
+      <button type="button" class="secondary-button" id="previewAnswerKeyCorrection">Preview impact</button>
+      <button type="button" id="applyAnswerKeyCorrection" hidden>Apply correction to all attempts</button>
+    </div>
+  </div>
+</dialog>
+
 <dialog id="regradeDialog" class="regrade-dialog" aria-labelledby="regradeTitle">
   <div class="regrade-dialog-inner">
     <h2 id="regradeTitle">Re-evaluate submitted attempt</h2>
@@ -562,6 +604,8 @@ const ADMIN_UID = "6Z7MBdLK3HT4HDlXGiCXmQFron42";
 const adminSaveExamCallable = httpsCallable(functions, "adminSaveExam");
 const adminGetExamCallable = httpsCallable(functions, "adminGetExam");
 const adminRegradeExamAttemptCallable = httpsCallable(functions, "adminRegradeExamAttempt");
+const adminPreviewExamAnswerKeyCorrectionCallable = httpsCallable(functions, "adminPreviewExamAnswerKeyCorrection");
+const adminApplyExamAnswerKeyCorrectionCallable = httpsCallable(functions, "adminApplyExamAnswerKeyCorrection");
 const $ = (id) => document.getElementById(id);
 
 // Keep administrator authentication isolated to this browser tab. Student sign-in
@@ -605,6 +649,8 @@ let secureExamAttemptsCache = [];
 let examDraftQuestions = [];
 let savedExamId = null;
 let regradingAttempt = null;
+let answerKeyCorrectionExam = null;
+let answerKeyCorrectionPreview = null;
 
 function updateOverview() {
     $("statTotalStudents").textContent = studentsCache.length;
@@ -827,10 +873,169 @@ async function loadSecureExams() {
                 } catch (error) { console.error(error); $("examCreatorMessage").textContent = error?.message || "Unable to load the private answer key."; }
                 finally { edit.disabled = false; }
             });
-            card.append(heading, detail, edit); list.appendChild(card);
+            const correctKey = document.createElement("button"); correctKey.type = "button"; correctKey.className = "secondary-button"; correctKey.textContent = "Correct Answer Key & Regrade All"; correctKey.addEventListener("click", () => openAnswerKeyCorrection(exam));
+            card.append(heading, detail, edit, correctKey); list.appendChild(card);
         });
     } catch (error) { console.error(error); list.textContent = "Could not load secure exams."; }
 }
+
+
+function appendAnswerKeyCorrectionQuestion(host, question, index) {
+    const type = question.questionType || "single";
+    const row = document.createElement("section"); row.className = "answer-key-question";
+    const heading = document.createElement("strong"); heading.textContent = "Question " + (index + 1) + " · " + (type === "multiple" ? "Multiple Correct" : type === "numerical" ? "Numerical Answer" : "Single Correct");
+    const prompt = document.createElement("p"); prompt.textContent = question.text || "Question text unavailable.";
+    row.append(heading, prompt);
+
+    if (type === "single") {
+        const field = document.createElement("div"); field.className = "answer-key-field";
+        const label = document.createElement("label"); label.textContent = "Correct option";
+        const select = document.createElement("select"); select.dataset.answerKeySingle = String(index);
+        (question.options || []).forEach((value, optionIndex) => {
+            const option = document.createElement("option");
+            option.value = String(optionIndex);
+            option.textContent = String.fromCharCode(65 + optionIndex) + ". " + value;
+            select.appendChild(option);
+        });
+        select.value = String(question.correctIndex ?? 0);
+        label.appendChild(select); field.appendChild(label); row.appendChild(field);
+    } else if (type === "multiple") {
+        const label = document.createElement("p"); label.className = "resource-meta"; label.textContent = "Correct options (select at least two). Existing 16-combination marking rules will be preserved."; row.appendChild(label);
+        const choices = document.createElement("div");
+        const selected = new Set(question.correctIndices || []);
+        (question.options || []).forEach((value, optionIndex) => {
+            const optionLabel = document.createElement("label");
+            const checkbox = document.createElement("input"); checkbox.type = "checkbox";
+            checkbox.dataset.answerKeyMultiple = String(index); checkbox.dataset.optionIndex = String(optionIndex);
+            checkbox.checked = selected.has(optionIndex);
+            const text = document.createElement("span"); text.textContent = String.fromCharCode(65 + optionIndex) + ". " + value;
+            optionLabel.append(checkbox, text); choices.appendChild(optionLabel);
+        });
+        row.appendChild(choices);
+    } else if (type === "numerical") {
+        const field = document.createElement("div"); field.className = "answer-key-field";
+        const answerLabel = document.createElement("label"); answerLabel.textContent = "Correct numerical answer";
+        const answerInput = document.createElement("input"); answerInput.type = "text"; answerInput.dataset.answerKeyNumericalAnswer = String(index); answerInput.value = String(question.correctAnswer ?? "");
+        answerLabel.appendChild(answerInput);
+        const toleranceLabel = document.createElement("label"); toleranceLabel.textContent = "Accepted tolerance";
+        const toleranceInput = document.createElement("input"); toleranceInput.type = "text"; toleranceInput.dataset.answerKeyNumericalTolerance = String(index); toleranceInput.value = String(question.tolerance ?? "0");
+        toleranceLabel.appendChild(toleranceInput);
+        field.append(answerLabel, toleranceLabel); row.appendChild(field);
+    }
+    host.appendChild(row);
+}
+
+async function openAnswerKeyCorrection(exam) {
+    const button = event?.currentTarget;
+    if (!(await requireAdminSession(dashboardMessage, $("examAttemptList")))) return;
+    if (button) button.disabled = true;
+    try {
+        const response = await adminGetExamCallable({ examId: exam.id });
+        answerKeyCorrectionExam = { id: exam.id, data: response.data.exam };
+        answerKeyCorrectionPreview = null;
+        $("answerKeyExamSummary").textContent = (exam.title || "Examination") + " · Class " + exam.targetClass + " · " + (exam.totalQuestions || 0) + " questions";
+        $("answerKeyCorrectionReason").value = "";
+        $("answerKeyCorrectionMessage").textContent = "";
+        $("applyAnswerKeyCorrection").hidden = true;
+        const host = $("answerKeyQuestionList"); host.replaceChildren();
+        (answerKeyCorrectionExam.data.questions || []).forEach((question, index) => appendAnswerKeyCorrectionQuestion(host, question, index));
+        if (!$("answerKeyCorrectionDialog").open) $("answerKeyCorrectionDialog").showModal();
+    } catch (error) {
+        console.error("Load private answer key for correction failed:", error);
+        dashboardMessage.textContent = error?.message || "Could not load the private answer key.";
+    } finally {
+        if (button) button.disabled = false;
+    }
+}
+
+function collectAnswerKeyCorrections() {
+    if (!answerKeyCorrectionExam) return [];
+    const questions = answerKeyCorrectionExam.data.questions || [];
+    const corrections = [];
+    questions.forEach((question, index) => {
+        const type = question.questionType || "single";
+        if (type === "single") {
+            const input = $("answerKeyQuestionList").querySelector('[data-answer-key-single="' + index + '"]');
+            const next = Number(input?.value);
+            if (Number.isInteger(next) && next !== Number(question.correctIndex)) corrections.push({ questionIndex: index, correctIndex: next });
+        } else if (type === "multiple") {
+            const inputs = [...$("answerKeyQuestionList").querySelectorAll('[data-answer-key-multiple="' + index + '"]')];
+            const next = inputs.filter(input => input.checked).map(input => Number(input.dataset.optionIndex)).sort((a,b)=>a-b);
+            const previous = [...(question.correctIndices || [])].sort((a,b)=>a-b);
+            if (JSON.stringify(next) !== JSON.stringify(previous)) corrections.push({ questionIndex: index, correctIndices: next });
+        } else if (type === "numerical") {
+            const answer = $("answerKeyQuestionList").querySelector('[data-answer-key-numerical-answer="' + index + '"]')?.value.trim() ?? "";
+            const tolerance = $("answerKeyQuestionList").querySelector('[data-answer-key-numerical-tolerance="' + index + '"]')?.value.trim() ?? "";
+            const correction = { questionIndex: index };
+            if (answer !== String(question.correctAnswer ?? "").trim()) correction.correctAnswer = answer;
+            if (tolerance !== String(question.tolerance ?? "0").trim()) correction.tolerance = tolerance;
+            if (Object.keys(correction).length > 1) corrections.push(correction);
+        }
+    });
+    return corrections;
+}
+
+$("closeAnswerKeyCorrection").addEventListener("click", () => $("answerKeyCorrectionDialog").close());
+$("answerKeyCorrectionDialog").addEventListener("close", () => { answerKeyCorrectionExam = null; answerKeyCorrectionPreview = null; });
+$("previewAnswerKeyCorrection").addEventListener("click", async () => {
+    if (!answerKeyCorrectionExam) return;
+    const reason = $("answerKeyCorrectionReason").value.trim();
+    if (reason.length < 5) { $("answerKeyCorrectionMessage").textContent = "Please enter a reason of at least 5 characters."; return; }
+    const corrections = collectAnswerKeyCorrections();
+    if (!corrections.length) { $("answerKeyCorrectionMessage").textContent = "No answer-key changes detected."; $("applyAnswerKeyCorrection").hidden = true; return; }
+    const button = $("previewAnswerKeyCorrection"); button.disabled = true;
+    $("applyAnswerKeyCorrection").hidden = true;
+    $("answerKeyCorrectionMessage").textContent = "Calculating the impact. No records will be changed…";
+    try {
+        const response = await adminPreviewExamAnswerKeyCorrectionCallable({
+            examId: answerKeyCorrectionExam.id, reason, corrections
+        });
+        answerKeyCorrectionPreview = {
+            examId: answerKeyCorrectionExam.id,
+            reason,
+            corrections,
+            keyUpdatedAtMillis: response.data.keyUpdatedAtMillis
+        };
+        const data = response.data || {};
+        $("answerKeyCorrectionMessage").textContent =
+            "Preview only — no changes made. " + data.affectedAttemptCount + " submitted attempt(s) will be recalculated; " +
+            data.scoreChangedCount + " student score(s) will change. Corrected questions: " + data.correctedQuestionCount + ".";
+        $("applyAnswerKeyCorrection").hidden = false;
+        $("applyAnswerKeyCorrection").disabled = false;
+    } catch (error) {
+        console.error("Answer-key correction preview failed:", error);
+        answerKeyCorrectionPreview = null;
+        $("answerKeyCorrectionMessage").textContent = error?.message || "Could not preview the answer-key correction.";
+    } finally { button.disabled = false; }
+});
+
+$("applyAnswerKeyCorrection").addEventListener("click", async () => {
+    if (!answerKeyCorrectionPreview) { $("answerKeyCorrectionMessage").textContent = "Preview the correction again before applying it."; return; }
+    const preview = answerKeyCorrectionPreview;
+    const changes = preview.corrections.length;
+    if (!confirm("Apply " + changes + " answer-key correction(s) and recalculate every submitted attempt for this examination? This changes the private key and student results. The action is audited.")) return;
+    const button = $("applyAnswerKeyCorrection"); button.disabled = true;
+    $("answerKeyCorrectionMessage").textContent = "Applying the answer-key correction and updating submitted results…";
+    try {
+        const response = await adminApplyExamAnswerKeyCorrectionCallable({
+            examId: preview.examId,
+            reason: preview.reason,
+            corrections: preview.corrections,
+            expectedKeyUpdatedAtMillis: preview.keyUpdatedAtMillis
+        });
+        const data = response.data || {};
+        $("answerKeyCorrectionMessage").textContent =
+            "Correction saved. " + data.affectedAttemptCount + " attempt(s) recalculated; " +
+            data.scoreChangedCount + " score(s) changed. Audit ID: " + data.auditId + ".";
+        answerKeyCorrectionPreview = null;
+        await Promise.all([loadSecureExams(), loadSecureExamAttempts()]);
+        button.hidden = true;
+    } catch (error) {
+        console.error("Answer-key correction failed:", error);
+        $("answerKeyCorrectionMessage").textContent = error?.message || "Could not apply the correction.";
+        button.disabled = false;
+    }
+});
 
 function regradeAnswerText(question) {
     const type = question.questionType || "single";
