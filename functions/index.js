@@ -459,7 +459,7 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
         schemaVersion: 2
       } : {}),
       questionOrder: order, questionCount: questions.length, durationMinutes: exam.durationMinutes,
-      startedAt: now, deadline, tabSwitchCount: 0, visited: Array(questions.length).fill(false),
+      startedAt: now, deadline, tabSwitchCount: 0, tabSwitchReviewFlag: false, visited: Array(questions.length).fill(false),
       marked: Array(questions.length).fill(false), currentQuestionIndex: 0, progressRevision: 0,
       createdAt: FieldValue.serverTimestamp(), markingScheme: exam.markingScheme
     });
@@ -525,7 +525,10 @@ exports.saveExamProgress = onCall({ region: REGION }, async (request) => {
     const current = Number(session.progressRevision) || 0;
     if (expectedRevision !== undefined && expectedRevision !== current) throw new HttpsError('failed-precondition', 'This examination was updated in another tab or session. Reload to restore the latest saved state.');
     const next = current + 1;
-    const update = { answers, currentQuestionIndex, tabSwitchCount, progressRevision: next, lastSavedAt: FieldValue.serverTimestamp() };
+    // Keep the counter monotonic across retries, reconnects and stale local snapshots.
+    const savedTabSwitchCount = Math.max(tabSwitchCount, Math.max(0, Number(session.tabSwitchCount) || 0));
+    const tabSwitchReviewFlag = Boolean(session.tabSwitchReviewFlag) || savedTabSwitchCount >= 3;
+    const update = { answers, currentQuestionIndex, tabSwitchCount: savedTabSwitchCount, tabSwitchReviewFlag, progressRevision: next, lastSavedAt: FieldValue.serverTimestamp() };
     if (session.schemaVersion === 2 || Array.isArray(session.responses)) update.responses = responses;
     if (visited !== undefined) update.visited = visited;
     if (marked !== undefined) update.marked = marked;
@@ -565,6 +568,11 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
     if (!examSnap.exists || !keySnap.exists) throw new HttpsError('internal', 'Exam data is unavailable.');
     const now = Timestamp.now();
     const expired = now.toMillis() >= session.deadline.toMillis();
+    const savedTabSwitchCount = Math.max(
+      Math.max(0, Math.min(10000, Number(tabSwitchCount) || 0)),
+      Math.max(0, Number(session.tabSwitchCount) || 0)
+    );
+    const tabSwitchReviewFlag = Boolean(session.tabSwitchReviewFlag) || savedTabSwitchCount >= 3;
     const answers = expired ? session.answers : (Array.isArray(finalAnswers) ? finalAnswers : session.answers);
     const oldVisited = Array.isArray(session.visited) ? session.visited : Array(session.questionCount).fill(false);
     const oldMarked = Array.isArray(session.marked) ? session.marked : Array(session.questionCount).fill(false);
@@ -663,12 +671,12 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
       ...(isSchemaV2 ? { partialCount, responses } : {}),
       answers, visited, marked, questionSnapshot: review, subjectBreakdown,
       durationMinutes: session.durationMinutes, startedAt: session.startedAt, submittedAt: now,
-      tabSwitchCount: Math.max(tabSwitchCount, Number(session.tabSwitchCount) || 0), autoSubmitted: expired
+      tabSwitchCount: savedTabSwitchCount, tabSwitchReviewFlag, autoSubmitted: expired
     };
     tx.create(attemptRef, attempt);
     tx.update(sessionRef, { status: 'submitted', submittedAt: now, attemptId: attemptRef.id,
       answers, ...(isSchemaV2 ? { responses } : {}), visited, marked,
-      tabSwitchCount: attempt.tabSwitchCount, autoSubmitted: expired });
+      tabSwitchCount: attempt.tabSwitchCount, tabSwitchReviewFlag: attempt.tabSwitchReviewFlag, autoSubmitted: expired });
     const participationRef = db.doc(`examParticipation/${session.examId}_${uid}`);
     tx.set(participationRef, { activeSessionId: null, lastSubmittedAt: now, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     if (lockSnap.exists && lockSnap.data().activeSessionId === sessionId) tx.set(lockRef, { activeSessionId: null, lastSubmittedAt: now, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
