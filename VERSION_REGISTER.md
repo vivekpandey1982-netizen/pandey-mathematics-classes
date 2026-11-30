@@ -152,3 +152,18 @@ Hosting 5500; Functions 5501; Hub 5502 (loopback only); UI 5503 (loopback only);
 - Production Firestore rules/indexes are intentionally not included in the deployment target because the user previously confirmed the published rules are working. They must not be redeployed without a separate comparison and approval.
 - Corrected the Contact page WhatsApp link to the institute contact number already used on the home page.
 - No live Firebase deployment was performed while preparing this release.
+
+
+## V13.4 — Admin Re-evaluation (30 Nov 2026)
+
+- Added individual submitted-attempt re-evaluation with question-level marks/status validation and before/after audit history.
+- Added answer-key correction with a read-only preview, score-impact summary, explicit apply confirmation, transactional update of the private key and submitted attempts, and an exam-wide audit record.
+- Supports single-correct, multiple-correct (including maximum marks and all 16 selection rules), and numerical answer/tolerance corrections.
+- Exam-wide apply is limited to 200 submitted attempts per exam; larger batches abort without writes.
+- Added Admin-only audit retrieval combining individual and exam-wide re-evaluation events.
+- Four callable functions were deployed separately to the live Firebase project with owner approval: `adminRegradeExamAttempt`, `adminPreviewExamAnswerKeyCorrection`, `adminApplyExamAnswerKeyCorrection`, and `adminGetExamAttemptAudit`.
+- The owner confirmed successful live-connected preview testing of Admin re-evaluation, answer-key correction, audit history, and student-side updated results.
+- Incremental V13.4 changes since the V13.3.3 checkpoint modify only `functions/index.js` and `src/public/secure-exam-admin.html`; student CBT page/player files, Firestore rules and indexes are unchanged by this incremental feature work.
+- Review-branch maintenance: both Windows deployment helpers now explicitly target the six core CBT functions rather than the entire Functions codebase. New automated tests cover individual re-evaluation, read-only preview, batch apply and attempt isolation, stale-preview rejection, the 200-attempt cap, Admin-only access, and deployment-script scope.
+- The newly added tests have been syntax-checked, but still require execution in the owner's Node.js 22 environment before sign-off.
+- PR #1 remains open and unmerged. The production website has not been deployed. Any future merge to `main` or production website deployment requires separate explicit owner approval.
