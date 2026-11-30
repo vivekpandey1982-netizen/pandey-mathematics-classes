@@ -1,0 +1,573 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const Module = require('node:module');
+
+class MockHttpsError extends Error {
+  constructor(code, message) { super(message); this.code = code; }
+}
+class MockTimestamp {
+  constructor(ms) { this.ms = ms; }
+  toMillis() { return this.ms; }
+  toDate() { return new Date(this.ms); }
+  static now() { return new MockTimestamp(Date.now()); }
+  static fromMillis(ms) { return new MockTimestamp(ms); }
+  static fromDate(date) { return new MockTimestamp(date.getTime()); }
+}
+
+const store = new Map();
+let nextId = 1;
+const serverTimestamp = Object.freeze({ __mockServerTimestamp: true });
+const clone = (value) => value === undefined ? undefined : structuredClone(value);
+
+class MockDocRef {
+  constructor(path) { this.path = path; this.id = path.split('/').pop(); }
+  async get() {
+    const value = store.get(this.path);
+    return { exists: value !== undefined, id: this.id, data: () => value };
+  }
+}
+class MockQuery {
+  constructor(collection, field, value) { Object.assign(this, { collection, field, value }); }
+  async get() {
+    const docs = [];
+    for (const [path, data] of store.entries()) {
+      if (path.startsWith(`${this.collection}/`) && data?.[this.field] === this.value) {
+        const ref = new MockDocRef(path);
+        docs.push({ id: ref.id, ref, exists: true, data: () => data });
+      }
+    }
+    return { docs, empty: docs.length === 0, size: docs.length };
+  }
+}
+const mockDb = {
+  doc(path) { return new MockDocRef(path); },
+  collection(name) {
+    return {
+      doc(id) { return new MockDocRef(`${name}/${id || `phase3-${nextId++}`}`); },
+      where(field, _operator, value) { return new MockQuery(name, field, value); }
+    };
+  },
+  async runTransaction(callback) {
+    const writes = [];
+    const tx = {
+      async get(ref) { return ref instanceof MockQuery ? ref.get() : ref.get(); },
+      create(ref, value) { writes.push({ type: 'create', ref, value: clone(value) }); },
+      update(ref, value) { writes.push({ type: 'update', ref, value: clone(value) }); },
+      set(ref, value, options = {}) { writes.push({ type: 'set', ref, value: clone(value), options }); }
+    };
+    const result = await callback(tx);
+    for (const write of writes) {
+      const previous = store.get(write.ref.path);
+      if (write.type === 'create' && previous !== undefined) throw new Error(`Document already exists: ${write.ref.path}`);
+      if (write.type === 'update' && previous === undefined) throw new Error(`Document missing: ${write.ref.path}`);
+      if (write.type === 'set' && write.options.merge) store.set(write.ref.path, { ...(previous || {}), ...write.value });
+      else if (write.type === 'update') store.set(write.ref.path, { ...previous, ...write.value });
+      else store.set(write.ref.path, write.value);
+    }
+    return result;
+  }
+};
+
+const originalLoad = Module._load;
+Module._load = function(request, parent, isMain) {
+  if (request === 'firebase-functions/v2/https') return { onCall: (_options, handler) => handler, HttpsError: MockHttpsError };
+  if (request === 'firebase-admin/app') return { initializeApp() {} };
+  if (request === 'firebase-admin/firestore') {
+    return { getFirestore: () => mockDb, Timestamp: MockTimestamp, FieldValue: { serverTimestamp: () => serverTimestamp } };
+  }
+  return originalLoad.call(this, request, parent, isMain);
+};
+const functions = require('../index');
+Module._load = originalLoad;
+
+const studentUid = 'student-phase3';
+const student = { uid: studentUid, name: 'Test Student', class: '10', status: 'approved' };
+const admin = { uid: '6Z7MBdLK3HT4HDlXGiCXmQFron42' };
+const rules = Array.from({ length: 16 }, (_, mask) => ({
+  selectedIndices: [0, 1, 2, 3].filter(index => mask & (1 << index)),
+  marks: mask === 5 ? 4 : mask === 1 || mask === 4 ? 2 : mask === 0 ? 0 : -1
+}));
+
+function seedMixedSession({ expired = false, responses } = {}) {
+  store.clear();
+  store.set(`students/${studentUid}`, student);
+  store.set('exams/exam-phase3', {
+    schemaVersion: 2, title: 'Phase 3 Mixed Test', targetClass: '10', durationMinutes: 30,
+    markingScheme: { correct: 4, incorrect: -1, unattempted: 0 },
+    questions: [
+      { questionType: 'single', text: '2 + 2?', options: ['1', '2', '3', '4'], subject: 'Maths' },
+      { questionType: 'multiple', text: 'Select primes', options: ['2', '4', '5', '9'], subject: 'Maths' },
+      { questionType: 'numerical', text: '5/2?', subject: 'Maths' }
+    ]
+  });
+  store.set('examAnswerKeys/exam-phase3', { questions: [
+    { correctIndex: 3, explanation: 'Four.' },
+    { correctIndices: [0, 2], maxMarks: 4, markingRules: { allowNegativeScore: true, rules } },
+    { correctAnswer: '2.50', tolerance: '0.01', numericalMarking: { correct: 4, incorrect: -1, unattempted: 0 } }
+  ] });
+  const session = {
+    examId: 'exam-phase3', examTitle: 'Phase 3 Mixed Test', studentUid, studentName: 'Test Student', studentClass: '10',
+    status: 'in_progress', schemaVersion: 2, questionCount: 3, questionOrder: [1, 2, 0],
+    questionTypes: ['multiple', 'numerical', 'single'], answers: [-1, -1, 3],
+    responses: responses || [null, null, null], visited: [true, true, true], marked: [false, false, false],
+    currentQuestionIndex: 2, progressRevision: 4, tabSwitchCount: 1,
+    startedAt: MockTimestamp.fromMillis(Date.now() - 10000),
+    deadline: MockTimestamp.fromMillis(expired ? Date.now() - 1000 : Date.now() + 600000),
+    durationMinutes: 30, markingScheme: { correct: 4, incorrect: -1, unattempted: 0 }
+  };
+  store.set('examSessions/session-phase3', session);
+  store.set(`examParticipation/exam-phase3_${studentUid}`, { studentUid, activeSessionId: 'session-phase3' });
+  store.set(`activeExamLocks/${studentUid}`, { activeSessionId: 'session-phase3' });
+  return session;
+}
+
+const auth = { auth: { uid: studentUid } };
+
+test('getActiveExamSession restores the typed responses array without exposing answer keys', async () => {
+  seedMixedSession({ responses: [
+    { type: 'multiple', selectedIndices: [0, 2] },
+    { type: 'numerical', value: '2.50' }, null
+  ] });
+  const result = await functions.getActiveExamSession(auth);
+  assert.equal(result.active, true);
+  assert.deepEqual(result.session.responses, [
+    { type: 'multiple', selectedIndices: [0, 2] },
+    { type: 'numerical', value: '2.50' }, null
+  ]);
+  assert.equal('correctIndices' in result.session.questions[0], false);
+  assert.equal('correctAnswer' in result.session.questions[1], false);
+});
+
+test('saveExamProgress persists typed responses, increments revision and preserves legacy answers', async () => {
+  seedMixedSession();
+  const result = await functions.saveExamProgress({
+    ...auth, data: {
+      sessionId: 'session-phase3', answers: [-1, -1, 2],
+      responses: [
+        { type: 'multiple', selectedIndices: [2, 0] },
+        { type: 'numerical', value: '2.51' }, null
+      ], visited: [true, true, true], marked: [false, true, false],
+      currentQuestionIndex: 1, expectedRevision: 4, tabSwitchCount: 2
+    }
+  });
+  assert.deepEqual(result, { saved: true, progressRevision: 5 });
+  const saved = store.get('examSessions/session-phase3');
+  assert.deepEqual(saved.answers, [-1, -1, 2]);
+  assert.deepEqual(saved.responses, [
+    { type: 'multiple', selectedIndices: [0, 2] },
+    { type: 'numerical', value: '2.51' }, null
+  ]);
+  assert.equal(saved.progressRevision, 5);
+  assert.equal(saved.currentQuestionIndex, 1);
+});
+
+
+test('saveExamProgress preserves a monotonic screen-leaving count and flags the attempt at three events', async () => {
+  seedMixedSession();
+
+  await functions.saveExamProgress({
+    ...auth, data: {
+      sessionId: 'session-phase3', answers: [-1, -1, 3],
+      responses: [null, null, null], currentQuestionIndex: 0,
+      expectedRevision: 4, tabSwitchCount: 0
+    }
+  });
+  let saved = store.get('examSessions/session-phase3');
+  assert.equal(saved.tabSwitchCount, 1, 'a stale/lower client count must not reduce the saved count');
+  assert.equal(saved.tabSwitchReviewFlag, false);
+
+  await functions.saveExamProgress({
+    ...auth, data: {
+      sessionId: 'session-phase3', answers: [-1, -1, 3],
+      responses: [null, null, null], currentQuestionIndex: 0,
+      expectedRevision: 5, tabSwitchCount: 3
+    }
+  });
+  saved = store.get('examSessions/session-phase3');
+  assert.equal(saved.tabSwitchCount, 3);
+  assert.equal(saved.tabSwitchReviewFlag, true);
+});
+
+test('submission persists the screen-leaving count and review flag without changing exam scoring or submission mode', async () => {
+  seedMixedSession();
+  const result = await functions.submitExam({
+    ...auth, data: {
+      sessionId: 'session-phase3', answers: [-1, -1, 3],
+      responses: [
+        { type: 'multiple', selectedIndices: [0, 2] },
+        { type: 'numerical', value: '2.50' }, null
+      ],
+      visited: [true, true, true], marked: [false, false, false],
+      tabSwitchCount: 3
+    }
+  });
+  const savedAttempt = store.get('examAttempts/' + result.attemptId);
+  const savedSession = store.get('examSessions/session-phase3');
+  assert.equal(result.score, 12);
+  assert.equal(result.autoSubmitted, false);
+  assert.equal(savedAttempt.tabSwitchCount, 3);
+  assert.equal(savedAttempt.tabSwitchReviewFlag, true);
+  assert.equal(savedSession.tabSwitchReviewFlag, true);
+  assert.equal(savedSession.status, 'submitted');
+});
+
+test('saveExamProgress rejects a typed response in the legacy answers array and stale revisions', async () => {
+  seedMixedSession();
+  await assert.rejects(functions.saveExamProgress({
+    ...auth, data: { sessionId: 'session-phase3', answers: [1, -1, 3], currentQuestionIndex: 0, expectedRevision: 4 }
+  }), error => error.code === 'invalid-argument');
+  await assert.rejects(functions.saveExamProgress({
+    ...auth, data: { sessionId: 'session-phase3', answers: [-1, -1, 3], responses: [null, null, null], currentQuestionIndex: 0, expectedRevision: 3 }
+  }), error => error.code === 'failed-precondition');
+});
+
+test('manual submission grades multiple, numerical and legacy single responses on the server', async () => {
+  seedMixedSession();
+  const result = await functions.submitExam({
+    ...auth, data: {
+      sessionId: 'session-phase3', answers: [-1, -1, 3],
+      responses: [
+        { type: 'multiple', selectedIndices: [0, 2] },
+        { type: 'numerical', value: '2.51' }, null
+      ], visited: [true, true, true], marked: [false, false, false], tabSwitchCount: 1
+    }
+  });
+  assert.equal(result.score, 12);
+  assert.equal(result.maxScore, 12);
+  assert.equal(result.correctCount, 3);
+  assert.equal(result.partialCount, 0);
+  assert.deepEqual(result.questionSnapshot.map(q => q.questionType), ['multiple', 'numerical', undefined]);
+  assert.equal(result.questionSnapshot[0].marksAwarded, 4);
+  assert.equal(result.questionSnapshot[1].response, '2.51');
+  assert.equal(result.questionSnapshot[1].correctAnswer, '2.50');
+  assert.equal(store.get('examSessions/session-phase3').status, 'submitted');
+  assert.deepEqual(store.get('examAttempts/' + result.attemptId).responses, [
+    { type: 'multiple', selectedIndices: [0, 2] },
+    { type: 'numerical', value: '2.51' }, null
+  ]);
+});
+
+test('deadline submission grades only server-saved typed responses and ignores late client changes', async () => {
+  seedMixedSession({ expired: true, responses: [
+    { type: 'multiple', selectedIndices: [0, 1] },
+    { type: 'numerical', value: '2.60' }, null
+  ] });
+  const result = await functions.submitExam({
+    ...auth, data: {
+      sessionId: 'session-phase3',
+      // These unsaved client values must be ignored after the deadline.
+      answers: [-1, -1, 3],
+      responses: [
+        { type: 'multiple', selectedIndices: [0, 2] },
+        { type: 'numerical', value: '2.50' }, null
+      ]
+    }
+  });
+  assert.equal(result.autoSubmitted, true);
+  assert.equal(result.score, 2); // -1 multiple + -1 numerical + 4 single
+  assert.deepEqual(result.responses, [
+    { type: 'multiple', selectedIndices: [0, 1] },
+    { type: 'numerical', value: '2.60' }, null
+  ]);
+});
+
+test('duplicate submission returns the already-created attempt instead of grading twice', async () => {
+  seedMixedSession();
+  const payload = {
+    ...auth, data: { sessionId: 'session-phase3', answers: [-1, -1, 3],
+      responses: [ { type: 'multiple', selectedIndices: [0, 2] }, { type: 'numerical', value: '2.5' }, null ],
+      visited: [true, true, true], marked: [false, false, false] }
+  };
+  const first = await functions.submitExam(payload);
+  const second = await functions.submitExam(payload);
+  assert.equal(second.alreadySubmitted, true);
+  assert.equal(second.attemptId, first.attemptId);
+  assert.equal([...store.keys()].filter(path => path.startsWith('examAttempts/')).length, 1);
+});
+
+test('startExam initializes aligned typed-response storage while retaining the legacy answer array', async () => {
+  store.clear();
+  store.set(`students/${studentUid}`, student);
+  store.set('exams/exam-start-v2-single', {
+    schemaVersion: 2, title: 'V2 Single MCQ', targetClass: '10', durationMinutes: 20,
+    totalQuestions: 1, status: 'published', attemptsAllowed: 1, questionOrder: 'fixed',
+    markingScheme: { correct: 4, incorrect: -1, unattempted: 0 },
+    questions: [{ questionType: 'single', text: '1+1?', options: ['1', '2', '3', '4'], subject: 'Maths' }]
+  });
+  store.set('examAnswerKeys/exam-start-v2-single', { questions: [{ correctIndex: 1 }] });
+  const result = await functions.startExam({ ...auth, data: { examId: 'exam-start-v2-single' } });
+  assert.deepEqual(result.answers, [-1]);
+  assert.deepEqual(result.responses, [null]);
+  const savedSession = store.get(`examSessions/${result.sessionId}`);
+  assert.deepEqual(savedSession.questionTypes, ['single']);
+  assert.deepEqual(savedSession.responses, [null]);
+  assert.deepEqual(savedSession.answers, [-1]);
+});
+
+test('startExam permits single, multiple and numerical questions in production without pilot flags', async () => {
+  store.clear();
+  store.set(`students/${studentUid}`, student);
+  store.set('exams/exam-typed-production', {
+    schemaVersion: 2, title: 'Mixed Production Test', targetClass: '10', durationMinutes: 20,
+    status: 'published', attemptsAllowed: 1, questionOrder: 'fixed',
+    questions: [
+      { questionType: 'single', text: '2+2?', options: ['1', '2', '3', '4'], subject: 'Maths' },
+      { questionType: 'multiple', text: 'Select primes', options: ['2', '4', '5', '9'], subject: 'Maths' },
+      { questionType: 'numerical', text: '2+2?', subject: 'Maths' }
+    ]
+  });
+  store.set('examAnswerKeys/exam-typed-production', { questions: [
+    { correctIndex: 3 }, { correctIndices: [0, 2], markingRules: { rules: [] } }, { correctAnswer: '4', tolerance: '0' }
+  ] });
+  const previousEmulator = process.env.FUNCTIONS_EMULATOR;
+  delete process.env.FUNCTIONS_EMULATOR;
+  delete process.env.PMC_ENABLE_TYPED_EXAMS;
+  delete process.env.PMC_TYPED_EXAM_TEST_UIDS;
+  try {
+    const result = await functions.startExam({ ...auth, data: { examId: 'exam-typed-production' } });
+    assert.deepEqual(result.questions.map(question => question.questionType), ['single', 'multiple', 'numerical']);
+    assert.deepEqual(result.responses, [null, null, null]);
+  } finally {
+    if (previousEmulator === undefined) delete process.env.FUNCTIONS_EMULATOR; else process.env.FUNCTIONS_EMULATOR = previousEmulator;
+  }
+});
+
+test('startExam permits typed-question launch only inside the Firebase Emulator test environment', async () => {
+  store.clear();
+  store.set(`students/${studentUid}`, student);
+  store.set('exams/exam-typed-emulator', {
+    schemaVersion: 2, title: 'Typed Emulator Test', targetClass: '10', durationMinutes: 20,
+    status: 'published', attemptsAllowed: 1, questionOrder: 'fixed',
+    questions: [{ questionType: 'numerical', text: '2+2?', subject: 'Maths' }]
+  });
+  store.set('examAnswerKeys/exam-typed-emulator', { questions: [{ correctAnswer: '4', tolerance: '0' }] });
+  const previous = process.env.FUNCTIONS_EMULATOR;
+  process.env.FUNCTIONS_EMULATOR = 'true';
+  try {
+    const result = await functions.startExam({ ...auth, data: { examId: 'exam-typed-emulator' } });
+    assert.deepEqual(result.responses, [null]);
+    assert.equal(result.questions[0].questionType, 'numerical');
+  } finally {
+    if (previous === undefined) delete process.env.FUNCTIONS_EMULATOR;
+    else process.env.FUNCTIONS_EMULATOR = previous;
+  }
+});
+
+test('legacy schema-v1 sessions keep their original response payload and storage shape', async () => {
+  store.clear();
+  store.set(`students/${studentUid}`, student);
+  store.set('exams/exam-v1-session', {
+    schemaVersion: 1, title: 'Legacy MCQ', targetClass: '10', durationMinutes: 20,
+    questions: [{ text: '1+1?', options: ['1', '2', '3', '4'], subject: 'Maths' }]
+  });
+  const legacySession = {
+    examId: 'exam-v1-session', examTitle: 'Legacy MCQ', studentUid, studentName: 'Test Student', studentClass: '10',
+    status: 'in_progress', questionCount: 1, questionOrder: [0], answers: [-1], visited: [false], marked: [false],
+    currentQuestionIndex: 0, progressRevision: 0, startedAt: MockTimestamp.fromMillis(Date.now() - 1000),
+    deadline: MockTimestamp.fromMillis(Date.now() + 600000), durationMinutes: 20,
+    markingScheme: { correct: 4, incorrect: -1, unattempted: 0 }
+  };
+  store.set('examSessions/session-v1', legacySession);
+  store.set('examParticipation/exam-v1-session_student-phase3', { studentUid, activeSessionId: 'session-v1' });
+  const active = await functions.getActiveExamSession(auth);
+  assert.equal(active.active, true);
+  assert.equal('responses' in active.session, false);
+  await functions.saveExamProgress({
+    ...auth, data: { sessionId: 'session-v1', answers: [1], currentQuestionIndex: 0, expectedRevision: 0 }
+  });
+  const saved = store.get('examSessions/session-v1');
+  assert.deepEqual(saved.answers, [1]);
+  assert.equal('responses' in saved, false);
+  assert.equal('questionTypes' in saved, false);
+  assert.equal('schemaVersion' in saved, false);
+});
+
+
+function adminRequest(data, uid = admin.uid) {
+  return { auth: { uid, token: { email: 'admin@pmc.test' } }, data };
+}
+
+async function createSubmittedMixedAttempt() {
+  seedMixedSession();
+  const result = await functions.submitExam({
+    ...auth,
+    data: {
+      sessionId: 'session-phase3',
+      answers: [-1, -1, 3],
+      responses: [
+        { type: 'multiple', selectedIndices: [0, 2] },
+        { type: 'numerical', value: '2.51' },
+        null
+      ],
+      visited: [true, true, true],
+      marked: [false, false, false],
+      tabSwitchCount: 1
+    }
+  });
+  return result;
+}
+
+test('Admin individual re-evaluation updates only the selected submitted attempt and records an audit', async () => {
+  const submitted = await createSubmittedMixedAttempt();
+  const originalScore = store.get('examAttempts/' + submitted.attemptId).score;
+  assert.equal(originalScore, 12);
+
+  await assert.rejects(
+    functions.adminRegradeExamAttempt({
+      auth: { uid: studentUid },
+      data: { attemptId: submitted.attemptId, reason: 'Unauthorized edit', questionResults: [] }
+    }),
+    error => error.code === 'permission-denied'
+  );
+
+  const result = await functions.adminRegradeExamAttempt(adminRequest({
+    attemptId: submitted.attemptId,
+    reason: 'Correct a manual marking error',
+    questionResults: [
+      { marksAwarded: 4, status: 'correct' },
+      { marksAwarded: 4, status: 'correct' },
+      { marksAwarded: 3, status: 'partial' }
+    ]
+  }));
+
+  assert.equal(result.score, 11);
+  assert.equal(result.percentage, 91.67);
+  const saved = store.get('examAttempts/' + submitted.attemptId);
+  assert.equal(saved.score, 11);
+  assert.equal(saved.regradeCount, 1);
+  assert.equal(saved.lastRegradeType, 'individual');
+  assert.equal(store.get('examSessions/session-phase3').status, 'submitted');
+
+  const audit = store.get('examRegradeAuditLogs/' + result.auditId);
+  assert.equal(audit.reason, 'Correct a manual marking error');
+  assert.equal(audit.actorUid, admin.uid);
+  assert.equal(audit.before.score, 12);
+  assert.equal(audit.after.score, 11);
+  assert.equal(audit.changedQuestionCount, 1);
+});
+
+test('Answer-key preview is read-only and reports the score impact', async () => {
+  const submitted = await createSubmittedMixedAttempt();
+  const preview = await functions.adminPreviewExamAnswerKeyCorrection(adminRequest({
+    examId: 'exam-phase3',
+    reason: 'Correct the published single answer',
+    corrections: [{ questionIndex: 0, correctIndex: 2 }]
+  }));
+
+  assert.equal(preview.affectedAttemptCount, 1);
+  assert.equal(preview.scoreChangedCount, 1);
+  assert.equal(preview.scoreChanges.length, 1);
+  assert.equal(preview.scoreChanges[0].attemptId, submitted.attemptId);
+  assert.equal(preview.scoreChanges[0].previousScore, 12);
+  assert.equal(preview.scoreChanges[0].revisedScore, 7);
+
+  assert.equal(store.get('examAnswerKeys/exam-phase3').questions[0].correctIndex, 3);
+  assert.equal(store.get('examAttempts/' + submitted.attemptId).score, 12);
+  assert.equal([...store.keys()].some(path => path.startsWith('examAnswerKeyAuditLogs/')), false);
+});
+
+test('Answer-key apply updates the private key and matching submitted attempts, then writes an audit', async () => {
+  const submitted = await createSubmittedMixedAttempt();
+  const unrelatedAttempt = {
+    examId: 'another-exam',
+    score: 99,
+    studentUid: 'other-student'
+  };
+  store.set('examAttempts/unrelated-attempt', unrelatedAttempt);
+
+  const preview = await functions.adminPreviewExamAnswerKeyCorrection(adminRequest({
+    examId: 'exam-phase3',
+    reason: 'Correct the published single answer',
+    corrections: [{ questionIndex: 0, correctIndex: 2 }]
+  }));
+
+  const applied = await functions.adminApplyExamAnswerKeyCorrection(adminRequest({
+    examId: 'exam-phase3',
+    reason: 'Correct the published single answer',
+    corrections: [{ questionIndex: 0, correctIndex: 2 }],
+    expectedKeyUpdatedAtMillis: preview.keyUpdatedAtMillis
+  }));
+
+  assert.equal(applied.affectedAttemptCount, 1);
+  assert.equal(applied.scoreChangedCount, 1);
+  assert.equal(store.get('examAnswerKeys/exam-phase3').questions[0].correctIndex, 2);
+  assert.equal(store.get('examAttempts/' + submitted.attemptId).score, 7);
+  assert.equal(store.get('examAttempts/' + submitted.attemptId).regradeCount, 1);
+  assert.equal(store.get('examAttempts/unrelated-attempt').score, 99);
+
+  const audit = store.get('examAnswerKeyAuditLogs/' + applied.auditId);
+  assert.equal(audit.reason, 'Correct the published single answer');
+  assert.equal(audit.actorUid, admin.uid);
+  assert.equal(audit.affectedAttemptCount, 1);
+  assert.equal(audit.scoreChangedCount, 1);
+  assert.equal(audit.affectedAttemptResults[0].attemptId, submitted.attemptId);
+
+  const history = await functions.adminGetExamAttemptAudit(adminRequest({ attemptId: submitted.attemptId }));
+  assert.equal(history.events.length, 1);
+  assert.equal(history.events[0].type, 'answer-key-correction');
+  assert.equal(history.events[0].before.score, 12);
+  assert.equal(history.events[0].after.score, 7);
+  assert.equal(history.events[0].correctedQuestions[0].questionNumber, 1);
+});
+
+test('Answer-key apply rejects a preview when the answer key changes after preview', async () => {
+  const submitted = await createSubmittedMixedAttempt();
+  const preview = await functions.adminPreviewExamAnswerKeyCorrection(adminRequest({
+    examId: 'exam-phase3',
+    reason: 'Correct the published single answer',
+    corrections: [{ questionIndex: 0, correctIndex: 2 }]
+  }));
+
+  store.get('examAnswerKeys/exam-phase3').updatedAt = MockTimestamp.fromMillis(5000);
+  await assert.rejects(
+    functions.adminApplyExamAnswerKeyCorrection(adminRequest({
+      examId: 'exam-phase3',
+      reason: 'Correct the published single answer',
+      corrections: [{ questionIndex: 0, correctIndex: 2 }],
+      expectedKeyUpdatedAtMillis: preview.keyUpdatedAtMillis
+    })),
+    error => error.code === 'failed-precondition' && /answer key changed after your preview/i.test(error.message)
+  );
+
+  assert.equal(store.get('examAnswerKeys/exam-phase3').questions[0].correctIndex, 3);
+  assert.equal(store.get('examAttempts/' + submitted.attemptId).score, 12);
+  assert.equal([...store.keys()].some(path => path.startsWith('examAnswerKeyAuditLogs/')), false);
+});
+
+test('Answer-key preview refuses an exam with more than 200 submitted attempts without writes', async () => {
+  store.clear();
+  store.set('exams/exam-over-limit', {
+    title: 'Over-limit test',
+    subjects: ['Maths'],
+    questions: [{ questionType: 'single', text: '1+1?', options: ['1', '2', '3', '4'], subject: 'Maths' }]
+  });
+  store.set('examAnswerKeys/exam-over-limit', { questions: [{ correctIndex: 1, explanation: '' }] });
+  for (let index = 0; index < 201; index += 1) {
+    store.set('examAttempts/over-limit-' + index, { examId: 'exam-over-limit' });
+  }
+
+  await assert.rejects(
+    functions.adminPreviewExamAnswerKeyCorrection(adminRequest({
+      examId: 'exam-over-limit',
+      reason: 'Correct an answer for the exam',
+      corrections: [{ questionIndex: 0, correctIndex: 2 }]
+    })),
+    error => error.code === 'resource-exhausted' && /more than 200 submitted attempts/i.test(error.message)
+  );
+  assert.equal(store.get('examAnswerKeys/exam-over-limit').questions[0].correctIndex, 1);
+  assert.equal([...store.keys()].some(path => path.startsWith('examAnswerKeyAuditLogs/')), false);
+});
+
+test('All four re-evaluation callables reject non-admin callers', async () => {
+  const request = { auth: { uid: studentUid }, data: {} };
+  for (const name of [
+    'adminRegradeExamAttempt',
+    'adminPreviewExamAnswerKeyCorrection',
+    'adminApplyExamAnswerKeyCorrection',
+    'adminGetExamAttemptAudit'
+  ]) {
+    await assert.rejects(functions[name](request), error => error.code === 'permission-denied', name);
+  }
+});

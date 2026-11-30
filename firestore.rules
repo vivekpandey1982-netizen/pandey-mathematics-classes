@@ -1,0 +1,115 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAdmin() {
+      return signedIn() && request.auth.uid == "6Z7MBdLK3HT4HDlXGiCXmQFron42";
+    }
+    function studentDocExists(uid) {
+      return exists(/databases/$(database)/documents/students/$(uid));
+    }
+    function isApprovedStudent() {
+      return signedIn()
+        && studentDocExists(request.auth.uid)
+        && get(/databases/$(database)/documents/students/$(request.auth.uid)).data.status == "approved";
+    }
+    function studentClass() {
+      return get(/databases/$(database)/documents/students/$(request.auth.uid)).data.class;
+    }
+
+    match /students/{studentId} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == studentId);
+      allow create: if signedIn()
+        && request.auth.uid == studentId
+        && request.resource.data.keys().hasAll(['name','email','class','status','createdAt'])
+        && request.resource.data.keys().hasOnly(['name','email','class','status','createdAt'])
+        && request.resource.data.status == 'pending'
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.name is string
+        && request.resource.data.class is string
+        && request.resource.data.createdAt == request.time;
+      allow update, delete: if isAdmin();
+    }
+
+    match /resources/{resourceId} {
+      allow read: if isAdmin() || (isApprovedStudent()
+        && (resource.data.targetClass == "all" || resource.data.targetClass == studentClass()));
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Practice Mode is intentionally retained as a separate legacy feature.
+    match /quizzes/{quizId} {
+      allow read: if isAdmin() || (isApprovedStudent()
+        && resource.data.quizMode == "practice"
+        && resource.data.active == true
+        && resource.data.targetClass == studentClass());
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /quizAttempts/{attemptId} {
+      allow create: if isApprovedStudent()
+        && request.resource.data.studentUid == request.auth.uid
+        && request.resource.data.keys().hasAll([
+          'studentUid','studentName','studentClass','quizId','quizTitle','score',
+          'totalQuestions','answers','questionSnapshot','submittedAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'studentUid','studentName','studentClass','quizId','quizTitle','score',
+          'totalQuestions','answers','questionSnapshot','submittedAt'
+        ])
+        && request.resource.data.studentClass == studentClass()
+        && request.resource.data.score is int
+        && request.resource.data.totalQuestions is int
+        && request.resource.data.score >= 0
+        && request.resource.data.score <= request.resource.data.totalQuestions
+        && request.resource.data.answers is list
+        && request.resource.data.questionSnapshot is list
+        && request.resource.data.submittedAt == request.time;
+      allow read: if isAdmin() || (isApprovedStudent() && resource.data.studentUid == request.auth.uid);
+      allow update, delete: if isAdmin();
+    }
+
+    // Public exam documents contain questions/options only. No correctIndex or explanation.
+    match /exams/{examId} {
+      // Exam documents are created/updated only by trusted Cloud Functions
+      // using the Admin SDK. Admin clients may read them, but cannot write
+      // directly and accidentally desynchronize public questions and keys.
+      allow read: if isAdmin() || (isApprovedStudent()
+        && resource.data.status == "published"
+        && resource.data.targetClass == studentClass());
+      allow create, update, delete: if false;
+    }
+
+    // Private answer keys are never readable or writable from a client SDK.
+    // Cloud Functions use the Admin SDK and bypass these rules.
+    match /examAnswerKeys/{examId} {
+      allow read, write: if false;
+    }
+
+    // Server-owned lifecycle and grading records. Students can only read their own.
+    match /examSessions/{sessionId} {
+      allow read: if isAdmin() || (isApprovedStudent() && resource.data.studentUid == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
+    match /examAttempts/{attemptId} {
+      allow read: if isAdmin() || (isApprovedStudent() && resource.data.studentUid == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
+    // Per-student attempt counters are server-only to prevent concurrent limit bypass.
+    match /examParticipation/{participationId} {
+      allow read, write: if false;
+    }
+
+    // A per-student active-CBT lock is server-managed only.
+    match /activeExamLocks/{studentId} {
+      allow read, write: if false;
+    }
+
+    // Default deny for every collection not explicitly matched above.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

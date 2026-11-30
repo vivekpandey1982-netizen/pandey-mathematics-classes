@@ -1,0 +1,50 @@
+"""Source-pattern security/architecture checks; not a live penetration test."""
+from pathlib import Path
+import json
+import sys
+R=Path(__file__).resolve().parents[1]
+F=(R/'functions/index.js').read_text(); RULES=(R/'firestore.rules').read_text(); HUB=(R/'src/public/secure-exam.html').read_text(); PLAYER=(R/'src/public/js/exam-player.js').read_text(); PLAYER_HTML=(R/'src/public/exam-player.html').read_text(); CLIENT=(R/'src/public/js/firebase-client.js').read_text(); GUARD=(R/'src/public/js/student-active-exam-guard.js').read_text(); BUILD=(R/'tools/build.py').read_text()
+checks=[]
+def check(name,ok):checks.append((name,bool(ok)))
+check('Admin exam creation is server-gated','exports.adminSaveExam = onCall' in F and 'requireAdmin(request)' in F)
+check('Answer keys stored in private collection','examAnswerKeys/${examRef.id}' in F and 'correctIndex: Number(q.correctIndex)' in F)
+start=F.split('exports.startExam',1)[1].split('exports.saveExamProgress',1)[0]
+check('Student start response returns no correct index','correctIndex' not in start and 'questions,' in start)
+resume=F.split('exports.getActiveExamSession',1)[1].split('exports.startExam',1)[0]
+check('Resume endpoint does not expose correct answers','correctIndex' not in resume and 'explanation' not in resume)
+check('Server grading reads private answer key','examAnswerKeys/${session.examId}' in F and 'gradeQuestionResponse(q, k, selected, response, session.markingScheme)' in F)
+check('Published exam structure is immutable','A published examination is locked' in F and 'immutableUnchanged' in F)
+check('Attempt cap uses transaction','attemptCount: Number(participation.attemptCount || 0) + 1' in F and 'db.runTransaction' in start)
+check('One active CBT lock is enforced server-side','activeExamLocks/${uid}' in start and 'another Secure CBT in progress' in start and 'activeSessions' in start)
+check('Client cannot read/write answer keys','match /examAnswerKeys/{examId}' in RULES and 'allow read, write: if false;' in RULES)
+check('Client cannot write session and attempt records','match /examSessions/{sessionId}' in RULES and 'match /examAttempts/{attemptId}' in RULES and 'allow create, update, delete: if false;' in RULES)
+check('Active-CBT lock is server-only','match /activeExamLocks/{studentId}' in RULES and 'allow read, write: if false;' in RULES)
+check('Progress stores visited and review state','update.visited = visited' in F and 'update.marked = marked' in F)
+check('Progress uses server revision to prevent stale overwrites','expectedRevision !== current' in F and 'progressRevision' in F and 'baseRevision' in PLAYER)
+check('Dedicated CBT route contains no dashboard navigation','student-portal.html' not in PLAYER_HTML and 'student-resources.html' not in PLAYER_HTML and 'practice-dashboard.html' not in PLAYER_HTML)
+check('CBT start routes to dedicated player','location.assign("exam-player.html")' in HUB)
+check('Student sections redirect to a live exam','location.replace("exam-player.html")' in GUARD)
+check('Save state reports saved, offline and failed','All changes saved' in PLAYER and 'Offline' in PLAYER and 'Save failed' in PLAYER)
+check('Shared Firebase initializer has single app creation','initializeApp(firebaseConfig)' in CLIENT and 'connectAuthEmulator' in CLIENT)
+check('Emulator client follows the page hostname for LAN devices','window.location.hostname' in CLIENT and 'connectFirestoreEmulator(db, emulatorHost' in CLIENT and 'connectFunctionsEmulator(functions, emulatorHost' in CLIENT)
+FB=json.loads((R/'firebase.emulator.json').read_text()) if (R/'firebase.emulator.json').exists() else {}
+check('Auth/Firestore/Functions/Hosting listeners are LAN-bound', all(FB.get('emulators',{}).get(x,{}).get('host')=='0.0.0.0' for x in ('auth','firestore','functions','hosting')))
+check('Emulator Hub and UI remain local-only', all(FB.get('emulators',{}).get(x,{}).get('host')=='127.0.0.1' for x in ('hub','ui')))
+check('No legacy emulator host values remain in page code', all(x not in ''.join(p.read_text(errors='replace') for p in (R/'src/public').rglob('*.html')) for x in ('127.0.0.1:9099','127.0.0.1:8080','127.0.0.1:5001','127.0.0.1:5000')))
+check('Source has one editable web root',not (R/'public').exists() and not (R/'emulator').exists() and (R/'src/public').exists())
+check('Production build is guarded','--confirm-production-build' in BUILD and "if target=='production' and not confirm" in BUILD)
+check('Emulator defaults to non-production project','demo-pmc-mathematics-test' in (R/'config/firebase.emulator.json').read_text() and 'pandey-mathematics-classes' not in (R/'config/firebase.emulator.json').read_text())
+check('Exam hub no longer duplicates Practice Quiz or resources','Common Learning Resources' not in HUB and 'Mathematics Practice Quizzes' not in HUB)
+check('Player has fixed-height viewport','overflow:hidden' in PLAYER_HTML and 'height:100dvh' in PLAYER_HTML)
+check('Numbered question palette buttons are generated','b.textContent=String(i+1)' in PLAYER and 'grid.appendChild(b)' in PLAYER)
+check('Palette numbers directly navigate to selected questions','b.addEventListener("click",()=>goToQuestion(i))' in PLAYER)
+check('Palette receives flexible vertical space','.palette-card{display:flex;flex-direction:column' in PLAYER_HTML and '.palette-scroll{flex:1 1 auto' in PLAYER_HTML)
+check('Single-subject exams hide redundant subject tabs','ui.tabs.hidden=subjects.length<=1' in PLAYER)
+check('Palette legend retains familiar status labels','Not Answered' in PLAYER_HTML and 'Marked for Review' in PLAYER_HTML)
+check('Secure CBT answer review loads the same MathJax 3 configuration as Practice Dashboard','window.MathJax = { tex:' in HUB and 'inlineMath' in HUB and 'https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js' in HUB and 'window.MathJax = { tex:' in (R/'src/public/practice-dashboard.html').read_text())
+check('Expanded saved answer reviews are typeset lazily','details.addEventListener("toggle"' in HUB and 'window.MathJax.typesetPromise([details])' in HUB and 'details.dataset.mathTypeset' in HUB)
+check('Answer-review text remains inserted safely as text','prompt.textContent=' in HUB and 'explanation.textContent=' in HUB and 'innerHTML' not in HUB.split('function renderReview',1)[1].split('async function loadExams',1)[0])
+for name,ok in checks:print(('PASS' if ok else 'FAIL')+'  '+name)
+print(f'\nStatic security/architecture checks: {sum(ok for _,ok in checks)}/{len(checks)} passed')
+if not all(ok for _,ok in checks):sys.exit(1)
+print('NOTE: these are source-pattern checks, not runtime or penetration tests.')

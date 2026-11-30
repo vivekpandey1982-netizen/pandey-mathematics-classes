@@ -1,0 +1,1191 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Student Dashboard | Pandey Mathematics Classes</title>
+    <script>window.MathJax = { tex: { inlineMath: [["\\(", "\\)"], ["$", "$"]], displayMath: [["\\[", "\\]"]] }, options: { skipHtmlTags: ["script", "noscript", "style", "textarea", "pre", "code"] } };</script>
+    <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+
+    <style>
+        :root {
+            --navy: #102a56;
+            --blue: #183d73;
+            --light: #f3f7fc;
+            --border: #dbe4f0;
+            --muted: #64748b;
+            --white: #ffffff;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            background: var(--light);
+            color: var(--navy);
+        }
+
+        .page {
+            max-width: 1200px;
+            margin: auto;
+            padding: 22px;
+        }
+
+        .hero {
+            background: linear-gradient(135deg, #102a56, #24528b);
+            color: white;
+            padding: 30px;
+            border-radius: 16px;
+            margin-bottom: 22px;
+        }
+
+        .hero h1 {
+            margin: 0 0 8px;
+            font-size: 28px;
+        }
+
+        .hero p {
+            margin: 5px 0;
+            color: #dbeafe;
+        }
+
+        .top-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+        }
+
+        button {
+            padding: 11px 18px;
+            cursor: pointer;
+            background: var(--blue);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-weight: bold;
+        }
+
+        button:hover {
+            opacity: 0.88;
+        }
+
+        .logout-button {
+            background: white;
+            color: var(--navy);
+        }
+
+        .welcome {
+            background: white;
+            padding: 18px 20px;
+            border-radius: 12px;
+            margin: 20px 0;
+            border: 1px solid var(--border);
+        }
+
+        .welcome h2 {
+            margin: 0 0 7px;
+        }
+
+        .welcome p {
+            margin: 0;
+            color: var(--muted);
+        }
+
+        .section {
+            background: white;
+            padding: 22px;
+            margin: 22px 0;
+            border-radius: 14px;
+            border: 1px solid var(--border);
+            box-shadow: 0 5px 18px rgba(16, 42, 86, 0.04);
+        }
+
+        .section h2 {
+            margin-top: 0;
+            margin-bottom: 8px;
+        }
+
+        .section-intro {
+            color: var(--muted);
+            margin-top: 0;
+            line-height: 1.5;
+        }
+
+        .category-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 17px;
+            margin-top: 20px;
+        }
+
+        .category-card {
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 18px;
+            background: #ffffff;
+            min-width: 0;
+        }
+
+        .category-card h3 {
+            color: var(--navy);
+            font-size: 17px;
+            margin: 0 0 14px;
+            line-height: 1.4;
+        }
+
+        .resource {
+            padding: 13px;
+            margin: 10px 0;
+            background: var(--light);
+            border-radius: 9px;
+            border: 1px solid #e6edf6;
+            overflow-wrap: anywhere;
+        }
+
+        .resource:last-child {
+            margin-bottom: 0;
+        }
+
+        .resource a {
+            color: var(--blue);
+            font-weight: bold;
+            text-decoration: none;
+            line-height: 1.5;
+        }
+
+        .resource a:hover {
+            text-decoration: underline;
+        }
+
+        .resource-meta {
+            color: var(--muted);
+            font-size: 12px;
+            margin-top: 7px;
+            line-height: 1.5;
+        }
+
+        .resource-description {
+            color: #334155;
+            font-size: 14px;
+            line-height: 1.5;
+            margin: 8px 0 0;
+        }
+
+        .empty-message {
+            color: var(--muted);
+            background: var(--light);
+            padding: 12px;
+            border-radius: 8px;
+            font-size: 13px;
+            line-height: 1.5;
+            margin: 0;
+        }
+
+        .format-label {
+            display: inline-block;
+            background: #eaf1fb;
+            color: var(--blue);
+            font-size: 11px;
+            font-weight: bold;
+            padding: 4px 8px;
+            border-radius: 20px;
+            margin-left: 5px;
+        }
+
+
+        .quiz-card {
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 16px;
+            margin: 12px 0;
+            background: #fff;
+        }
+        .quiz-question {
+            padding: 15px;
+            margin: 14px 0;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+        }
+        .quiz-option {
+            display: block;
+            padding: 8px 0;
+            color: #334155;
+        }
+        .quiz-option input { margin-right: 8px; }
+        .quiz-result { background: #eaf1fb; padding: 14px; border-radius: 9px; margin-top: 15px; }
+        .quiz-review-item { background: #fff; border: 1px solid var(--border); border-radius: 9px; padding: 13px; margin: 12px 0; }
+        .quiz-review-status { font-weight: bold; margin: 0 0 8px; }
+        .quiz-review-answer { margin: 6px 0; line-height: 1.6; }
+        .quiz-review-explanation { background: var(--light); border-left: 4px solid var(--blue); border-radius: 5px; padding: 10px 12px; margin: 10px 0 0; line-height: 1.6; }
+        .learning-history { margin-top: 22px; }
+        .history-panel { border: 1px solid var(--border); border-radius: 12px; background: #fff; overflow: hidden; }
+        .history-panel > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px; }
+        .history-panel > summary::-webkit-details-marker { display: none; }
+        .history-panel > summary span:first-child { display: flex; flex-direction: column; gap: 4px; }
+        .history-panel > summary small { color: var(--muted); font-size: 12px; font-weight: 400; }
+        .history-summary-action { color: var(--blue); font-size: 13px; font-weight: 700; white-space: nowrap; }
+        .history-panel[open] .history-summary-action::after { content: " ↑"; }
+        .history-panel:not([open]) .history-summary-action::after { content: " ↓"; }
+        .history-panel-content { padding: 0 16px 16px; border-top: 1px solid var(--border); }
+        .quiz-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 14px 0 18px; }
+        .quiz-stat { background: var(--light); border-radius: 9px; padding: 12px; }
+        .quiz-stat strong { display: block; color: var(--navy); font-size: 20px; }
+        .quiz-stat span { color: var(--muted); font-size: 11px; }
+        .quiz-history-card { border: 1px solid var(--border); border-radius: 10px; margin: 12px 0; background: #fff; overflow: hidden; }
+        .quiz-history-card > summary { list-style: none; cursor: pointer; padding: 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+        .quiz-history-card > summary::-webkit-details-marker { display: none; }
+        .quiz-history-title { font-weight: 700; color: var(--navy); }
+        .quiz-history-meta { color: var(--muted); font-size: 12px; margin: 5px 0 0; }
+        .quiz-history-best { color: #166534; font-size: 12px; font-weight: 700; white-space: nowrap; }
+        .quiz-attempt-list { border-top: 1px solid var(--border); padding: 8px 12px 12px; }
+        .quiz-attempt-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 2px; border-bottom: 1px solid #edf1f6; }
+        .quiz-attempt-row:last-child { border-bottom: 0; }
+        .quiz-attempt-info { min-width: 0; }
+        .quiz-attempt-info strong { font-size: 13px; }
+        .quiz-attempt-info small { display: block; color: var(--muted); font-size: 11px; margin-top: 4px; }
+        .quiz-attempt-score { font-size: 12px; font-weight: 700; white-space: nowrap; }
+        .attempt-review { border-top: 1px dashed var(--border); padding: 12px 2px 4px; }
+        .attempt-review h4 { margin: 4px 0 10px; color: var(--navy); }
+        .attempt-review-note { color: var(--muted); font-size: 12px; line-height: 1.5; }
+        .attempt-review .quiz-review-item { margin: 9px 0; }
+        .view-attempt-button { padding: 7px 10px; font-size: 12px; }
+        @media (max-width: 520px) { .quiz-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; } .quiz-stat { padding: 9px; } .quiz-stat strong { font-size: 17px; } .history-panel > summary { padding: 13px; } .history-panel-content { padding: 0 10px 12px; } }
+        .footer {
+            text-align: center;
+            color: var(--muted);
+            padding: 20px 10px;
+            font-size: 13px;
+        }
+
+        [hidden] {
+            display: none !important;
+        }
+
+        @media (max-width: 700px) {
+            .page {
+                padding: 12px;
+            }
+
+            .hero {
+                padding: 22px;
+            }
+
+            .hero h1 {
+                font-size: 22px;
+            }
+
+            .section {
+                padding: 16px;
+            }
+
+            .category-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="page">
+
+    <!-- HEADER -->
+
+    <header class="hero">
+
+        <div class="top-bar">
+
+            <div>
+                <h1>Pandey Mathematics Classes</h1>
+                <p>From Basics to Brilliance</p>
+                <p>Digital Learning Campus</p>
+            </div>
+
+            <button id="logoutButton" class="logout-button" hidden>
+                Logout
+            </button>
+
+        </div>
+
+    </header>
+
+
+    <!-- WELCOME MESSAGE -->
+
+    <div class="welcome">
+
+        <h2 id="welcomeMessage">Checking your account...</h2>
+
+        <p id="classHeading"></p>
+
+    </div>
+
+
+    <!-- LEARNING AREA -->
+
+    <main id="learningArea" hidden>
+
+        <!-- CLASS RESOURCES -->
+
+        <section class="section">
+
+            <h2>My Learning Campus</h2>
+
+            <p class="section-intro">
+                Explore your learning materials, practise mathematics
+                and strengthen your concepts. Select any available
+                resource to begin learning.
+            </p>
+
+            <div id="classCategoryGrid" class="category-grid"></div>
+
+        </section>
+
+
+
+        <!-- QUIZ AREA -->
+        <section class="section" id="quizSection">
+            <h2>Mathematics Practice Quizzes</h2>
+            <p class="section-intro">Attempt quizzes for your class. You may try a quiz more than once; each attempt is recorded.</p>
+            <div id="availableQuizList"><p class="empty-message">Loading quizzes...</p></div>
+            <div id="activeQuizArea" hidden></div>
+            <p id="quizMessage" class="section-intro" role="status"></p>
+            <div id="quizHistorySection" class="learning-history">
+                <details class="history-panel">
+                    <summary>
+                        <span><strong>My Learning History</strong><small>Past attempts and detailed results</small></span>
+                        <span class="history-summary-action">View history</span>
+                    </summary>
+                    <div class="history-panel-content">
+                        <div id="quizStats" class="quiz-stats" aria-live="polite"></div>
+                        <div id="quizHistoryList"><p class="empty-message">Loading your quiz history...</p></div>
+                    </div>
+                </details>
+            </div>
+        </section>
+
+        <!-- COMMON RESOURCES -->
+
+        <section class="section">
+
+            <h2>Common Learning Resources</h2>
+
+            <p class="section-intro">
+                Learning materials and activities shared with students
+                of all classes.
+            </p>
+
+            <div id="commonCategoryGrid" class="category-grid"></div>
+
+        </section>
+
+    </main>
+
+
+    <!-- FOOTER -->
+
+    <footer class="footer">
+        © Pandey Mathematics Classes, Rohtak
+        <br>
+        From Basics to Brilliance
+    </footer>
+
+</div>
+
+
+<script type="module">
+import "./js/student-active-exam-guard.js";
+import { app, auth, db, functions } from "./js/firebase-client.js";
+import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
+import { addDoc, collection, doc, getDoc, getDocs, query, serverTimestamp, where } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
+
+
+
+
+
+    // FIREBASE IMPORTS
+
+    
+
+    
+
+    
+
+
+    // FIREBASE CONFIGURATION
+
+    // HTML ELEMENTS
+
+    const welcomeMessage =
+        document.getElementById("welcomeMessage");
+
+    const classHeading =
+        document.getElementById("classHeading");
+
+    const learningArea =
+        document.getElementById("learningArea");
+
+    const logoutButton =
+        document.getElementById("logoutButton");
+
+
+    // LEARNING CATEGORIES
+
+    // Keep these names consistent with the Admin Dashboard.
+
+    const categories = [
+
+        "Class Notes",
+
+        "Practice Worksheets",
+
+        "Tests and Assignments",
+
+        "Previous Year Papers",
+
+        "Video Lectures",
+
+        "Formula and Revision Bank",
+
+        "Olympiad and Advanced Mathematics",
+
+        "Problem Lab",
+
+        "Exam Strategy and Preparation",
+
+        "Mathematics in Real Life",
+
+        "Mathematical History",
+
+        "Interactive Mathematics",
+
+        "Mathematics Dictionary",
+
+        "Other Resources"
+
+    ];
+
+
+    // LOAD CLASS-SPECIFIC RESOURCES
+
+    async function loadClassResources(studentClass) {
+
+        const resourcesRef = collection(db, "resources");
+
+        const classQuery = query(
+            resourcesRef,
+            where("targetClass", "==", studentClass)
+        );
+
+        const snapshot = await getDocs(classQuery);
+
+        return snapshot.docs.map(resourceDoc => ({
+            id: resourceDoc.id,
+            ...resourceDoc.data()
+        }));
+
+    }
+
+
+    // LOAD COMMON RESOURCES
+
+    async function loadCommonResources() {
+
+        const resourcesRef = collection(db, "resources");
+
+        const commonQuery = query(
+            resourcesRef,
+            where("targetClass", "==", "all")
+        );
+
+        const snapshot = await getDocs(commonQuery);
+
+        return snapshot.docs.map(resourceDoc => ({
+            id: resourceDoc.id,
+            ...resourceDoc.data()
+        }));
+
+    }
+
+
+    // CREATE RESOURCE CARD
+
+    function createResourceCard(resource) {
+
+        const item = document.createElement("div");
+
+        item.className = "resource";
+
+
+        // RESOURCE TITLE AND LINK
+
+        const link = document.createElement("a");
+
+        link.textContent =
+            resource.title || "Untitled Resource";
+
+
+        // Allow only normal web links.
+
+        try {
+
+            const resourceURL = new URL(resource.url);
+
+            if (
+                resourceURL.protocol === "https:" ||
+                resourceURL.protocol === "http:"
+            ) {
+
+                link.href = resourceURL.href;
+                link.target = "_blank";
+                link.rel = "noopener noreferrer";
+
+            } else {
+
+                link.textContent += " (Invalid resource link)";
+
+            }
+
+        } catch {
+
+            link.textContent += " (Invalid resource link)";
+
+        }
+
+
+        // RESOURCE FORMAT
+
+        const format = document.createElement("span");
+
+        format.className = "format-label";
+
+        format.textContent =
+            resource.type || "Resource";
+
+
+        const titleRow = document.createElement("div");
+
+        titleRow.append(link, format);
+
+        item.appendChild(titleRow);
+
+
+        // CHAPTER AND DIFFICULTY
+
+        const metadata = [];
+
+        if (resource.chapter) {
+
+            metadata.push("Chapter: " + resource.chapter);
+
+        }
+
+        if (resource.difficulty) {
+
+            metadata.push("Level: " + resource.difficulty);
+
+        }
+
+
+        if (metadata.length > 0) {
+
+            const meta = document.createElement("div");
+
+            meta.className = "resource-meta";
+
+            meta.textContent = metadata.join(" | ");
+
+            item.appendChild(meta);
+
+        }
+
+
+        // DESCRIPTION
+
+        if (resource.description) {
+
+            const description = document.createElement("p");
+
+            description.className = "resource-description";
+
+            description.textContent = resource.description;
+
+            item.appendChild(description);
+
+        }
+
+
+        return item;
+
+    }
+
+
+    // DISPLAY ALL CATEGORIES
+
+    function displayCategories(containerId, resources) {
+
+        const container =
+            document.getElementById(containerId);
+
+        container.replaceChildren();
+
+
+        // Create one card for every category.
+
+        categories.forEach(categoryName => {
+
+            const card = document.createElement("div");
+
+            card.className = "category-card";
+
+
+            const heading = document.createElement("h3");
+
+            heading.textContent = categoryName;
+
+            card.appendChild(heading);
+
+
+            // Find resources belonging to this category.
+
+            // Old resources without a category go to Other Resources.
+
+            const categoryResources = resources.filter(resource => {
+
+                const resourceCategory =
+                    resource.category || "Other Resources";
+
+                return resourceCategory === categoryName;
+
+            });
+
+
+            if (categoryResources.length === 0) {
+
+                const emptyMessage =
+                    document.createElement("p");
+
+                emptyMessage.className = "empty-message";
+
+                emptyMessage.textContent =
+                    "New resources coming soon.";
+
+                card.appendChild(emptyMessage);
+
+            } else {
+
+                categoryResources.forEach(resource => {
+
+                    card.appendChild(
+                        createResourceCard(resource)
+                    );
+
+                });
+
+            }
+
+
+            container.appendChild(card);
+
+        });
+
+    }
+
+
+    
+// QUIZ ENGINE
+let currentStudent = null;
+let currentStudentClass = "";
+
+async function loadAvailableQuizzes(studentClass) {
+    const container = document.getElementById("availableQuizList");
+    container.replaceChildren();
+    try {
+        const quizQuery = query(
+            collection(db, "quizzes"),
+            where("targetClass", "==", studentClass),
+            where("active", "==", true),
+            where("quizMode", "==", "practice")
+        );
+        const snapshot = await getDocs(quizQuery);
+        if (snapshot.empty) {
+            const empty = document.createElement("p");
+            empty.className = "empty-message";
+            empty.textContent = "No published quizzes for your class yet.";
+            container.appendChild(empty);
+            return;
+        }
+        snapshot.forEach(quizDoc => {
+            const quiz = quizDoc.data();
+            const card = document.createElement("div");
+            card.className = "quiz-card";
+            const heading = document.createElement("h3");
+            heading.textContent = quiz.title || "Mathematics Quiz";
+            const info = document.createElement("p");
+            info.className = "resource-meta";
+            info.textContent = `${quiz.subject || "Mathematics"} · ${quiz.chapter || ""} · ${quiz.difficulty || "Mixed"} · ${quiz.questions?.length || 0} questions`;
+            const start = document.createElement("button");
+            start.type = "button";
+            start.textContent = "Start Quiz";
+            start.addEventListener("click", () => startQuiz(quizDoc.id, quiz));
+            card.append(heading, info, start);
+            container.appendChild(card);
+        });
+    } catch (error) {
+        console.error("Load quizzes error:", error);
+        container.textContent = "Unable to load quizzes. Please contact the institute.";
+    }
+}
+
+async function loadQuizHistory() {
+    const container = document.getElementById("quizHistoryList");
+    const statsContainer = document.getElementById("quizStats");
+    if (!container || !currentStudent) return;
+    container.replaceChildren();
+    if (statsContainer) statsContainer.replaceChildren();
+
+    try {
+        const attemptsQuery = query(
+            collection(db, "quizAttempts"),
+            where("studentUid", "==", currentStudent.uid)
+        );
+        const snapshot = await getDocs(attemptsQuery);
+        if (snapshot.empty) {
+            const empty = document.createElement("p");
+            empty.className = "empty-message";
+            empty.textContent = "You have not submitted any quizzes yet.";
+            container.appendChild(empty);
+            if (statsContainer) statsContainer.hidden = true;
+            return;
+        }
+
+        const attempts = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+        const getTime = item => item.submittedAt?.toMillis ? item.submittedAt.toMillis() : 0;
+        attempts.sort((a, b) => getTime(b) - getTime(a));
+
+        const grouped = new Map();
+        attempts.forEach(attempt => {
+            const key = attempt.quizId || attempt.quizTitle || "unknown-quiz";
+            if (!grouped.has(key)) grouped.set(key, []);
+            grouped.get(key).push(attempt);
+        });
+
+        const scores = attempts.map(a => Number(a.totalQuestions) > 0
+            ? (Number(a.score || 0) / Number(a.totalQuestions)) * 100 : 0);
+        const average = scores.length ? Math.round(scores.reduce((sum, value) => sum + value, 0) / scores.length) : 0;
+        const best = scores.length ? Math.round(Math.max(...scores)) : 0;
+        if (statsContainer) {
+            statsContainer.hidden = false;
+            [
+                [String(attempts.length), "Total attempts"],
+                [String(grouped.size), "Quizzes tried"],
+                [average + "%", "Average score"]
+            ].forEach(([value, label]) => {
+                const stat = document.createElement("div");
+                stat.className = "quiz-stat";
+                const number = document.createElement("strong");
+                number.textContent = value;
+                const caption = document.createElement("span");
+                caption.textContent = label;
+                stat.append(number, caption);
+                statsContainer.appendChild(stat);
+            });
+        }
+
+        grouped.forEach((quizAttempts, quizKey) => {
+            const quizCard = document.createElement("details");
+            quizCard.className = "quiz-history-card";
+            const summary = document.createElement("summary");
+            const left = document.createElement("div");
+            const title = document.createElement("div");
+            title.className = "quiz-history-title";
+            title.textContent = quizAttempts[0].quizTitle || "Mathematics Quiz";
+            const meta = document.createElement("p");
+            meta.className = "quiz-history-meta";
+            meta.textContent = `${quizAttempts.length} ${quizAttempts.length === 1 ? "attempt" : "attempts"} · Latest: ${formatAttemptScore(quizAttempts[0])}`;
+            left.append(title, meta);
+            const bestScore = Math.max(...quizAttempts.map(a => Number(a.totalQuestions) > 0 ? Number(a.score || 0) / Number(a.totalQuestions) * 100 : 0));
+            const bestLabel = document.createElement("span");
+            bestLabel.className = "quiz-history-best";
+            bestLabel.textContent = `Best ${Math.round(bestScore)}%`;
+            summary.append(left, bestLabel);
+            quizCard.appendChild(summary);
+
+            const attemptList = document.createElement("div");
+            attemptList.className = "quiz-attempt-list";
+            quizAttempts.forEach((attempt, index) => {
+                const row = document.createElement("div");
+                row.className = "quiz-attempt-row";
+                const info = document.createElement("div");
+                info.className = "quiz-attempt-info";
+                const label = document.createElement("strong");
+                label.textContent = `Attempt ${quizAttempts.length - index}`;
+                const date = document.createElement("small");
+                const submittedDate = attempt.submittedAt?.toDate ? attempt.submittedAt.toDate() : null;
+                date.textContent = submittedDate ? submittedDate.toLocaleString() : "Submission date unavailable";
+                info.append(label, date);
+                const right = document.createElement("div");
+                right.style.display = "flex";
+                right.style.alignItems = "center";
+                right.style.gap = "9px";
+                const score = document.createElement("span");
+                score.className = "quiz-attempt-score";
+                score.textContent = formatAttemptScore(attempt);
+                const view = document.createElement("button");
+                view.type = "button";
+                view.className = "secondary-button view-attempt-button";
+                view.textContent = "View";
+                right.append(score, view);
+                row.append(info, right);
+                const review = document.createElement("div");
+                review.className = "attempt-review";
+                review.hidden = true;
+                view.addEventListener("click", () => {
+                    review.hidden = !review.hidden;
+                    view.textContent = review.hidden ? "View" : "Hide";
+                    if (!review.hidden && window.MathJax?.typesetPromise) {
+                        window.MathJax.typesetPromise([review]).catch(error => console.error("MathJax history error:", error));
+                    }
+                });
+                renderHistoricalAttempt(review, attempt);
+                attemptList.append(row, review);
+            });
+            quizCard.appendChild(attemptList);
+            container.appendChild(quizCard);
+        });
+    } catch (error) {
+        console.error("Load quiz history error:", error);
+        container.textContent = "Unable to load quiz history. Please refresh or contact the institute.";
+    }
+}
+
+function formatAttemptScore(attempt) {
+    const total = Number(attempt.totalQuestions) || 0;
+    const marks = Number(attempt.score) || 0;
+    const percentage = total ? Math.round((marks / total) * 100) : 0;
+    return `${marks}/${total} · ${percentage}%`;
+}
+
+function renderHistoricalAttempt(container, attempt) {
+    const heading = document.createElement("h4");
+    heading.textContent = "Attempt review";
+    container.appendChild(heading);
+    const questions = Array.isArray(attempt.questionSnapshot) ? attempt.questionSnapshot : null;
+    if (!questions || !questions.length) {
+        const note = document.createElement("p");
+        note.className = "attempt-review-note";
+        note.textContent = "This is an older attempt recorded before detailed question snapshots were enabled. Its score and submission date are preserved, but the original question wording is not available in this record.";
+        container.appendChild(note);
+        return;
+    }
+    const answers = Array.isArray(attempt.answers) ? attempt.answers : [];
+    questions.forEach((question, index) => {
+        const correct = Number(question.correctIndex);
+        const selected = Number(answers[index]);
+        const review = document.createElement("div");
+        review.className = "quiz-review-item";
+        const prompt = document.createElement("p");
+        prompt.textContent = `${index + 1}. ${question.text || "Question"}`;
+        const status = document.createElement("p");
+        status.className = "quiz-review-status";
+        status.textContent = selected === correct ? "Correct" : "Incorrect";
+        const selectedLine = document.createElement("p");
+        selectedLine.className = "quiz-review-answer";
+        selectedLine.textContent = `Your answer: ${question.options?.[selected] ?? "Not available"}`;
+        const correctLine = document.createElement("p");
+        correctLine.className = "quiz-review-answer";
+        correctLine.textContent = `Correct answer: ${question.options?.[correct] ?? "Not available"}`;
+        review.append(prompt, status, selectedLine, correctLine);
+        if (question.explanation) {
+            const explanation = document.createElement("p");
+            explanation.className = "quiz-review-explanation";
+            explanation.textContent = `Explanation: ${question.explanation}`;
+            review.appendChild(explanation);
+        }
+        container.appendChild(review);
+    });
+}
+
+function startQuiz(quizId, quiz) {
+    const area = document.getElementById("activeQuizArea");
+    area.replaceChildren();
+    area.hidden = false;
+    document.getElementById("quizMessage").textContent = "";
+    const heading = document.createElement("h3");
+    heading.textContent = quiz.title || "Mathematics Quiz";
+    area.appendChild(heading);
+
+    const form = document.createElement("form");
+    quiz.questions.forEach((question, index) => {
+        const block = document.createElement("div");
+        block.className = "quiz-question";
+        const prompt = document.createElement("p");
+        prompt.textContent = `${index + 1}. ${question.text}`;
+        block.appendChild(prompt);
+        question.options.forEach((option, optionIndex) => {
+            const label = document.createElement("label");
+            label.className = "quiz-option";
+            const radio = document.createElement("input");
+            radio.type = "radio";
+            radio.name = `question-${index}`;
+            radio.value = String(optionIndex);
+            radio.required = true;
+            label.append(radio, document.createTextNode(`${["A", "B", "C", "D"][optionIndex]}. ${option}`));
+            block.appendChild(label);
+        });
+        form.appendChild(block);
+    });
+    const submit = document.createElement("button");
+    submit.type = "submit";
+    submit.textContent = "Submit Answers";
+    form.appendChild(submit);
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "secondary-button";
+    cancel.textContent = "Back to Quizzes";
+    cancel.addEventListener("click", () => {
+        area.hidden = true;
+        area.replaceChildren();
+    });
+    form.appendChild(cancel);
+
+    form.addEventListener("submit", async event => {
+        event.preventDefault();
+        submit.disabled = true;
+        const answers = quiz.questions.map((question, index) =>
+            Number(form.querySelector(`input[name="question-${index}"]:checked`).value)
+        );
+        const score = answers.reduce((total, answer, index) =>
+            total + (answer === Number(quiz.questions[index].correctIndex) ? 1 : 0), 0
+        );
+        try {
+            await addDoc(collection(db, "quizAttempts"), {
+                studentUid: currentStudent.uid,
+                studentName: currentStudentName,
+                studentClass: currentStudentClass,
+                quizId,
+                quizTitle: quiz.title || "Mathematics Quiz",
+                score,
+                totalQuestions: quiz.questions.length,
+                answers,
+                questionSnapshot: quiz.questions.map(question => ({
+                    text: question.text || "",
+                    options: Array.isArray(question.options) ? [...question.options] : [],
+                    correctIndex: Number(question.correctIndex),
+                    explanation: question.explanation || ""
+                })),
+                submittedAt: serverTimestamp()
+            });
+            form.replaceChildren();
+            const result = document.createElement("div");
+            result.className = "quiz-result";
+            const scoreLine = document.createElement("h3");
+            scoreLine.textContent = `Your Score: ${score} / ${quiz.questions.length}`;
+            result.appendChild(scoreLine);
+            quiz.questions.forEach((question, index) => {
+                const correct = Number(question.correctIndex);
+                const review = document.createElement("div");
+                review.className = "quiz-review-item";
+                const status = document.createElement("p");
+                status.className = "quiz-review-status";
+                status.textContent = `${index + 1}. ${answers[index] === correct ? "Correct" : "Incorrect"}`;
+                const answerLine = document.createElement("p");
+                answerLine.className = "quiz-review-answer";
+                answerLine.textContent = `Correct Answer: ${["A", "B", "C", "D"][correct]}. ${question.options[correct]}`;
+                review.append(status, answerLine);
+                if (question.explanation && question.explanation.trim()) {
+                    const explanation = document.createElement("p");
+                    explanation.className = "quiz-review-explanation";
+                    explanation.textContent = `Explanation: ${question.explanation}`;
+                    review.appendChild(explanation);
+                }
+                result.appendChild(review);
+            });
+            form.appendChild(result);
+            await loadQuizHistory();
+
+            // Render any LaTeX expressions in the result and explanations.
+            if (window.MathJax && window.MathJax.typesetPromise) {
+                window.MathJax.typesetPromise([result])
+                    .catch(error => console.error("MathJax result error:", error));
+            }
+
+            document.getElementById("quizMessage").textContent = "Your attempt has been saved.";
+        } catch (error) {
+            console.error("Save attempt error:", error);
+            document.getElementById("quizMessage").textContent = "Your score was calculated, but the attempt could not be saved. Please contact the institute.";
+            submit.disabled = false;
+        }
+    });
+    area.appendChild(form);
+    if (window.MathJax && window.MathJax.typesetPromise) {
+        window.MathJax.typesetPromise([area]).catch(error => console.error("MathJax error:", error));
+    }
+    area.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+let currentStudentName = "";
+
+
+// CHECK LOGIN AND STUDENT APPROVAL
+
+    onAuthStateChanged(auth, async (user) => {
+
+        if (!user) {
+
+            window.location.href = "student-login.html";
+
+            return;
+        }
+
+
+        try {
+
+            welcomeMessage.textContent =
+                "Checking student approval...";
+
+
+            const studentRef =
+                doc(db, "students", user.uid);
+
+            const studentSnapshot =
+                await getDoc(studentRef);
+
+
+            if (!studentSnapshot.exists()) {
+
+                await signOut(auth);
+
+                window.location.href = "student-login.html";
+
+                return;
+            }
+
+
+            const student = studentSnapshot.data();
+
+
+            // ONLY APPROVED STUDENTS CAN CONTINUE.
+
+            if (student.status !== "approved") {
+
+                await signOut(auth);
+
+                window.location.href = "student-login.html";
+
+                return;
+            }
+
+
+            // STUDENT DETAILS
+
+            const studentClass =
+                String(student.class).trim();
+
+            currentStudent = user;
+            currentStudentClass = studentClass;
+            currentStudentName = student.name || "Student";
+
+
+            welcomeMessage.textContent =
+                "Welcome, " + student.name + "!";
+
+
+            classHeading.textContent =
+                "Your Class: " + studentClass;
+
+
+            welcomeMessage.textContent =
+                "Welcome, " + student.name +
+                "! Loading your learning campus...";
+
+
+            // FETCH CLASS AND COMMON RESOURCES.
+
+            // These separate queries preserve compatibility
+            // with the existing Firestore security rules.
+
+            await loadAvailableQuizzes(studentClass);
+            await loadQuizHistory();
+
+            const [
+                classResources,
+                commonResources
+            ] = await Promise.all([
+
+                loadClassResources(studentClass),
+
+                loadCommonResources()
+
+            ]);
+
+
+            // DISPLAY ALL CATEGORIES.
+
+            displayCategories(
+                "classCategoryGrid",
+                classResources
+            );
+
+
+            displayCategories(
+                "commonCategoryGrid",
+                commonResources
+            );
+
+
+            // SHOW DASHBOARD.
+
+            learningArea.hidden = false;
+
+            logoutButton.hidden = false;
+
+
+            welcomeMessage.textContent =
+                "Welcome, " + student.name + "!";
+
+
+        } catch (error) {
+
+            console.error("Dashboard error:", error);
+
+            welcomeMessage.textContent =
+                "Unable to load your dashboard. Please refresh and try again.";
+
+        }
+
+    });
+
+
+    // STUDENT LOGOUT
+
+    logoutButton.addEventListener("click", async () => {
+
+        try {
+
+            await signOut(auth);
+
+            window.location.href = "student-login.html";
+
+        } catch (error) {
+
+            console.error("Logout error:", error);
+
+            welcomeMessage.textContent =
+                "Unable to log out. Please try again.";
+
+        }
+
+    });
+
+</script>
+
+</body>
+</html>

@@ -1,0 +1,47 @@
+{
+  "functions": {
+    "source": "functions",
+    "runtime": "nodejs22"
+  },
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "hosting": {
+    "public": "dist/emulator/public",
+    "ignore": [
+      "firebase.emulator.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "cleanUrls": false
+  },
+  "emulators": {
+    "auth": {
+      "port": 9599,
+      "host": "0.0.0.0"
+    },
+    "functions": {
+      "port": 5501,
+      "host": "0.0.0.0"
+    },
+    "firestore": {
+      "port": 8580,
+      "host": "0.0.0.0"
+    },
+    "hosting": {
+      "port": 5500,
+      "host": "0.0.0.0"
+    },
+    "ui": {
+      "enabled": true,
+      "host": "127.0.0.1",
+      "port": 5503
+    },
+    "singleProjectMode": true,
+    "hub": {
+      "host": "127.0.0.1",
+      "port": 5502
+    }
+  }
+}

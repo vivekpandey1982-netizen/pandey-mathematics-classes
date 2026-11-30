@@ -1,0 +1,6 @@
+functions/node_modules/
+dist/
+logs/
+.firebase/
+functions/.env.*
+!functions/.env.*.example

@@ -1,0 +1,1280 @@
+const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { initializeApp } = require('firebase-admin/app');
+const { getFirestore, Timestamp, FieldValue } = require('firebase-admin/firestore');
+const { prepareV2ExamQuestions, assertV2PublishCompatibility } = require('./cbt-exam-publisher');
+const {
+  QuestionValidationError,
+  normalizeTypedResponses,
+  validateLegacyAnswersForQuestions,
+  validateAndNormalizeQuestion,
+  gradeQuestionResponse
+} = require('./cbt-question-engine');
+
+initializeApp();
+const db = getFirestore();
+const ADMIN_UID = '6Z7MBdLK3HT4HDlXGiCXmQFron42';
+const REGION = 'asia-south2';
+
+function requireAuth(request) {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Please sign in first.');
+  return request.auth.uid;
+}
+function requireAdmin(request) {
+  const uid = requireAuth(request);
+  if (uid !== ADMIN_UID) throw new HttpsError('permission-denied', 'Administrator access required.');
+  return uid;
+}
+async function requireApprovedStudent(uid) {
+  const snap = await db.doc(`students/${uid}`).get();
+  if (!snap.exists || snap.data().status !== 'approved') {
+    throw new HttpsError('permission-denied', 'Your student account is not approved.');
+  }
+  return snap.data();
+}
+function asDate(value, fieldName) {
+  if (value == null || value === '') return null;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) throw new HttpsError('invalid-argument', `Invalid ${fieldName}.`);
+  return Timestamp.fromDate(d);
+}
+function shuffleOrder(length) {
+  const order = Array.from({ length }, (_, i) => i);
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  return order;
+}
+function validateQuestions(questions, totalQuestions, subjects) {
+  if (!Array.isArray(questions) || questions.length !== totalQuestions || questions.length < 1 || questions.length > 300) {
+    throw new HttpsError('invalid-argument', 'Add exactly the configured number of questions (maximum 300).');
+  }
+  questions.forEach((q, i) => {
+    if (!q || typeof q.text !== 'string' || !q.text.trim()) throw new HttpsError('invalid-argument', `Question ${i + 1} has no question text.`);
+    if (!Array.isArray(q.options) || q.options.length !== 4 || q.options.some(x => typeof x !== 'string' || !x.trim())) {
+      throw new HttpsError('invalid-argument', `Question ${i + 1} must have four non-empty MCQ options.`);
+    }
+    if (!Number.isInteger(q.correctIndex) || q.correctIndex < 0 || q.correctIndex > 3) {
+      throw new HttpsError('invalid-argument', `Question ${i + 1} has an invalid correct option.`);
+    }
+    if (q.subject && !subjects.includes(String(q.subject))) {
+      throw new HttpsError('invalid-argument', `Question ${i + 1} uses a subject that was not selected for this exam.`);
+    }
+  });
+}
+
+// Admin-only callable: saves public questions separately from the private answer key.
+exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
+  requireAdmin(request);
+  const d = request.data || {};
+  const title = String(d.title || '').trim();
+  const targetClass = String(d.targetClass || '').trim();
+  const durationMinutes = Number(d.durationMinutes);
+  const totalQuestions = Number(d.totalQuestions);
+  const subjects = Array.isArray(d.subjects) ? d.subjects.map(String) : [];
+  const marking = d.markingScheme || {};
+  if (!title || !targetClass || !Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 600) {
+    throw new HttpsError('invalid-argument', 'Exam title, target class and valid duration are required.');
+  }
+  if (!Number.isInteger(totalQuestions) || totalQuestions < 1 || totalQuestions > 300 || !subjects.length) {
+    throw new HttpsError('invalid-argument', 'Select subjects and a valid question count.');
+  }
+  if (d.schemaVersion !== undefined && d.schemaVersion !== 1 && d.schemaVersion !== 2) {
+    throw new HttpsError('invalid-argument', 'Unsupported examination schema version.');
+  }
+
+  // Schema V2 publishing is additive. Schema V1 continues through the original
+  // code path below without changing its validation or stored representation.
+  if (d.schemaVersion === 2) {
+    let prepared;
+    try {
+      prepared = prepareV2ExamQuestions({
+        questions: d.questions,
+        totalQuestions,
+        subjects,
+        questionFormat: d.questionFormat
+      });
+    } catch (error) {
+      if (error instanceof QuestionValidationError) {
+        throw new HttpsError('invalid-argument', error.message);
+      }
+      throw error;
+    }
+
+    const correct = Number(marking.correct ?? 4);
+    const incorrect = Number(marking.incorrect ?? -1);
+    const unattempted = Number(marking.unattempted ?? 0);
+    if (![correct, incorrect, unattempted].every(Number.isFinite) || correct <= 0 || incorrect > 0 || unattempted !== 0) {
+      throw new HttpsError('invalid-argument', 'The general marking scheme must award positive marks for correct single-MCQ answers, zero or negative marks for incorrect answers, and zero for unattempted answers.');
+    }
+
+    const status = ['draft', 'published', 'inactive'].includes(d.status) ? d.status : 'draft';
+    try {
+      assertV2PublishCompatibility(prepared, status, {
+        allowTypedInEmulator: process.env.FUNCTIONS_EMULATOR === 'true',
+        allowTypedInProduction: true
+      });
+    } catch (error) {
+      if (error instanceof QuestionValidationError) {
+        throw new HttpsError('failed-precondition', error.message);
+      }
+      throw error;
+    }
+    const startAt = asDate(d.scheduledStart, 'scheduled start');
+    const endAt = asDate(d.scheduledEnd, 'scheduled end');
+    if (startAt && endAt && endAt.toMillis() <= startAt.toMillis()) {
+      throw new HttpsError('invalid-argument', 'Exam end must be later than exam start.');
+    }
+    const attemptsAllowed = d.attemptsAllowed === 'unlimited' ? 'unlimited' : Number(d.attemptsAllowed || 1);
+    if (attemptsAllowed !== 'unlimited' && (!Number.isInteger(attemptsAllowed) || attemptsAllowed < 1 || attemptsAllowed > 20)) {
+      throw new HttpsError('invalid-argument', 'Attempts allowed must be between 1 and 20, or unlimited.');
+    }
+
+    const examRef = d.examId ? db.doc(`exams/${String(d.examId)}`) : db.collection('exams').doc();
+    const publicData = {
+      schemaVersion: 2,
+      quizMode: 'exam',
+      title,
+      targetClass,
+      examType: String(d.examType || 'coaching-test'),
+      questionFormat: prepared.questionFormat,
+      subjects,
+      durationMinutes,
+      totalQuestions,
+      markingScheme: { correct, incorrect, unattempted },
+      attemptsAllowed,
+      questionOrder: d.questionOrder === 'shuffle' ? 'shuffle' : 'fixed',
+      instructions: String(d.instructions || ''),
+      status,
+      active: status === 'published',
+      scheduledStart: startAt,
+      scheduledEnd: endAt,
+      questions: prepared.publicQuestions,
+      updatedAt: FieldValue.serverTimestamp(),
+      ...(d.examId ? {} : { createdAt: FieldValue.serverTimestamp() })
+    };
+
+    const existingExamSnap = await examRef.get();
+    if (existingExamSnap.exists) {
+      const existing = existingExamSnap.data();
+      const wasPublished = Boolean(existing.publishedAt) || existing.status === 'published';
+      if (wasPublished) {
+        const sameDate = (a, b) => (a?.toMillis?.() ?? null) === (b?.toMillis?.() ?? null);
+        const existingKeySnap = await db.doc(`examAnswerKeys/${examRef.id}`).get();
+        const immutableUnchanged =
+          existing.schemaVersion === 2 &&
+          existing.title === publicData.title &&
+          existing.targetClass === publicData.targetClass &&
+          existing.examType === publicData.examType &&
+          existing.questionFormat === publicData.questionFormat &&
+          JSON.stringify(existing.subjects || []) === JSON.stringify(publicData.subjects) &&
+          existing.durationMinutes === publicData.durationMinutes &&
+          existing.totalQuestions === publicData.totalQuestions &&
+          JSON.stringify(existing.markingScheme || {}) === JSON.stringify(publicData.markingScheme) &&
+          existing.attemptsAllowed === publicData.attemptsAllowed &&
+          existing.questionOrder === publicData.questionOrder &&
+          existing.instructions === publicData.instructions &&
+          sameDate(existing.scheduledStart, publicData.scheduledStart) &&
+          sameDate(existing.scheduledEnd, publicData.scheduledEnd) &&
+          JSON.stringify(existing.questions || []) === JSON.stringify(publicData.questions) &&
+          JSON.stringify(existingKeySnap.data()?.questions || []) === JSON.stringify(prepared.privateQuestions);
+        if (!immutableUnchanged) {
+          throw new HttpsError('failed-precondition', 'A published examination is locked. Create a new examination to change its questions, answers, timing or marking scheme.');
+        }
+      }
+    }
+
+    if (status === 'published' && !d.examId) publicData.publishedAt = FieldValue.serverTimestamp();
+    if (status === 'published' && d.examId) {
+      const oldExam = existingExamSnap.exists ? existingExamSnap.data() : {};
+      if (!oldExam.publishedAt) publicData.publishedAt = FieldValue.serverTimestamp();
+    }
+
+    const batch = db.batch();
+    batch.set(examRef, publicData, { merge: true });
+    batch.set(db.doc(`examAnswerKeys/${examRef.id}`), {
+      examId: examRef.id,
+      schemaVersion: 2,
+      questions: prepared.privateQuestions,
+      updatedAt: FieldValue.serverTimestamp()
+    });
+    await batch.commit();
+    return { examId: examRef.id, status, schemaVersion: 2, questionFormat: prepared.questionFormat };
+  }
+
+  if (d.questionFormat && d.questionFormat !== 'mcq') {
+    throw new HttpsError('failed-precondition', 'This CBT release supports single-correct MCQs only. Numerical and mixed formats are not enabled yet.');
+  }
+  validateQuestions(d.questions, totalQuestions, subjects);
+  const correct = Number(marking.correct);
+  const incorrect = Number(marking.incorrect);
+  const unattempted = Number(marking.unattempted ?? 0);
+  if (![correct, incorrect, unattempted].every(Number.isFinite) || correct <= 0 || incorrect > 0 || unattempted > 0) {
+    throw new HttpsError('invalid-argument', 'Marking scheme must award positive marks for a correct answer and zero or negative marks for incorrect or unattempted answers.');
+  }
+  const status = ['draft', 'published', 'inactive'].includes(d.status) ? d.status : 'draft';
+  const startAt = asDate(d.scheduledStart, 'scheduled start');
+  const endAt = asDate(d.scheduledEnd, 'scheduled end');
+  if (startAt && endAt && endAt.toMillis() <= startAt.toMillis()) {
+    throw new HttpsError('invalid-argument', 'Exam end must be later than exam start.');
+  }
+  const attemptsAllowed = d.attemptsAllowed === 'unlimited' ? 'unlimited' : Number(d.attemptsAllowed || 1);
+  if (attemptsAllowed !== 'unlimited' && (!Number.isInteger(attemptsAllowed) || attemptsAllowed < 1 || attemptsAllowed > 20)) {
+    throw new HttpsError('invalid-argument', 'Attempts allowed must be between 1 and 20, or unlimited.');
+  }
+
+  const examRef = d.examId ? db.doc(`exams/${String(d.examId)}`) : db.collection('exams').doc();
+  const publicQuestions = d.questions.map((q, index) => ({
+    questionId: `q${index + 1}`,
+    text: q.text.trim(),
+    options: q.options.map(x => x.trim()),
+    subject: String(q.subject || subjects[0] || 'Mathematics')
+  }));
+  const privateQuestions = d.questions.map(q => ({
+    correctIndex: Number(q.correctIndex),
+    explanation: String(q.explanation || '')
+  }));
+  const publicData = {
+    schemaVersion: 1,
+    quizMode: 'exam',
+    title,
+    targetClass,
+    examType: String(d.examType || 'coaching-test'),
+    questionFormat: 'mcq',
+    subjects,
+    durationMinutes,
+    totalQuestions,
+    markingScheme: { correct, incorrect, unattempted },
+    attemptsAllowed,
+    questionOrder: d.questionOrder === 'shuffle' ? 'shuffle' : 'fixed',
+    instructions: String(d.instructions || ''),
+    status,
+    active: status === 'published',
+    scheduledStart: startAt,
+    scheduledEnd: endAt,
+    questions: publicQuestions,
+    updatedAt: FieldValue.serverTimestamp(),
+    ...(d.examId ? {} : { createdAt: FieldValue.serverTimestamp() })
+  };
+  // Once an exam has been published, freeze its question/answer structure.
+  // Admins may change its status (for example, deactivate it), but must create
+  // a new exam rather than silently changing an exam that students may have started.
+  const existingExamSnap = await examRef.get();
+  if (existingExamSnap.exists) {
+    const existing = existingExamSnap.data();
+    const wasPublished = Boolean(existing.publishedAt) || existing.status === 'published';
+    if (wasPublished) {
+      const sameDate = (a, b) => (a?.toMillis?.() ?? null) === (b?.toMillis?.() ?? null);
+      const immutableUnchanged =
+        existing.title === publicData.title &&
+        existing.targetClass === publicData.targetClass &&
+        existing.examType === publicData.examType &&
+        existing.questionFormat === publicData.questionFormat &&
+        JSON.stringify(existing.subjects || []) === JSON.stringify(publicData.subjects) &&
+        existing.durationMinutes === publicData.durationMinutes &&
+        existing.totalQuestions === publicData.totalQuestions &&
+        JSON.stringify(existing.markingScheme || {}) === JSON.stringify(publicData.markingScheme) &&
+        existing.attemptsAllowed === publicData.attemptsAllowed &&
+        existing.questionOrder === publicData.questionOrder &&
+        existing.instructions === publicData.instructions &&
+        sameDate(existing.scheduledStart, publicData.scheduledStart) &&
+        sameDate(existing.scheduledEnd, publicData.scheduledEnd) &&
+        JSON.stringify(existing.questions || []) === JSON.stringify(publicData.questions) &&
+        JSON.stringify((await db.doc(`examAnswerKeys/${examRef.id}`).get()).data()?.questions || []) === JSON.stringify(privateQuestions);
+      if (!immutableUnchanged) {
+        throw new HttpsError('failed-precondition', 'A published examination is locked. Create a new examination to change its questions, answers, timing or marking scheme.');
+      }
+    }
+  }
+  if (status === 'published' && !d.examId) publicData.publishedAt = FieldValue.serverTimestamp();
+  if (status === 'published' && d.examId) {
+    const oldExam = existingExamSnap.exists ? existingExamSnap.data() : {};
+    if (!oldExam.publishedAt) publicData.publishedAt = FieldValue.serverTimestamp();
+  }
+
+  const batch = db.batch();
+  batch.set(examRef, publicData, { merge: true });
+  batch.set(db.doc(`examAnswerKeys/${examRef.id}`), {
+    examId: examRef.id,
+    questions: privateQuestions,
+    updatedAt: FieldValue.serverTimestamp()
+  });
+  await batch.commit();
+  return { examId: examRef.id, status };
+});
+
+exports.adminGetExam = onCall({ region: REGION }, async (request) => {
+  requireAdmin(request);
+  const examId = String(request.data?.examId || '');
+  if (!examId) throw new HttpsError('invalid-argument', 'Exam ID is required.');
+  const [examSnap, keySnap] = await Promise.all([
+    db.doc(`exams/${examId}`).get(), db.doc(`examAnswerKeys/${examId}`).get()
+  ]);
+  if (!examSnap.exists || !keySnap.exists) throw new HttpsError('not-found', 'Exam or answer key not found.');
+  const exam = examSnap.data();
+  const keyQuestions = keySnap.data().questions || [];
+  const isV2 = exam.schemaVersion === 2;
+  return {
+    exam: {
+      schemaVersion: Number(exam.schemaVersion) || 1,
+      title: exam.title, targetClass: exam.targetClass, examType: exam.examType,
+      questionFormat: exam.questionFormat, subjects: exam.subjects, durationMinutes: exam.durationMinutes,
+      totalQuestions: exam.totalQuestions, markingScheme: exam.markingScheme,
+      attemptsAllowed: exam.attemptsAllowed, questionOrder: exam.questionOrder,
+      instructions: exam.instructions, status: exam.status,
+      scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
+      scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null,
+      questions: (exam.questions || []).map((q, index) => {
+        const privateQuestion = keyQuestions[index] || {};
+        if (isV2) return { ...q, ...privateQuestion };
+        return {
+          ...q, correctIndex: Number(privateQuestion.correctIndex ?? 0),
+          explanation: String(privateQuestion.explanation || '')
+        };
+      })
+    }
+  };
+});
+
+// Student resume endpoint: finds the student's existing active session without creating a new attempt.
+exports.getActiveExamSession = onCall({ region: REGION }, async (request) => {
+  const uid = requireAuth(request);
+  const student = await requireApprovedStudent(uid);
+  const participationSnap = await db.collection('examParticipation').where('studentUid', '==', uid).get();
+  const activeIds = [...new Set(participationSnap.docs.map(d => d.data().activeSessionId).filter(Boolean).map(String))];
+  if (!activeIds.length) return { active: false };
+  const sessionSnaps = await Promise.all(activeIds.map(id => db.doc(`examSessions/${id}`).get()));
+  const candidates = sessionSnaps.filter(s => s.exists && s.data().studentUid === uid && s.data().status === 'in_progress')
+    .sort((a, b) => b.data().startedAt.toMillis() - a.data().startedAt.toMillis());
+  if (!candidates.length) return { active: false };
+  if (candidates.length > 1) throw new HttpsError('failed-precondition', 'More than one active Secure CBT session was found. Contact the institute before continuing.');
+  const sessionSnap = candidates[0];
+  const session = sessionSnap.data();
+  const examSnap = await db.doc(`exams/${session.examId}`).get();
+  if (!examSnap.exists) throw new HttpsError('not-found', 'The examination for your active session is unavailable. Contact the institute.');
+  const exam = examSnap.data();
+  if (String(student.class) !== String(session.studentClass)) throw new HttpsError('permission-denied', 'This session does not belong to your approved class.');
+  const questions = (session.questionOrder || []).map(i => exam.questions[i]);
+  if (!questions.length || questions.some(q => !q)) throw new HttpsError('failed-precondition', 'The saved examination questions are incomplete. Contact the institute.');
+  return {
+    active: true, examId: session.examId, examTitle: session.examTitle,
+    serverNowMillis: Timestamp.now().toMillis(),
+    session: {
+      sessionId: sessionSnap.id, deadlineMillis: session.deadline.toMillis(),
+      startedAtMillis: session.startedAt.toMillis(), durationMinutes: session.durationMinutes,
+      markingScheme: session.markingScheme, questions,
+      answers: session.answers || Array(questions.length).fill(-1),
+      ...(session.schemaVersion === 2 ? {
+        responses: Array.isArray(session.responses) ? session.responses : Array(questions.length).fill(null)
+      } : {}),
+      currentQuestionIndex: Number(session.currentQuestionIndex) || 0,
+      visited: Array.isArray(session.visited) ? session.visited : Array(questions.length).fill(false),
+      marked: Array.isArray(session.marked) ? session.marked : Array(questions.length).fill(false),
+      lastSavedAtMillis: session.lastSavedAt?.toMillis?.() || 0,
+      progressRevision: Number(session.progressRevision) || 0,
+      tabSwitchCount: Number(session.tabSwitchCount) || 0, resumed: true
+    }
+  };
+});
+
+exports.startExam = onCall({ region: REGION }, async (request) => {
+  const uid = requireAuth(request);
+  const student = await requireApprovedStudent(uid);
+  const examId = String(request.data?.examId || '');
+  if (!examId) throw new HttpsError('invalid-argument', 'Exam ID is required.');
+  const examRef = db.doc(`exams/${examId}`);
+  const keyRef = db.doc(`examAnswerKeys/${examId}`);
+  const participationRef = db.doc(`examParticipation/${examId}_${uid}`);
+  const lockRef = db.doc(`activeExamLocks/${uid}`);
+  const allParticipationQuery = db.collection('examParticipation').where('studentUid', '==', uid);
+  const sessionRef = db.collection('examSessions').doc();
+  const now = Timestamp.now();
+
+  const result = await db.runTransaction(async tx => {
+    const [examSnap, studentSnap, participationSnap, keySnap, lockSnap, allParticipationSnap] = await Promise.all([
+      tx.get(examRef), tx.get(db.doc(`students/${uid}`)), tx.get(participationRef),
+      tx.get(keyRef), tx.get(lockRef), tx.get(allParticipationQuery)
+    ]);
+    if (!examSnap.exists || !studentSnap.exists || studentSnap.data().status !== 'approved') {
+      throw new HttpsError('permission-denied', 'Student or exam is unavailable.');
+    }
+    const exam = examSnap.data();
+    const studentRecord = studentSnap.data();
+    if (exam.status !== 'published' || exam.targetClass !== String(studentRecord.class)) {
+      throw new HttpsError('permission-denied', 'This exam is not available for your class.');
+    }
+    if (!keySnap.exists) throw new HttpsError('internal', 'The exam answer key is missing. Contact the institute.');
+
+    // One active Secure CBT per student, including sessions created before this lock existed.
+    const candidateIds = new Set();
+    const lockSessionId = lockSnap.exists ? lockSnap.data().activeSessionId : null;
+    if (lockSessionId) candidateIds.add(String(lockSessionId));
+    allParticipationSnap.docs.forEach(part => {
+      const id = part.data().activeSessionId;
+      if (id) candidateIds.add(String(id));
+    });
+    const candidates = await Promise.all([...candidateIds].map(id => tx.get(db.doc(`examSessions/${id}`))));
+    const activeSessions = candidates.filter(s => s.exists && s.data().studentUid === uid && s.data().status === 'in_progress')
+      .sort((a, b) => b.data().startedAt.toMillis() - a.data().startedAt.toMillis());
+    if (activeSessions.length) {
+      const otherExam = activeSessions.find(s => s.data().examId !== examId);
+      if (otherExam) throw new HttpsError('failed-precondition', 'You already have another Secure CBT in progress. Resume or submit that examination before starting a new one.');
+      const existingSnap = activeSessions[0];
+      const existing = existingSnap.data();
+      const resumeQuestions = existing.questionOrder.map(i => exam.questions[i]);
+      if (!resumeQuestions.length || resumeQuestions.some(q => !q)) throw new HttpsError('failed-precondition', 'The active examination questions are unavailable. Contact the institute.');
+      tx.set(lockRef, { studentUid: uid, activeSessionId: existingSnap.id, examId, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      return {
+        sessionId: existingSnap.id, serverNowMillis: Timestamp.now().toMillis(), deadlineMillis: existing.deadline.toMillis(),
+        startedAtMillis: existing.startedAt.toMillis(), durationMinutes: existing.durationMinutes, markingScheme: existing.markingScheme,
+        questions: resumeQuestions, answers: existing.answers || Array(resumeQuestions.length).fill(-1),
+        ...(existing.schemaVersion === 2 ? {
+          responses: Array.isArray(existing.responses) ? existing.responses : Array(resumeQuestions.length).fill(null)
+        } : {}),
+        currentQuestionIndex: Number(existing.currentQuestionIndex) || 0,
+        visited: Array.isArray(existing.visited) ? existing.visited : Array(resumeQuestions.length).fill(false),
+        marked: Array.isArray(existing.marked) ? existing.marked : Array(resumeQuestions.length).fill(false),
+        progressRevision: Number(existing.progressRevision) || 0,
+        tabSwitchCount: Number(existing.tabSwitchCount) || 0, resumed: true
+      };
+    }
+
+    const participation = participationSnap.exists ? participationSnap.data() : { attemptCount: 0, activeSessionId: null };
+    if (exam.scheduledStart && now.toMillis() < exam.scheduledStart.toMillis()) throw new HttpsError('failed-precondition', 'This exam has not started yet.');
+    if (exam.scheduledEnd && now.toMillis() >= exam.scheduledEnd.toMillis()) throw new HttpsError('failed-precondition', 'The exam availability window has ended.');
+    if (exam.attemptsAllowed !== 'unlimited' && Number(participation.attemptCount || 0) >= Number(exam.attemptsAllowed || 1)) {
+      throw new HttpsError('resource-exhausted', 'You have used all allowed attempts for this exam.');
+    }
+    const order = exam.questionOrder === 'shuffle' ? shuffleOrder(exam.questions.length) : exam.questions.map((_, i) => i);
+    const durationMs = Number(exam.durationMinutes) * 60 * 1000;
+    const deadlineMillis = exam.scheduledEnd ? Math.min(now.toMillis() + durationMs, exam.scheduledEnd.toMillis()) : now.toMillis() + durationMs;
+    const deadline = Timestamp.fromMillis(deadlineMillis);
+    const questions = order.map(i => exam.questions[i]);
+    tx.create(sessionRef, {
+      examId, examTitle: exam.title, studentUid: uid, studentName: studentRecord.name || 'Student',
+      studentClass: String(studentRecord.class), status: 'in_progress', answers: Array(questions.length).fill(-1),
+      ...(exam.schemaVersion === 2 ? {
+        responses: Array(questions.length).fill(null),
+        questionTypes: questions.map(question => question.questionType || 'single'),
+        schemaVersion: 2
+      } : {}),
+      questionOrder: order, questionCount: questions.length, durationMinutes: exam.durationMinutes,
+      startedAt: now, deadline, tabSwitchCount: 0, tabSwitchReviewFlag: false, visited: Array(questions.length).fill(false),
+      marked: Array(questions.length).fill(false), currentQuestionIndex: 0, progressRevision: 0,
+      createdAt: FieldValue.serverTimestamp(), markingScheme: exam.markingScheme
+    });
+    tx.set(participationRef, { studentUid: uid, examId, attemptCount: Number(participation.attemptCount || 0) + 1,
+      activeSessionId: sessionRef.id, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    tx.set(lockRef, { studentUid: uid, activeSessionId: sessionRef.id, examId, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    return { sessionId: sessionRef.id, serverNowMillis: Timestamp.now().toMillis(), deadlineMillis,
+      startedAtMillis: now.toMillis(), durationMinutes: exam.durationMinutes, markingScheme: exam.markingScheme,
+      questions, answers: Array(questions.length).fill(-1),
+      ...(exam.schemaVersion === 2 ? { responses: Array(questions.length).fill(null) } : {}),
+      visited: Array(questions.length).fill(false),
+      marked: Array(questions.length).fill(false), currentQuestionIndex: 0, progressRevision: 0, tabSwitchCount: 0, resumed: false };
+  });
+  return result;
+});
+
+exports.saveExamProgress = onCall({ region: REGION }, async (request) => {
+  const uid = requireAuth(request);
+  await requireApprovedStudent(uid);
+  const sessionId = String(request.data?.sessionId || '');
+  const answers = request.data?.answers;
+  const submittedResponses = request.data?.responses;
+  const visited = request.data?.visited;
+  const marked = request.data?.marked;
+  const tabSwitchCount = Math.max(0, Math.min(10000, Number(request.data?.tabSwitchCount) || 0));
+  const currentQuestionIndex = Number(request.data?.currentQuestionIndex);
+  const expectedRevision = request.data?.expectedRevision;
+  if (expectedRevision !== undefined && (!Number.isInteger(expectedRevision) || expectedRevision < 0)) {
+    throw new HttpsError('invalid-argument', 'Exam progress revision is invalid.');
+  }
+  if (!sessionId || !Number.isInteger(currentQuestionIndex) || currentQuestionIndex < 0 || !Array.isArray(answers) || answers.length > 300 || answers.some(a => !Number.isInteger(a) || a < -1 || a > 3)) {
+    throw new HttpsError('invalid-argument', 'Invalid exam progress data.');
+  }
+  if (visited !== undefined && (!Array.isArray(visited) || visited.some(v => typeof v !== 'boolean'))) throw new HttpsError('invalid-argument', 'Visited-question data must be a boolean array.');
+  if (marked !== undefined && (!Array.isArray(marked) || marked.some(v => typeof v !== 'boolean'))) throw new HttpsError('invalid-argument', 'Review-marker data must be a boolean array.');
+  const ref = db.doc(`examSessions/${sessionId}`);
+  const revision = await db.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists || snap.data().studentUid !== uid || snap.data().status !== 'in_progress') throw new HttpsError('permission-denied', 'This exam session is not active for your account.');
+    const session = snap.data();
+    if (Timestamp.now().toMillis() >= session.deadline.toMillis()) throw new HttpsError('deadline-exceeded', 'The exam deadline has passed.');
+    if (answers.length !== session.questionCount || currentQuestionIndex >= session.questionCount) throw new HttpsError('invalid-argument', 'Exam progress does not match the configured questions.');
+    const questionTypes = Array.isArray(session.questionTypes)
+      ? session.questionTypes
+      : Array(session.questionCount).fill('single');
+    if (questionTypes.length !== session.questionCount) throw new HttpsError('failed-precondition', 'Saved question-type metadata is invalid.');
+    try {
+      validateLegacyAnswersForQuestions(questionTypes.map(questionType => ({ questionType })), answers);
+    } catch (error) {
+      if (error instanceof QuestionValidationError) throw new HttpsError('invalid-argument', error.message);
+      throw error;
+    }
+    let responses;
+    try {
+      const typedQuestions = questionTypes.map(questionType => ({ questionType }));
+      responses = normalizeTypedResponses(typedQuestions, submittedResponses, session.responses);
+    } catch (error) {
+      if (error instanceof QuestionValidationError) throw new HttpsError('invalid-argument', error.message);
+      throw error;
+    }
+    if (visited !== undefined && visited.length !== session.questionCount) throw new HttpsError('invalid-argument', 'Visited-question count does not match this exam.');
+    if (marked !== undefined && marked.length !== session.questionCount) throw new HttpsError('invalid-argument', 'Review-marker count does not match this exam.');
+    const current = Number(session.progressRevision) || 0;
+    if (expectedRevision !== undefined && expectedRevision !== current) throw new HttpsError('failed-precondition', 'This examination was updated in another tab or session. Reload to restore the latest saved state.');
+    const next = current + 1;
+    // Keep the counter monotonic across retries, reconnects and stale local snapshots.
+    const savedTabSwitchCount = Math.max(tabSwitchCount, Math.max(0, Number(session.tabSwitchCount) || 0));
+    const tabSwitchReviewFlag = Boolean(session.tabSwitchReviewFlag) || savedTabSwitchCount >= 3;
+    const update = { answers, currentQuestionIndex, tabSwitchCount: savedTabSwitchCount, tabSwitchReviewFlag, progressRevision: next, lastSavedAt: FieldValue.serverTimestamp() };
+    if (session.schemaVersion === 2 || Array.isArray(session.responses)) update.responses = responses;
+    if (visited !== undefined) update.visited = visited;
+    if (marked !== undefined) update.marked = marked;
+    tx.update(ref, update);
+    return next;
+  });
+  return { saved: true, progressRevision: revision };
+});
+
+exports.submitExam = onCall({ region: REGION }, async (request) => {
+  const uid = requireAuth(request);
+  await requireApprovedStudent(uid);
+  const sessionId = String(request.data?.sessionId || '');
+  const finalAnswers = request.data?.answers;
+  const finalResponses = request.data?.responses;
+  const finalVisited = request.data?.visited;
+  const finalMarked = request.data?.marked;
+  const tabSwitchCount = Math.max(0, Math.min(10000, Number(request.data?.tabSwitchCount) || 0));
+  if (!sessionId) throw new HttpsError('invalid-argument', 'Session ID is required.');
+  const sessionRef = db.doc(`examSessions/${sessionId}`);
+  const attemptRef = db.collection('examAttempts').doc();
+  const result = await db.runTransaction(async tx => {
+    const sessionSnap = await tx.get(sessionRef);
+    if (!sessionSnap.exists || sessionSnap.data().studentUid !== uid) throw new HttpsError('permission-denied', 'Exam session not found.');
+    const session = sessionSnap.data();
+    const lockRef = db.doc(`activeExamLocks/${uid}`);
+    const lockSnap = await tx.get(lockRef);
+    if (session.status === 'submitted' && session.attemptId) {
+      const previous = await tx.get(db.doc(`examAttempts/${session.attemptId}`));
+      if (lockSnap.exists && lockSnap.data().activeSessionId === sessionId) tx.set(lockRef, { activeSessionId: null, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      return previous.exists ? { ...previous.data(), attemptId: previous.id, alreadySubmitted: true } : { alreadySubmitted: true };
+    }
+    if (session.status !== 'in_progress') throw new HttpsError('failed-precondition', 'This exam session is not active.');
+    const examRef = db.doc(`exams/${session.examId}`);
+    const keyRef = db.doc(`examAnswerKeys/${session.examId}`);
+    const [examSnap, keySnap] = await Promise.all([tx.get(examRef), tx.get(keyRef)]);
+    if (!examSnap.exists || !keySnap.exists) throw new HttpsError('internal', 'Exam data is unavailable.');
+    const now = Timestamp.now();
+    const expired = now.toMillis() >= session.deadline.toMillis();
+    const savedTabSwitchCount = Math.max(
+      Math.max(0, Math.min(10000, Number(tabSwitchCount) || 0)),
+      Math.max(0, Number(session.tabSwitchCount) || 0)
+    );
+    const tabSwitchReviewFlag = Boolean(session.tabSwitchReviewFlag) || savedTabSwitchCount >= 3;
+    const answers = expired ? session.answers : (Array.isArray(finalAnswers) ? finalAnswers : session.answers);
+    const oldVisited = Array.isArray(session.visited) ? session.visited : Array(session.questionCount).fill(false);
+    const oldMarked = Array.isArray(session.marked) ? session.marked : Array(session.questionCount).fill(false);
+    const visited = !expired && Array.isArray(finalVisited) ? finalVisited : oldVisited;
+    const marked = !expired && Array.isArray(finalMarked) ? finalMarked : oldMarked;
+    if (!Array.isArray(answers) || answers.length !== session.questionCount || answers.some(a => !Number.isInteger(a) || a < -1 || a > 3)) {
+      throw new HttpsError('invalid-argument', 'Answer data is invalid.');
+    }
+    if (!expired && !Array.isArray(finalAnswers)) throw new HttpsError('invalid-argument', 'Submit your final answers.');
+    const exam = examSnap.data();
+    const key = keySnap.data().questions;
+    const questionsInDisplayOrder = (session.questionOrder || []).map(originalIndex => exam.questions[originalIndex]);
+    if (questionsInDisplayOrder.length !== session.questionCount || questionsInDisplayOrder.some(question => !question)) {
+      throw new HttpsError('failed-precondition', 'The saved examination questions are incomplete.');
+    }
+    try {
+      validateLegacyAnswersForQuestions(questionsInDisplayOrder, answers);
+    } catch (error) {
+      if (error instanceof QuestionValidationError) throw new HttpsError('invalid-argument', error.message);
+      throw error;
+    }
+    const hasTypedQuestions = questionsInDisplayOrder.some(question => ['multiple', 'numerical'].includes(question.questionType));
+    if (!expired && hasTypedQuestions && !Array.isArray(finalResponses)) {
+      throw new HttpsError('invalid-argument', 'Submit your final typed responses.');
+    }
+    let responses;
+    try {
+      responses = normalizeTypedResponses(
+        questionsInDisplayOrder,
+        expired ? undefined : finalResponses,
+        session.responses
+      );
+    } catch (error) {
+      if (error instanceof QuestionValidationError) throw new HttpsError('invalid-argument', error.message);
+      throw error;
+    }
+    if (!Array.isArray(visited) || visited.length !== session.questionCount || visited.some(v => typeof v !== 'boolean')) throw new HttpsError('invalid-argument', 'Visited-question data is invalid.');
+    if (!Array.isArray(marked) || marked.length !== session.questionCount || marked.some(v => typeof v !== 'boolean')) throw new HttpsError('invalid-argument', 'Review-marker data is invalid.') ;
+    let score = 0, correctCount = 0, incorrectCount = 0, unattemptedCount = 0, partialCount = 0;
+    const isSchemaV2 = exam.schemaVersion === 2;
+    const subjectBreakdown = {};
+    const review = session.questionOrder.map((originalIndex, displayIndex) => {
+      const q = exam.questions[originalIndex];
+      const k = key[originalIndex];
+      const selected = answers[displayIndex];
+      const response = responses[displayIndex];
+      const subject = q.subject || 'Other';
+      let grade;
+      try {
+        grade = gradeQuestionResponse(q, k, selected, response, session.markingScheme);
+      } catch (error) {
+        if (error instanceof QuestionValidationError) throw new HttpsError('failed-precondition', error.message);
+        throw error;
+      }
+      const earned = Number(grade.marksAwarded);
+      const status = grade.status;
+      if (status === 'correct') correctCount++;
+      else if (status === 'incorrect') incorrectCount++;
+      else if (status === 'unattempted') unattemptedCount++;
+      else if (status === 'partial') partialCount++;
+      score += earned;
+      if (!subjectBreakdown[subject]) {
+        subjectBreakdown[subject] = isSchemaV2
+          ? { score: 0, correct: 0, incorrect: 0, partial: 0, unattempted: 0, total: 0 }
+          : { score: 0, correct: 0, incorrect: 0, unattempted: 0, total: 0 };
+      }
+      subjectBreakdown[subject].score += earned;
+      subjectBreakdown[subject].total++;
+      subjectBreakdown[subject][status]++;
+      if (!isSchemaV2 || (q.questionType || 'single') === 'single') {
+        return { text: q.text, options: q.options, subject, selectedIndex: selected,
+          correctIndex: Number(k.correctIndex), explanation: String(k.explanation || ''),
+          status, marksAwarded: earned };
+      }
+      if (q.questionType === 'multiple') {
+        return { questionType: 'multiple', text: q.text, options: q.options, subject,
+          selectedIndices: response?.selectedIndices || [], correctIndices: k.correctIndices,
+          explanation: String(k.explanation || ''), status, marksAwarded: earned };
+      }
+      return { questionType: 'numerical', text: q.text, subject,
+        response: response?.value || '', correctAnswer: k.correctAnswer, tolerance: k.tolerance,
+        explanation: String(k.explanation || ''), status, marksAwarded: earned };
+    });
+    const maxScore = exam.questions.reduce((sum, q, index) => {
+      const k = key[index] || {};
+      if (q.questionType === 'multiple') return sum + Number(k.maxMarks || 0);
+      if (q.questionType === 'numerical') return sum + Number(k.numericalMarking?.correct || 0);
+      return sum + Number(session.markingScheme.correct);
+    }, 0);
+    const percentage = maxScore > 0 ? Math.round((score / maxScore) * 10000) / 100 : 0;
+    const attempt = {
+      studentUid: uid, studentName: session.studentName, studentClass: session.studentClass,
+      examId: session.examId, examTitle: session.examTitle, sessionId,
+      score: Math.round(score * 100) / 100, maxScore: Math.round(maxScore * 100) / 100, percentage,
+      totalQuestions: session.questionCount, correctCount, incorrectCount, unattemptedCount,
+      ...(isSchemaV2 ? { partialCount, responses } : {}),
+      answers, visited, marked, questionSnapshot: review, subjectBreakdown,
+      durationMinutes: session.durationMinutes, startedAt: session.startedAt, submittedAt: now,
+      tabSwitchCount: savedTabSwitchCount, tabSwitchReviewFlag, autoSubmitted: expired
+    };
+    tx.create(attemptRef, attempt);
+    tx.update(sessionRef, { status: 'submitted', submittedAt: now, attemptId: attemptRef.id,
+      answers, ...(isSchemaV2 ? { responses } : {}), visited, marked,
+      tabSwitchCount: attempt.tabSwitchCount, tabSwitchReviewFlag: attempt.tabSwitchReviewFlag, autoSubmitted: expired });
+    const participationRef = db.doc(`examParticipation/${session.examId}_${uid}`);
+    tx.set(participationRef, { activeSessionId: null, lastSubmittedAt: now, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    if (lockSnap.exists && lockSnap.data().activeSessionId === sessionId) tx.set(lockRef, { activeSessionId: null, lastSubmittedAt: now, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    return { ...attempt, attemptId: attemptRef.id, alreadySubmitted: false };
+  });
+  return result;
+});
+
+// Admin-only, audited re-evaluation of an individual submitted attempt.
+// This does not change the published answer key or any other student's result.
+exports.adminRegradeExamAttempt = onCall({ region: REGION }, async (request) => {
+  const adminUid = requireAdmin(request);
+  const attemptId = String(request.data?.attemptId || '').trim();
+  const reason = String(request.data?.reason || '').trim();
+  const questionResults = request.data?.questionResults;
+
+  if (!attemptId) throw new HttpsError('invalid-argument', 'Attempt ID is required.');
+  if (reason.length < 5 || reason.length > 500) {
+    throw new HttpsError('invalid-argument', 'Enter a re-evaluation reason (5 to 500 characters).');
+  }
+  if (!Array.isArray(questionResults) || questionResults.length < 1 || questionResults.length > 300) {
+    throw new HttpsError('invalid-argument', 'Question-level re-evaluation data is invalid.');
+  }
+
+  const attemptRef = db.doc(`examAttempts/${attemptId}`);
+  const auditRef = db.collection('examRegradeAuditLogs').doc();
+  const now = Timestamp.now();
+
+  const result = await db.runTransaction(async (tx) => {
+    const attemptSnap = await tx.get(attemptRef);
+    if (!attemptSnap.exists) throw new HttpsError('not-found', 'Submitted examination attempt not found.');
+    const attempt = attemptSnap.data();
+    if (!attempt.sessionId || !attempt.examId) {
+      throw new HttpsError('failed-precondition', 'This attempt does not contain the secure examination records needed for re-evaluation.');
+    }
+
+    const sessionRef = db.doc(`examSessions/${attempt.sessionId}`);
+    const examRef = db.doc(`exams/${attempt.examId}`);
+    const answerKeyRef = db.doc(`examAnswerKeys/${attempt.examId}`);
+    const [sessionSnap, examSnap, answerKeySnap] = await Promise.all([
+      tx.get(sessionRef), tx.get(examRef), tx.get(answerKeyRef)
+    ]);
+    if (!sessionSnap.exists || !examSnap.exists || !answerKeySnap.exists) {
+      throw new HttpsError('failed-precondition', 'The original session, examination or private answer key is unavailable.');
+    }
+
+    const session = sessionSnap.data();
+    const exam = examSnap.data();
+    const answerKey = answerKeySnap.data().questions || [];
+    const snapshot = Array.isArray(attempt.questionSnapshot) ? attempt.questionSnapshot : [];
+    const order = Array.isArray(session.questionOrder)
+      ? session.questionOrder
+      : exam.questions.map((_, index) => index);
+
+    if (session.status !== 'submitted' || session.attemptId !== attemptId) {
+      throw new HttpsError('failed-precondition', 'Only the matching, submitted examination attempt can be re-evaluated.');
+    }
+    if (snapshot.length !== questionResults.length || order.length !== snapshot.length) {
+      throw new HttpsError('invalid-argument', 'The supplied question results do not match the saved attempt.');
+    }
+
+    const previousSummary = {
+      score: Number(attempt.score) || 0,
+      maxScore: Number(attempt.maxScore) || 0,
+      percentage: Number(attempt.percentage) || 0,
+      correctCount: Number(attempt.correctCount) || 0,
+      partialCount: Number(attempt.partialCount) || 0,
+      incorrectCount: Number(attempt.incorrectCount) || 0,
+      unattemptedCount: Number(attempt.unattemptedCount) || 0
+    };
+
+    const allowedStatuses = new Set(['correct', 'partial', 'incorrect', 'unattempted']);
+    const nextSnapshot = [];
+    const changes = [];
+    const subjectBreakdown = {};
+    let score = 0;
+    let correctCount = 0;
+    let partialCount = 0;
+    let incorrectCount = 0;
+    let unattemptedCount = 0;
+
+    questionResults.forEach((submitted, displayIndex) => {
+      if (!submitted || typeof submitted !== 'object' || Array.isArray(submitted)) {
+        throw new HttpsError('invalid-argument', `Question ${displayIndex + 1} re-evaluation is invalid.`);
+      }
+      const marksAwarded = Number(submitted.marksAwarded);
+      const status = String(submitted.status || '');
+      if (!Number.isFinite(marksAwarded) || !allowedStatuses.has(status)) {
+        throw new HttpsError('invalid-argument', `Question ${displayIndex + 1} needs valid marks and a valid evaluation status.`);
+      }
+
+      const originalIndex = order[displayIndex];
+      const question = exam.questions?.[originalIndex];
+      const key = answerKey[originalIndex];
+      if (!question || !key) {
+        throw new HttpsError('failed-precondition', `Question ${displayIndex + 1} or its answer key is unavailable.`);
+      }
+
+      const type = question.questionType || 'single';
+      let maximum;
+      let minimum;
+      if (type === 'multiple') {
+        maximum = Number(key.maxMarks);
+        const rules = key.markingRules?.rules || [];
+        minimum = key.markingRules?.allowNegativeScore
+          ? Math.min(0, ...rules.map(rule => Number(rule.marks)).filter(Number.isFinite))
+          : 0;
+      } else if (type === 'numerical') {
+        maximum = Number(key.numericalMarking?.correct);
+        minimum = Number(key.numericalMarking?.incorrect ?? 0);
+      } else {
+        maximum = Number(session.markingScheme?.correct);
+        minimum = Number(session.markingScheme?.incorrect ?? 0);
+      }
+      if (!Number.isFinite(maximum) || !Number.isFinite(minimum) ||
+          marksAwarded > maximum || marksAwarded < minimum) {
+        throw new HttpsError('invalid-argument', `Question ${displayIndex + 1} marks must be between ${minimum} and ${maximum} under the original marking scheme.`);
+      }
+
+      const oldQuestion = snapshot[displayIndex];
+      const nextQuestion = { ...oldQuestion, status, marksAwarded };
+      nextSnapshot.push(nextQuestion);
+      const subject = String(oldQuestion.subject || question.subject || 'Other');
+      if (!subjectBreakdown[subject]) {
+        subjectBreakdown[subject] = { score: 0, correct: 0, partial: 0, incorrect: 0, unattempted: 0, total: 0 };
+      }
+      subjectBreakdown[subject].score += marksAwarded;
+      subjectBreakdown[subject].total += 1;
+      subjectBreakdown[subject][status] += 1;
+      score += marksAwarded;
+
+      if (oldQuestion.status !== status || Number(oldQuestion.marksAwarded || 0) !== marksAwarded) {
+        changes.push({
+          questionNumber: displayIndex + 1,
+          previousStatus: String(oldQuestion.status || 'unknown'),
+          previousMarks: Number(oldQuestion.marksAwarded) || 0,
+          newStatus: status,
+          newMarks: marksAwarded
+        });
+      }
+      if (status === 'correct') correctCount += 1;
+      else if (status === 'partial') partialCount += 1;
+      else if (status === 'incorrect') incorrectCount += 1;
+      else unattemptedCount += 1;
+    });
+
+    if (!changes.length) {
+      throw new HttpsError('failed-precondition', 'No changes were made to this attempt.');
+    }
+
+    const roundedScore = Math.round(score * 100) / 100;
+    const maxScore = Number(attempt.maxScore) || 0;
+    const percentage = maxScore > 0 ? Math.round((score / maxScore) * 10000) / 100 : 0;
+    const nextSummary = {
+      score: roundedScore,
+      maxScore,
+      percentage,
+      correctCount,
+      partialCount,
+      incorrectCount,
+      unattemptedCount
+    };
+    const regradeCount = Number(attempt.regradeCount) || 0;
+
+    tx.update(attemptRef, {
+      ...nextSummary,
+      questionSnapshot: nextSnapshot,
+      subjectBreakdown,
+      regradeCount: regradeCount + 1,
+      lastRegradedAt: now,
+      lastRegradedBy: adminUid,
+      lastRegradeType: 'individual',
+      latestRegradeAuditId: auditRef.id
+    });
+    tx.create(auditRef, {
+      attemptId,
+      examId: attempt.examId,
+      sessionId: attempt.sessionId,
+      studentUid: attempt.studentUid,
+      studentName: attempt.studentName || 'Student',
+      studentClass: String(attempt.studentClass || ''),
+      reason,
+      actorUid: adminUid,
+      actorEmail: request.auth?.token?.email || null,
+      regradedAt: now,
+      changedQuestionCount: changes.length,
+      changes,
+      before: previousSummary,
+      after: nextSummary
+    });
+
+    return { attemptId, auditId: auditRef.id, changedQuestionCount: changes.length, ...nextSummary };
+  });
+
+  return result;
+});
+
+// Build a validated replacement answer key without accepting public-question edits.
+function buildCorrectedAnswerKey(exam, currentKeys, corrections) {
+  if (!Array.isArray(corrections) || corrections.length < 1 || corrections.length > 300) {
+    throw new HttpsError('invalid-argument', 'Provide at least one valid question-level answer-key correction.');
+  }
+  if (!Array.isArray(exam.questions) || !Array.isArray(currentKeys) || exam.questions.length !== currentKeys.length) {
+    throw new HttpsError('failed-precondition', 'The published question set and private answer key do not match.');
+  }
+
+  const nextKeys = currentKeys.map((key) => ({ ...key }));
+  const seen = new Set();
+  const normalizedChanges = [];
+
+  for (const correction of corrections) {
+    if (!correction || typeof correction !== 'object' || Array.isArray(correction)) {
+      throw new HttpsError('invalid-argument', 'Each answer-key correction must be an object.');
+    }
+    const questionIndex = Number(correction.questionIndex);
+    if (!Number.isInteger(questionIndex) || questionIndex < 0 || questionIndex >= exam.questions.length) {
+      throw new HttpsError('invalid-argument', 'A correction contains an invalid question number.');
+    }
+    if (seen.has(questionIndex)) {
+      throw new HttpsError('invalid-argument', 'A question can appear only once in a correction.');
+    }
+    seen.add(questionIndex);
+
+    const question = exam.questions[questionIndex];
+    const currentKey = currentKeys[questionIndex] || {};
+    const type = question.questionType || 'single';
+    const submittedKeys = Object.keys(correction).filter((key) => key !== 'questionIndex');
+    const allowed = type === 'single'
+      ? ['correctIndex']
+      : type === 'multiple'
+        ? ['correctIndices', 'maxMarks', 'markingRules']
+        : type === 'numerical'
+          ? ['correctAnswer', 'tolerance']
+          : [];
+    if (!allowed.length || !submittedKeys.length || submittedKeys.some((key) => !allowed.includes(key))) {
+      throw new HttpsError('invalid-argument', 'Question ' + (questionIndex + 1) + ' contains unsupported answer-key fields.');
+    }
+
+    const subject = String(question.subject || exam.subjects?.[0] || 'Mathematics');
+    const candidate = {
+      questionType: type,
+      text: String(question.text || ''),
+      subject,
+      ...(Array.isArray(question.options) ? { options: question.options } : {}),
+      ...currentKey
+    };
+    for (const key of allowed) {
+      if (Object.prototype.hasOwnProperty.call(correction, key)) candidate[key] = correction[key];
+    }
+
+    let normalized;
+    try {
+      normalized = validateAndNormalizeQuestion(candidate, questionIndex, [subject]);
+    } catch (error) {
+      if (error instanceof QuestionValidationError) {
+        throw new HttpsError('invalid-argument', 'Question ' + (questionIndex + 1) + ': ' + error.message);
+      }
+      throw error;
+    }
+
+    nextKeys[questionIndex] = normalized.privateQuestion;
+    const beforeChangedFields = {};
+    const afterChangedFields = {};
+    submittedKeys.forEach((key) => {
+      beforeChangedFields[key] = currentKey[key];
+      afterChangedFields[key] = normalized.privateQuestion[key];
+    });
+    normalizedChanges.push({
+      questionIndex,
+      questionNumber: questionIndex + 1,
+      questionType: type,
+      before: beforeChangedFields,
+      after: afterChangedFields
+    });
+  }
+
+  return { questions: nextKeys, changes: normalizedChanges };
+}
+
+function calculateSubmittedAttemptResult(exam, answerKey, session, attempt) {
+  const order = Array.isArray(session.questionOrder) ? session.questionOrder : [];
+  const answers = attempt.answers;
+  if (!Array.isArray(answers) || answers.length !== order.length || order.length !== session.questionCount) {
+    throw new HttpsError('failed-precondition', 'A submitted attempt has incomplete saved answers.');
+  }
+  const displayQuestions = order.map((originalIndex) => exam.questions?.[originalIndex]);
+  if (!displayQuestions.length || displayQuestions.some((question) => !question)) {
+    throw new HttpsError('failed-precondition', 'A submitted attempt does not match the published question set.');
+  }
+  try {
+    validateLegacyAnswersForQuestions(displayQuestions, answers);
+  } catch (error) {
+    if (error instanceof QuestionValidationError) throw new HttpsError('failed-precondition', error.message);
+    throw error;
+  }
+
+  let responses;
+  try {
+    responses = normalizeTypedResponses(displayQuestions, attempt.responses, session.responses);
+  } catch (error) {
+    if (error instanceof QuestionValidationError) throw new HttpsError('failed-precondition', error.message);
+    throw error;
+  }
+
+  const markingScheme = session.markingScheme || exam.markingScheme || { correct: 4, incorrect: -1, unattempted: 0 };
+  const isSchemaV2 = exam.schemaVersion === 2 || session.schemaVersion === 2;
+  let score = 0;
+  let correctCount = 0;
+  let partialCount = 0;
+  let incorrectCount = 0;
+  let unattemptedCount = 0;
+  const subjectBreakdown = {};
+
+  const questionSnapshot = order.map((originalIndex, displayIndex) => {
+    const question = exam.questions[originalIndex];
+    const key = answerKey[originalIndex];
+    if (!key) throw new HttpsError('failed-precondition', 'The private answer key is incomplete.');
+    const selected = answers[displayIndex];
+    const response = responses[displayIndex];
+    const subject = question.subject || 'Other';
+    let grade;
+    try {
+      grade = gradeQuestionResponse(question, key, selected, response, markingScheme);
+    } catch (error) {
+      if (error instanceof QuestionValidationError) throw new HttpsError('failed-precondition', error.message);
+      throw error;
+    }
+
+    const earned = Number(grade.marksAwarded);
+    const status = grade.status;
+    if (!Number.isFinite(earned) || !['correct', 'partial', 'incorrect', 'unattempted'].includes(status)) {
+      throw new HttpsError('failed-precondition', 'The grading engine returned an invalid result.');
+    }
+    score += earned;
+    if (status === 'correct') correctCount += 1;
+    else if (status === 'partial') partialCount += 1;
+    else if (status === 'incorrect') incorrectCount += 1;
+    else unattemptedCount += 1;
+
+    if (!subjectBreakdown[subject]) {
+      subjectBreakdown[subject] = isSchemaV2
+        ? { score: 0, correct: 0, partial: 0, incorrect: 0, unattempted: 0, total: 0 }
+        : { score: 0, correct: 0, incorrect: 0, unattempted: 0, total: 0 };
+    }
+    subjectBreakdown[subject].score += earned;
+    subjectBreakdown[subject].total += 1;
+    subjectBreakdown[subject][status] += 1;
+
+    if (!isSchemaV2 || (question.questionType || 'single') === 'single') {
+      return {
+        text: question.text, options: question.options, subject, selectedIndex: selected,
+        correctIndex: Number(key.correctIndex), explanation: String(key.explanation || ''),
+        status, marksAwarded: earned
+      };
+    }
+    if (question.questionType === 'multiple') {
+      return {
+        questionType: 'multiple', text: question.text, options: question.options, subject,
+        selectedIndices: response?.selectedIndices || [], correctIndices: key.correctIndices,
+        explanation: String(key.explanation || ''), status, marksAwarded: earned
+      };
+    }
+    return {
+      questionType: 'numerical', text: question.text, subject,
+      response: response?.value || '', correctAnswer: key.correctAnswer, tolerance: key.tolerance,
+      explanation: String(key.explanation || ''), status, marksAwarded: earned
+    };
+  });
+
+  const maxScore = exam.questions.reduce((sum, question, index) => {
+    const key = answerKey[index] || {};
+    if (question.questionType === 'multiple') return sum + Number(key.maxMarks || 0);
+    if (question.questionType === 'numerical') return sum + Number(key.numericalMarking?.correct || 0);
+    return sum + Number(markingScheme.correct);
+  }, 0);
+  const roundedScore = Math.round(score * 100) / 100;
+  const roundedMaxScore = Math.round(maxScore * 100) / 100;
+  const percentage = maxScore > 0 ? Math.round((score / maxScore) * 10000) / 100 : 0;
+
+  return {
+    score: roundedScore,
+    maxScore: roundedMaxScore,
+    percentage,
+    correctCount,
+    incorrectCount,
+    unattemptedCount,
+    ...(isSchemaV2 ? { partialCount, responses } : {}),
+    answers,
+    questionSnapshot,
+    subjectBreakdown
+  };
+}
+
+async function prepareAnswerKeyCorrectionPlan(examId, corrections, get) {
+  const examRef = db.doc('exams/' + examId);
+  const keyRef = db.doc('examAnswerKeys/' + examId);
+  const attemptQuery = db.collection('examAttempts').where('examId', '==', examId);
+  const [examSnap, keySnap, attemptsSnap] = await Promise.all([
+    get(examRef), get(keyRef), get(attemptQuery)
+  ]);
+  if (!examSnap.exists || !keySnap.exists) {
+    throw new HttpsError('not-found', 'The examination or its private answer key was not found.');
+  }
+  if (attemptsSnap.size > 200) {
+    throw new HttpsError('resource-exhausted', 'This examination has more than 200 submitted attempts. No changes were made. A larger batch re-evaluation workflow is required.');
+  }
+
+  const exam = examSnap.data();
+  const currentKeys = keySnap.data().questions || [];
+  const updated = buildCorrectedAnswerKey(exam, currentKeys, corrections);
+  const attemptDocs = attemptsSnap.docs;
+  const sessionSnaps = await Promise.all(attemptDocs.map((attemptDoc) => {
+    const sessionId = String(attemptDoc.data().sessionId || '');
+    if (!sessionId) throw new HttpsError('failed-precondition', 'A submitted attempt is missing its original session ID.');
+    return get(db.doc('examSessions/' + sessionId));
+  }));
+
+  const attempts = [];
+  let scoreChangedCount = 0;
+  const scoreChanges = [];
+  for (let index = 0; index < attemptDocs.length; index += 1) {
+    const attemptDoc = attemptDocs[index];
+    const attempt = attemptDoc.data();
+    const sessionSnap = sessionSnaps[index];
+    if (!sessionSnap.exists) throw new HttpsError('failed-precondition', 'The original session for attempt ' + attemptDoc.id + ' is unavailable.');
+    const session = sessionSnap.data();
+    if (session.status !== 'submitted' || session.attemptId !== attemptDoc.id || session.examId !== examId) {
+      throw new HttpsError('failed-precondition', 'Attempt ' + attemptDoc.id + ' is not linked to a completed session.');
+    }
+    const next = calculateSubmittedAttemptResult(exam, updated.questions, session, attempt);
+    const oldScore = Number(attempt.score) || 0;
+    const scoreChanged = Math.abs(oldScore - next.score) > 0.000001;
+    if (scoreChanged) scoreChangedCount += 1;
+    scoreChanges.push({
+      attemptId: attemptDoc.id,
+      studentName: String(attempt.studentName || 'Student'),
+      studentClass: String(attempt.studentClass || ''),
+      previousScore: oldScore,
+      revisedScore: next.score,
+      scoreChanged
+    });
+    attempts.push({ ref: attemptDoc.ref, id: attemptDoc.id, data: attempt, next });
+  }
+
+  return {
+    examRef, keyRef, exam, currentKeys, updatedKeys: updated.questions,
+    changes: updated.changes, attempts, scoreChangedCount, scoreChanges,
+    keyUpdatedAtMillis: keySnap.data().updatedAt?.toMillis?.() || 0
+  };
+}
+
+// Admin-only dry run. It calculates the impact but does not write any data.
+exports.adminPreviewExamAnswerKeyCorrection = onCall({ region: REGION }, async (request) => {
+  requireAdmin(request);
+  const examId = String(request.data?.examId || '').trim();
+  const reason = String(request.data?.reason || '').trim();
+  if (!examId) throw new HttpsError('invalid-argument', 'Exam ID is required.');
+  if (reason.length < 5 || reason.length > 500) {
+    throw new HttpsError('invalid-argument', 'Enter a reason for the answer-key correction (5 to 500 characters).');
+  }
+  const plan = await prepareAnswerKeyCorrectionPlan(
+    examId, request.data?.corrections, (ref) => ref.get()
+  );
+  return {
+    examId,
+    keyUpdatedAtMillis: plan.keyUpdatedAtMillis,
+    correctedQuestionCount: plan.changes.length,
+    affectedAttemptCount: plan.attempts.length,
+    scoreChangedCount: plan.scoreChangedCount,
+    scoreChanges: plan.scoreChanges.filter((item) => item.scoreChanged).slice(0, 100)
+  };
+});
+
+// Admin-only atomic answer-key correction and batch re-evaluation.
+// One Firestore transaction updates the private key, every submitted result and its audit record.
+exports.adminApplyExamAnswerKeyCorrection = onCall({ region: REGION }, async (request) => {
+  const adminUid = requireAdmin(request);
+  const examId = String(request.data?.examId || '').trim();
+  const reason = String(request.data?.reason || '').trim();
+  const expectedKeyUpdatedAtMillis = Number(request.data?.expectedKeyUpdatedAtMillis);
+  if (!examId) throw new HttpsError('invalid-argument', 'Exam ID is required.');
+  if (reason.length < 5 || reason.length > 500) {
+    throw new HttpsError('invalid-argument', 'Enter a reason for the answer-key correction (5 to 500 characters).');
+  }
+  if (!Number.isFinite(expectedKeyUpdatedAtMillis) || expectedKeyUpdatedAtMillis < 0) {
+    throw new HttpsError('invalid-argument', 'Preview the correction again before applying it.');
+  }
+
+  const auditRef = db.collection('examAnswerKeyAuditLogs').doc();
+  const now = Timestamp.now();
+  const result = await db.runTransaction(async (tx) => {
+    const plan = await prepareAnswerKeyCorrectionPlan(
+      examId, request.data?.corrections, (ref) => tx.get(ref)
+    );
+    if (plan.keyUpdatedAtMillis !== expectedKeyUpdatedAtMillis) {
+      throw new HttpsError('failed-precondition', 'The answer key changed after your preview. Preview the correction again before applying it.');
+    }
+
+    tx.update(plan.keyRef, { questions: plan.updatedKeys, updatedAt: now });
+    const affectedAttemptResults = [];
+    for (const item of plan.attempts) {
+      const regradeCount = Number(item.data.regradeCount) || 0;
+      tx.update(item.ref, {
+        ...item.next,
+        regradeCount: regradeCount + 1,
+        lastRegradedAt: now,
+        lastRegradedBy: adminUid,
+        lastRegradeType: 'answer-key-correction',
+        latestRegradeAuditId: auditRef.id
+      });
+      affectedAttemptResults.push({
+        attemptId: item.id,
+        studentUid: String(item.data.studentUid || ''),
+        studentName: String(item.data.studentName || 'Student'),
+        studentClass: String(item.data.studentClass || ''),
+        previousScore: Number(item.data.score) || 0,
+        revisedScore: item.next.score,
+        previousPercentage: Number(item.data.percentage) || 0,
+        revisedPercentage: item.next.percentage
+      });
+    }
+
+    tx.create(auditRef, {
+      examId,
+      examTitle: String(plan.exam.title || 'Secure Examination'),
+      reason,
+      actorUid: adminUid,
+      actorEmail: request.auth?.token?.email || null,
+      correctedAt: now,
+      correctedQuestionCount: plan.changes.length,
+      corrections: plan.changes,
+      affectedAttemptCount: plan.attempts.length,
+      scoreChangedCount: plan.scoreChangedCount,
+      affectedAttemptResults
+    });
+
+    return {
+      auditId: auditRef.id,
+      correctedQuestionCount: plan.changes.length,
+      affectedAttemptCount: plan.attempts.length,
+      scoreChangedCount: plan.scoreChangedCount
+    };
+  });
+  return result;
+});
+
+// Admin-only retrieval of the full audit trail for one submitted attempt.
+exports.adminGetExamAttemptAudit = onCall({ region: REGION }, async (request) => {
+  requireAdmin(request);
+  const attemptId = String(request.data?.attemptId || '').trim();
+  if (!attemptId) throw new HttpsError('invalid-argument', 'Attempt ID is required.');
+  const attemptSnap = await db.doc('examAttempts/' + attemptId).get();
+  if (!attemptSnap.exists) throw new HttpsError('not-found', 'Submitted examination attempt not found.');
+  const attempt = attemptSnap.data();
+
+  const [individualSnap, answerKeySnap] = await Promise.all([
+    db.collection('examRegradeAuditLogs').where('attemptId', '==', attemptId).get(),
+    db.collection('examAnswerKeyAuditLogs').where('examId', '==', attempt.examId).get()
+  ]);
+
+  const events = individualSnap.docs.map((doc) => {
+    const audit = doc.data();
+    return {
+      auditId: doc.id,
+      type: 'individual',
+      reason: audit.reason || '',
+      actorEmail: audit.actorEmail || '',
+      actorUid: audit.actorUid || '',
+      timestampMillis: audit.regradedAt?.toMillis?.() || 0,
+      before: audit.before || {},
+      after: audit.after || {},
+      changes: audit.changes || []
+    };
+  });
+
+  answerKeySnap.docs.forEach((doc) => {
+    const audit = doc.data();
+    const attemptResult = (audit.affectedAttemptResults || []).find((item) => item.attemptId === attemptId);
+    if (!attemptResult) return;
+    events.push({
+      auditId: doc.id,
+      type: 'answer-key-correction',
+      reason: audit.reason || '',
+      actorEmail: audit.actorEmail || '',
+      actorUid: audit.actorUid || '',
+      timestampMillis: audit.correctedAt?.toMillis?.() || 0,
+      before: { score: attemptResult.previousScore, percentage: attemptResult.previousPercentage },
+      after: { score: attemptResult.revisedScore, percentage: attemptResult.revisedPercentage },
+      correctedQuestions: (audit.corrections || []).map((item) => ({
+        questionNumber: item.questionNumber,
+        questionType: item.questionType,
+        before: item.before,
+        after: item.after
+      }))
+    });
+  });
+
+  events.sort((a, b) => b.timestampMillis - a.timestampMillis);
+  return { attemptId, events };
+});
+

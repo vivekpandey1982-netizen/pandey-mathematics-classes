@@ -1,0 +1,2335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Admin Dashboard | Pandey Mathematics Classes</title>
+<style>
+:root {
+    --navy: #102a56;
+    --blue: #183d73;
+    --light: #f3f7fc;
+    --border: #dbe4f0;
+    --muted: #64748b;
+    --green: #287a50;
+    --red: #b42318;
+}
+* { box-sizing: border-box; }
+body {
+    font-family: Arial, sans-serif;
+    margin: 0;
+    padding: 24px;
+    background: var(--light);
+    color: var(--navy);
+}
+.page { max-width: 1100px; margin: 0 auto; }
+header {
+    background: linear-gradient(135deg, #102a56, #24528b);
+    color: white;
+    padding: 25px;
+    border-radius: 16px;
+    margin-bottom: 22px;
+}
+header h1 { margin: 0 0 7px; font-size: 25px; }
+header p { margin: 0; color: #dbeafe; }
+section.panel {
+    background: white;
+    padding: 22px;
+    margin: 20px 0;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    box-shadow: 0 5px 18px rgba(16, 42, 86, 0.05);
+}
+h2 { margin-top: 0; color: var(--navy); }
+h3 { color: var(--navy); }
+input, select, textarea {
+    display: block;
+    width: 100%;
+    max-width: 650px;
+    padding: 12px;
+    margin: 7px 0 16px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    font: inherit;
+    background: white;
+    color: #172554;
+}
+textarea { min-height: 85px; resize: vertical; }
+label {
+    display: block;
+    font-weight: bold;
+    margin-top: 5px;
+}
+button {
+    padding: 11px 17px;
+    margin: 5px 6px 5px 0;
+    border: none;
+    border-radius: 8px;
+    background: var(--blue);
+    color: white;
+    font-weight: bold;
+    cursor: pointer;
+}
+button:hover { opacity: 0.88; }
+button:disabled { opacity: 0.55; cursor: wait; }
+.delete-button { background: var(--red); }
+.edit-button { background: var(--green); }
+.secondary-button { background: #64748b; }
+.student-card, .resource-card {
+    border: 1px solid var(--border);
+    padding: 16px;
+    margin: 12px 0;
+    border-radius: 10px;
+    background: #fff;
+    overflow-wrap: anywhere;
+}
+.student-class-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+}
+.student-class-controls select {
+    width: auto;
+    min-width: 180px;
+    max-width: 100%;
+    margin: 0;
+}
+.student-class-controls button { margin: 0; }
+.resource-card h3, .student-card h3 { margin: 0 0 9px; }
+.overview-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-top:18px; }
+.stat-card { background:#f8fafc; border:1px solid var(--border); border-radius:11px; padding:16px; }
+.stat-card span { display:block; color:var(--muted); font-size:13px; margin-bottom:7px; }
+.stat-card strong { display:block; font-size:27px; color:var(--navy); }
+.filter-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0 12px; margin:14px 0; }
+.filter-grid input, .filter-grid select { max-width:none; margin-bottom:8px; }
+.filter-grid label { font-size:13px; }
+@media (max-width:750px) { .overview-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .filter-grid { grid-template-columns:1fr; } }
+.resource-meta { color: var(--muted); font-size: 14px; line-height: 1.6; }
+.quiz-question-row { border:1px solid var(--border); padding:12px; border-radius:9px; margin:10px 0; background:#f8fafc; }
+.quiz-question-row p { margin:5px 0; }
+.quiz-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.message { margin-top: 12px; font-weight: bold; }
+.hint { color: var(--muted); font-size: 13px; margin-top: -10px; }
+.form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 18px;
+    max-width: 1000px;
+}
+.form-grid > div { min-width: 0; }
+.full-width { grid-column: 1 / -1; }
+.section-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
+[hidden] { display: none !important; }
+@media (max-width: 650px) {
+    body { padding: 12px; }
+    header, section.panel { padding: 17px; }
+    header h1 { font-size: 21px; }
+    .form-grid { grid-template-columns: 1fr; }
+    .full-width { grid-column: auto; }
+}
+
+.exam-builder-note { padding:12px 14px; border:1px solid #bfdbfe; background:#eff6ff; color:#1e3a8a; border-radius:9px; line-height:1.5; }
+.subject-choice-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:8px 0 16px; }
+.subject-choice { display:flex; align-items:center; gap:9px; border:1px solid var(--border); border-radius:9px; padding:12px; background:#f8fafc; }
+.subject-choice input { width:auto; margin:0; }
+.subject-choice label { margin:0; }
+.exam-preview { margin-top:18px; padding:16px; border:1px solid var(--border); border-radius:10px; background:#f8fafc; }
+.exam-preview pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; color:#334155; }
+.exam-preview-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.exam-preview-actions button { margin:0; }
+@media(max-width:650px){.subject-choice-grid{grid-template-columns:1fr 1fr;}}
+
+
+.regrade-dialog{width:min(900px,calc(100% - 28px));max-height:90vh;border:0;border-radius:14px;padding:0;color:#182538;box-shadow:0 22px 70px rgba(15,23,42,.3)}
+.regrade-dialog::backdrop{background:rgba(15,23,42,.6)}
+.regrade-dialog-inner{padding:20px;max-height:90vh;display:flex;flex-direction:column;gap:12px}
+.regrade-dialog-inner h2{margin:0;color:#10233f}
+.regrade-note{margin:0;padding:10px 12px;border:1px solid #bfdbfe;border-radius:8px;background:#eff6ff;color:#1e3a8a;font-size:13px;line-height:1.5}
+.regrade-question-list{overflow:auto;min-height:100px;max-height:48vh;display:grid;gap:10px;padding:2px}
+.regrade-question{border:1px solid var(--border);border-radius:9px;padding:12px;background:#fff}
+.regrade-question p{margin:4px 0;line-height:1.5;overflow-wrap:anywhere}
+.regrade-question-controls{display:grid;grid-template-columns:minmax(120px,1fr) minmax(140px,1fr);gap:10px;margin-top:9px}
+.regrade-question-controls label,.regrade-reason-label{display:block;margin:0;font-size:13px;font-weight:700}
+.regrade-question-controls input,.regrade-question-controls select,.regrade-dialog textarea{margin-top:5px;width:100%;box-sizing:border-box}
+.regrade-question-controls input{min-height:38px;padding:7px;border:1px solid var(--border);border-radius:7px}
+.regrade-question-controls select{min-height:38px;padding:7px;border:1px solid var(--border);border-radius:7px;background:#fff}
+.regrade-dialog textarea{min-height:76px;resize:vertical;padding:9px;border:1px solid var(--border);border-radius:7px}
+.regrade-dialog-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.regrade-dialog-message{margin:0;min-height:18px;color:#475569;font-size:13px}
+@media(max-width:600px){.regrade-dialog-inner{padding:14px}.regrade-question-controls{grid-template-columns:1fr}}
+
+
+.answer-key-dialog{width:min(980px,calc(100% - 28px));max-height:92vh;border:0;border-radius:14px;padding:0;color:#182538;box-shadow:0 22px 70px rgba(15,23,42,.3)}
+.answer-key-dialog::backdrop{background:rgba(15,23,42,.6)}
+.answer-key-dialog-inner{padding:20px;max-height:92vh;display:flex;flex-direction:column;gap:12px}
+.answer-key-dialog-inner h2{margin:0;color:#10233f}
+.answer-key-note{margin:0;padding:10px 12px;border:1px solid #bfdbfe;border-radius:8px;background:#eff6ff;color:#1e3a8a;font-size:13px;line-height:1.5}
+.answer-key-warning{margin:0;padding:10px 12px;border:1px solid #fed7aa;border-radius:8px;background:#fff7ed;color:#9a3412;font-size:13px;line-height:1.5}
+.answer-key-question-list{overflow:auto;min-height:100px;max-height:48vh;display:grid;gap:10px;padding:2px}
+.answer-key-question{border:1px solid var(--border);border-radius:9px;padding:12px;background:#fff}
+.answer-key-question p{margin:4px 0;line-height:1.5;overflow-wrap:anywhere}
+.answer-key-question .resource-meta{font-size:12px;color:#64748b}
+.answer-key-question label{display:inline-flex;align-items:center;gap:6px;margin:4px 12px 4px 0;font-size:13px}
+.answer-key-question select,.answer-key-question input[type=text]{margin-top:5px;min-height:36px;padding:7px;border:1px solid var(--border);border-radius:7px;background:#fff}
+.answer-key-field{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:8px}
+.answer-key-field>label{display:block;margin:0;font-weight:700}
+.answer-key-field input,.answer-key-field select{display:block;width:100%;box-sizing:border-box}
+.answer-key-reason{display:block;margin:0;font-size:13px;font-weight:700}
+.answer-key-reason textarea{display:block;width:100%;box-sizing:border-box;min-height:72px;margin-top:5px;padding:9px;border:1px solid var(--border);border-radius:7px;resize:vertical}
+.answer-key-dialog-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.answer-key-dialog-message{margin:0;min-height:18px;color:#334155;font-size:13px;line-height:1.5}
+.answer-key-rule-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:9px}
+.answer-key-rule-line{display:grid;grid-template-columns:minmax(0,1fr) 88px;align-items:center;gap:8px;padding:5px 7px;border:1px solid #e2e8f0;border-radius:6px;font-size:12px}
+.answer-key-rule-line input{width:100%;min-width:0;box-sizing:border-box;min-height:32px;padding:5px;border:1px solid var(--border);border-radius:6px}
+
+/* Desktop answer-key correction layout.
+   Flex layout keeps the question editor as the only growing region. Empty preview
+   containers leave the flow entirely; populated score details get their own scroll
+   area, and the action row remains in normal flow at the bottom. Mobile rules below
+   are intentionally left unchanged. */
+@media (min-width:768px){
+    .answer-key-dialog{
+        height:98vh;
+        max-height:98vh;
+        overflow:hidden;
+    }
+    .answer-key-dialog-inner{
+        box-sizing:border-box;
+        display:flex;
+        flex-direction:column;
+        height:100%;
+        max-height:100%;
+        min-height:0;
+        padding:14px 20px 8px;
+        gap:4px;
+        overflow:hidden;
+    }
+    .answer-key-dialog-inner > *{
+        flex:0 0 auto;
+        min-width:0;
+    }
+    .answer-key-dialog-inner > .resource-meta{
+        margin:0;
+        line-height:1.35;
+    }
+    #answerKeyQuestionList{
+        /* Question editor is the flexible area: it can yield height to the
+           correction reason and the post-preview impact summary. */
+        flex:1 1 90px;
+        min-height:70px;
+        max-height:none;
+        overflow-y:auto;
+        overscroll-behavior:contain;
+    }
+    .answer-key-reason{
+        flex:0 0 auto;
+        min-height:0;
+    }
+    .answer-key-reason textarea{
+        display:block;
+        box-sizing:border-box;
+        max-width:none;
+        width:100%;
+        height:72px;
+        min-height:72px;
+        max-height:72px;
+        margin:4px 0 0;
+    }
+    #answerKeyCorrectionMessage:empty,
+    #answerKeyCorrectionPreviewDetails:empty{
+        display:none;
+    }
+    #answerKeyCorrectionMessage{
+        flex:0 0 auto;
+        min-height:0;
+        margin:0;
+        line-height:1.35;
+    }
+    #answerKeyCorrectionPreviewDetails{
+        /* Do not let flex-shrink collapse the score-change summary to one line.
+           Show short impacts in full; longer lists scroll within this capped area. */
+        flex:0 0 auto;
+        min-height:48px;
+        max-height:18vh;
+        overflow-y:auto;
+        overscroll-behavior:contain;
+        padding:8px 10px;
+        border:1px solid #dbe4f0;
+        border-radius:7px;
+        background:#f8fafc;
+        font-size:13px;
+        line-height:1.4;
+    }
+    #answerKeyCorrectionPreviewDetails strong{
+        display:block;
+        margin-bottom:4px;
+    }
+    #answerKeyCorrectionPreviewDetails p{
+        margin:4px 0;
+        white-space:pre-wrap;
+        overflow-wrap:anywhere;
+        font-size:13px;
+        line-height:1.4;
+    }
+    .answer-key-dialog-actions{
+        flex:0 0 auto;
+        position:static;
+        margin:0;
+        padding:10px 0 6px;
+        border-top:1px solid var(--border);
+        background:#fff;
+    }
+}
+@media(max-width:600px){.answer-key-rule-grid{grid-template-columns:1fr}}
+
+@media(max-width:600px){.answer-key-dialog-inner{padding:14px}.answer-key-field{grid-template-columns:1fr}}
+
+
+/* Mobile answer-key correction: one natural document flow inside the dialog.
+   Avoid flex shrinking and sticky controls, which can overlap question cards in iOS browsers. */
+@media(max-width:600px){
+    .answer-key-dialog{
+        width:calc(100% - 16px);
+        height:calc(100vh - 20px);
+        max-height:calc(100vh - 20px);
+        margin:auto;
+        overflow:hidden;
+    }
+    @supports (height:100dvh){
+        .answer-key-dialog{
+            height:calc(100dvh - 20px);
+            max-height:calc(100dvh - 20px);
+        }
+    }
+    .answer-key-dialog-inner > h2{
+        line-height:1.15;
+        margin-bottom:2px;
+    }
+    .answer-key-dialog-inner > .hint{
+        margin-top:0;
+        margin-bottom:2px;
+        line-height:1.4;
+    }
+    .answer-key-dialog-inner{
+        display:block;
+        height:100%;
+        max-height:none;
+        min-height:0;
+        padding:14px 14px calc(12px + env(safe-area-inset-bottom));
+        overflow-y:auto;
+        overscroll-behavior:contain;
+        -webkit-overflow-scrolling:touch;
+    }
+    .answer-key-dialog-inner > *{
+        flex-shrink:initial;
+    }
+    .answer-key-question-list{
+        display:grid;
+        gap:10px;
+        overflow:visible;
+        min-height:0;
+        max-height:none;
+        padding:2px 2px 4px;
+        margin:12px 0;
+    }
+    .answer-key-question{
+        min-width:0;
+        scroll-margin-top:12px;
+    }
+    .answer-key-dialog-actions{
+        position:static;
+        display:flex;
+        justify-content:flex-end;
+        flex-wrap:wrap;
+        gap:8px;
+        margin-top:12px;
+        padding:12px 0 4px;
+        background:#fff;
+        border-top:1px solid var(--border);
+    }
+    .answer-key-dialog-actions button{
+        margin:0;
+    }
+}
+</style>
+</head>
+<body>
+<div class="page">
+<header>
+    <h1>Pandey Mathematics Classes</h1>
+    <p>Administrator Workspace · Student Learning Portal</p>
+</header>
+
+<section class="panel" id="loginSection">
+    <h2>Admin Login</h2>
+    <form id="adminLoginForm">
+        <label for="adminEmail">Admin Email</label>
+        <input type="email" id="adminEmail" placeholder="Admin Email" required>
+        <label for="adminPassword">Password</label>
+        <input type="password" id="adminPassword" placeholder="Admin Password" required>
+        <button type="submit">Login as Admin</button>
+    </form>
+    <p id="loginMessage" class="message" role="status"></p>
+</section>
+
+<main id="dashboardSection" hidden>
+<section class="panel">
+    <div class="section-heading">
+        <div>
+            <h2>Welcome, Admin</h2>
+            <p class="hint">Manage student access and learning resources.</p>
+        </div>
+        <button id="logoutButton" class="secondary-button">Logout</button>
+    </div>
+    <hr>
+    <h2>Portal Overview</h2>
+    <div class="overview-grid" aria-live="polite">
+        <div class="stat-card"><span>Total Students</span><strong id="statTotalStudents">—</strong></div>
+        <div class="stat-card"><span>Pending Approvals</span><strong id="statPendingStudents">—</strong></div>
+        <div class="stat-card"><span>Published Quizzes</span><strong id="statPublishedQuizzes">—</strong></div>
+        <div class="stat-card"><span>Total Quiz Attempts</span><strong id="statQuizAttempts">—</strong></div>
+    </div>
+    <hr>
+    <div class="section-heading">
+        <h2>Registered Students</h2>
+        <button id="refreshButton">Refresh Student List</button>
+    </div>
+    <p id="dashboardMessage" class="message" role="status"></p>
+    <div class="filter-grid">
+        <div><label for="studentSearch">Search student</label><input id="studentSearch" type="search" placeholder="Name or email"></div>
+        <div><label for="studentStatusFilter">Filter by status</label><select id="studentStatusFilter"><option value="all">All statuses</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select></div>
+        <div><label for="studentClassFilter">Filter by class</label><select id="studentClassFilter"><option value="all">All classes</option><option value="6">Class 6</option><option value="7">Class 7</option><option value="8">Class 8</option><option value="9">Class 9</option><option value="10">Class 10</option><option value="11">Class 11</option><option value="12">Class 12</option></select></div>
+    </div>
+    <div id="studentList"></div>
+
+
+<section class="panel" id="examCreatorPanel">
+    <div class="section-heading">
+        <div>
+            <h2>Examination Creator</h2>
+            <p class="hint">Configure chapter tests, coaching examinations and JEE simulations.</p>
+        </div>
+        <span class="resource-meta">New Exam Mode</span>
+    </div>
+    <div class="exam-builder-note"><strong>Secure CBT:</strong> Exam questions and options are published separately from the private answer key. The answer key is written only by the trusted Cloud Function.</div>
+    <form id="examCreatorForm">
+        <div class="form-grid">
+            <div>
+                <label for="examTitle">Examination Title</label>
+                <input id="examTitle" placeholder="e.g. JEE Main Full Syllabus Test 01" required>
+            </div>
+            <div>
+                <label for="examClass">Target Class</label>
+                <select id="examClass" required>
+                    <option value="">Choose Class</option>
+                    <option value="6">Class 6</option><option value="7">Class 7</option>
+                    <option value="8">Class 8</option><option value="9">Class 9</option>
+                    <option value="10">Class 10</option><option value="11">Class 11</option><option value="12">Class 12</option>
+                </select>
+            </div>
+            <div>
+                <label for="examType">Examination Type</label>
+                <select id="examType" required>
+                    <option value="chapter-practice">Chapter Practice</option>
+                    <option value="coaching-test">Weekly / Monthly Coaching Test</option>
+                    <option value="jee-main">JEE Main Simulation</option>
+                    <option value="jee-advanced">JEE Advanced Simulation</option>
+                </select>
+            </div>
+            <div>
+                <label for="examFormat">Question Format</label>
+                <select id="examFormat" required>
+                    <option value="mcq">MCQ (Single Correct)</option>
+                    <option value="multiple-correct">MCQ (Multiple Correct)</option>
+                    <option value="numerical">Numerical Answer</option>
+                    <option value="mixed">Mixed (Single + Multiple + Numerical)</option>
+                </select>
+            </div>
+        </div>
+        <label>Subjects included</label>
+        <div class="subject-choice-grid">
+            <div class="subject-choice"><input type="checkbox" id="examMaths" value="Mathematics" checked><label for="examMaths">Mathematics</label></div>
+            <div class="subject-choice"><input type="checkbox" id="examPhysics" value="Physics"><label for="examPhysics">Physics</label></div>
+            <div class="subject-choice"><input type="checkbox" id="examChemistry" value="Chemistry"><label for="examChemistry">Chemistry</label></div>
+        </div>
+        <div class="form-grid">
+            <div><label for="examDuration">Duration (minutes)</label><input type="number" id="examDuration" min="1" max="600" value="60" required></div>
+            <div><label for="examTotalQuestions">Total Questions</label><input type="number" id="examTotalQuestions" min="1" max="300" value="30" required></div>
+            <div><label for="examPositiveMarks">Marks for correct answer</label><input type="number" id="examPositiveMarks" min="0" max="100" step="0.25" value="4" required></div>
+            <div><label for="examNegativeMarks">Negative marks for incorrect answer</label><input type="number" id="examNegativeMarks" min="0" max="100" step="0.25" value="1" required></div>
+            <div><label for="examUnattemptedMarks">Marks for unattempted question</label><input type="number" id="examUnattemptedMarks" min="-100" max="100" step="0.25" value="0" required></div>
+            <div><label for="examStatus">Availability</label><select id="examStatus"><option value="draft">Draft</option><option value="scheduled">Scheduled</option><option value="published">Published</option><option value="inactive">Inactive</option></select></div>
+            <div><label for="examStart">Start date and time (optional)</label><input type="datetime-local" id="examStart"></div>
+            <div><label for="examEnd">End date and time (optional)</label><input type="datetime-local" id="examEnd"></div>
+            <div><label for="examAttemptsAllowed">Attempts allowed per student</label><select id="examAttemptsAllowed"><option value="1">1 attempt</option><option value="2">2 attempts</option><option value="3">3 attempts</option><option value="unlimited">Unlimited</option></select></div>
+            <div><label for="examShuffle">Question order</label><select id="examShuffle"><option value="fixed">Fixed order</option><option value="shuffle">Shuffle questions</option></select></div>
+            <div class="full-width"><label for="examInstructions">Instructions for students</label><textarea id="examInstructions" placeholder="Enter examination instructions (optional)"></textarea></div>
+        </div>
+        <div class="quiz-actions">
+            <button type="submit">Generate Exam Configuration Preview</button>
+            <button type="button" class="secondary-button" id="resetExamCreator">Reset</button>
+        </div>
+    </form>
+    <div class="exam-question-editor" style="border:1px solid var(--border);border-radius:10px;padding:16px;margin:18px 0;background:#f8fafc">
+        <h3>Exam Question Builder</h3>
+        <p class="hint">Build single-correct, multiple-correct and numerical questions. Correct answers, tolerances and marking rules remain private on the server.</p>
+        <label for="examQuestionSubject">Question subject</label>
+        <select id="examQuestionSubject"><option>Mathematics</option><option>Physics</option><option>Chemistry</option></select>
+        <label for="examQuestionType">Question type</label>
+        <select id="examQuestionType"><option value="single">Single Correct MCQ</option><option value="multiple">Multiple Correct MCQ</option><option value="numerical">Numerical Answer</option></select>
+        <label for="examQuestionText">Question</label><textarea id="examQuestionText" placeholder="Enter question text"></textarea>
+        <div id="examMcqFields">
+            <div class="form-grid">
+                <div><label for="examOption0">Option A</label><input id="examOption0"></div>
+                <div><label for="examOption1">Option B</label><input id="examOption1"></div>
+                <div><label for="examOption2">Option C</label><input id="examOption2"></div>
+                <div><label for="examOption3">Option D</label><input id="examOption3"></div>
+            </div>
+            <div id="examSingleAnswerFields"><label for="examCorrectOption">Correct option</label>
+                <select id="examCorrectOption"><option value="0">A</option><option value="1">B</option><option value="2">C</option><option value="3">D</option></select>
+            </div>
+            <div id="examMultipleAnswerFields" hidden>
+                <label>Correct options (select at least two)</label>
+                <div class="subject-choice-grid">
+                    <div class="subject-choice"><input type="checkbox" id="examCorrect0"><label for="examCorrect0">A</label></div>
+                    <div class="subject-choice"><input type="checkbox" id="examCorrect1"><label for="examCorrect1">B</label></div>
+                    <div class="subject-choice"><input type="checkbox" id="examCorrect2"><label for="examCorrect2">C</label></div>
+                    <div class="subject-choice"><input type="checkbox" id="examCorrect3"><label for="examCorrect3">D</label></div>
+                </div>
+                <div class="form-grid">
+                    <div><label for="examMultipleMaxMarks">Maximum marks</label><input type="number" id="examMultipleMaxMarks" min="0.25" max="100" step="0.25" value="4"></div>
+                    <div><label for="examMultipleMode">Marking table</label><select id="examMultipleMode"><option value="custom">Custom rule table</option><option value="jee-advanced-style">JEE Advanced-style simulation template (editable)</option></select></div>
+                </div>
+                <label><input type="checkbox" id="examAllowNegativeScore" checked style="display:inline;width:auto"> Allow negative marks for this question (otherwise floor at zero)</label>
+                <p class="hint">Set the marks for every possible combination of selected options. Empty selection must remain zero.</p>
+                <div id="examMultipleRulesGrid" class="form-grid"></div>
+            </div>
+        </div>
+        <div id="examNumericalFields" hidden>
+            <div class="form-grid">
+                <div><label for="examNumericalAnswer">Correct numerical answer</label><input id="examNumericalAnswer" type="text" placeholder="e.g. 2.50"></div>
+                <div><label for="examNumericalTolerance">Accepted tolerance</label><input id="examNumericalTolerance" type="text" value="0" placeholder="e.g. 0.01"></div>
+                <div><label for="examNumericalCorrectMarks">Marks for correct answer</label><input id="examNumericalCorrectMarks" type="number" min="0.25" max="100" step="0.25" value="4"></div>
+                <div><label for="examNumericalIncorrectMarks">Marks for incorrect answer</label><input id="examNumericalIncorrectMarks" type="number" min="-100" max="0" step="0.25" value="0"></div>
+            </div>
+            <p class="hint">The tolerance is inclusive and checked by the server. The answer and tolerance are never sent to the student before submission.</p>
+        </div>
+        <label for="examQuestionExplanation">Explanation (optional)</label>
+        <textarea id="examQuestionExplanation" placeholder="Explanation shown after submission"></textarea>
+        <button type="button" id="addExamQuestionButton">Add Question</button>
+        <p id="examQuestionDraftMessage" class="message" role="status">0 questions added.</p>
+        <div id="examQuestionDraftList"></div>
+    </div>
+    <p id="examCreatorMessage" class="message" role="status"></p>
+    <div id="examConfigPreview" class="exam-preview" hidden>
+        <div class="section-heading"><h3>Configuration Preview</h3><span class="resource-meta">Not saved / Not published</span></div>
+        <div id="examConfigSummary"></div>
+        <details><summary>View configuration data</summary><pre id="examConfigJson"></pre></details>
+        <div class="exam-preview-actions">
+            <button type="button" id="saveExamDraftButton">Save Exam as Draft</button>
+            <button type="button" id="publishExamButton">Publish Examination</button>
+            <button type="button" id="downloadExamConfig">Download Configuration JSON</button>
+            <button type="button" class="secondary-button" id="editExamConfig">Back to Edit</button>
+        </div>
+    </div>
+</section>
+
+<section class="panel" id="quizManagementPanel">
+    <h2>Quiz Management</h2>
+    <p class="hint">Create practice quizzes for Classes 6–12. Students can attempt published quizzes more than once.</p>
+    <form id="quizForm">
+        <label for="quizClass">Class</label>
+        <select id="quizClass" required>
+            <option value="">Choose Class</option>
+            <option value="6">Class 6</option><option value="7">Class 7</option>
+            <option value="8">Class 8</option><option value="9" selected>Class 9</option>
+            <option value="10">Class 10</option><option value="11">Class 11</option>
+            <option value="12">Class 12</option>
+        </select>
+        <label for="quizSubject">Subject</label>
+        <input id="quizSubject" value="Mathematics" required>
+        <label for="quizChapter">Chapter</label>
+        <input id="quizChapter" value="Chapter 1: Number Systems" required>
+        <label for="quizTitle">Quiz Title</label>
+        <input id="quizTitle" value="Number Systems – Practice Quiz" required>
+        <label for="quizDifficulty">Difficulty</label>
+        <select id="quizDifficulty" required>
+            <option>Mixed</option><option>Easy</option><option>Moderate</option><option>Challenging</option>
+        </select>
+        <hr>
+        <h3 id="quizQuestionHeading">Add Questions</h3>
+        <p id="quizEditModeMessage" class="hint" hidden>Editing an existing quiz. Save changes to update this quiz without creating a duplicate.</p>
+        
+        <label for="questionText">Question (LaTeX can be typed, e.g. \(\\sqrt{2}\))</label>
+        <textarea id="questionText" placeholder="Enter the question"></textarea>
+        <div class="form-grid">
+            <div><label for="option0">Option A</label><input id="option0"></div>
+            <div><label for="option1">Option B</label><input id="option1"></div>
+            <div><label for="option2">Option C</label><input id="option2"></div>
+            <div><label for="option3">Option D</label><input id="option3"></div>
+        </div>
+        <label for="correctOption">Correct Answer</label>
+        <select id="correctOption" required>
+            <option value="0">A</option><option value="1">B</option>
+            <option value="2">C</option><option value="3">D</option>
+        </select>
+        <label for="questionExplanation">Explanation (optional)</label>
+        <textarea id="questionExplanation" placeholder="Short explanation"></textarea>
+        <button type="button" id="addQuestionButton">Add Question to Quiz</button>
+        <p id="questionDraftMessage" class="message" role="status">No questions added yet.</p>
+        <div id="questionDraftList"></div>
+        <div class="quiz-actions">
+            <button type="submit">Save Quiz as Published</button>
+            <button type="button" class="secondary-button" id="resetQuizForm">Clear Form</button>
+        </div>
+    </form>
+    <p id="quizAdminMessage" class="message" role="status"></p>
+    <hr>
+    <div class="section-heading">
+        <h3>Existing Quizzes</h3>
+        <button type="button" id="refreshQuizzesButton">Refresh Quizzes</button>
+    </div>
+    <div id="quizList"></div>
+    <hr>
+    <div class="section-heading">
+        <h3>Student Quiz Attempts</h3>
+        <button type="button" id="refreshAttemptsButton">Refresh Attempts</button>
+    </div>
+    <div class="filter-grid">
+        <div><label for="attemptSearch">Search student / quiz</label><input id="attemptSearch" type="search" placeholder="Student name or quiz title"></div>
+        <div><label for="attemptClassFilter">Filter by class</label><select id="attemptClassFilter"><option value="all">All classes</option><option value="6">Class 6</option><option value="7">Class 7</option><option value="8">Class 8</option><option value="9">Class 9</option><option value="10">Class 10</option><option value="11">Class 11</option><option value="12">Class 12</option></select></div>
+        <div><label for="attemptQuizFilter">Filter by quiz</label><select id="attemptQuizFilter"><option value="all">All quizzes</option></select></div>
+    </div>
+    <div id="quizAttemptList"></div>
+</section>
+
+    <hr>
+    <h2>Manage Learning Resources</h2>
+    <p class="hint">Add learning material and organise it by class, category and chapter.</p>
+
+    <form id="resourceForm">
+        <input type="hidden" id="resourceId">
+        <div class="form-grid">
+            <div>
+                <label for="targetClass">Select Class</label>
+                <select id="targetClass" required>
+                    <option value="">Choose Class</option>
+                    <option value="6">Class 6</option>
+                    <option value="7">Class 7</option>
+                    <option value="8">Class 8</option>
+                    <option value="9">Class 9</option>
+                    <option value="10">Class 10</option>
+                    <option value="11">Class 11</option>
+                    <option value="12">Class 12</option>
+                    <option value="all">All Classes</option>
+                </select>
+            </div>
+            <div>
+                <label for="resourceCategory">Learning Category</label>
+                <select id="resourceCategory" required>
+                    <option value="">Choose Category</option>
+                    <option>Class Notes</option>
+                    <option>Practice Worksheets</option>
+                    <option>Tests and Assignments</option>
+                    <option>Previous Year Papers</option>
+                    <option>Video Lectures</option>
+                    <option>Formula and Revision Bank</option>
+                    <option>Olympiad and Advanced Mathematics</option>
+                    <option>Problem Lab</option>
+                    <option>Exam Strategy and Preparation</option>
+                    <option>Mathematics in Real Life</option>
+                    <option>Mathematical History</option>
+                    <option>Interactive Mathematics</option>
+                    <option>Mathematics Dictionary</option>
+                    <option>Other Resources</option>
+                </select>
+            </div>
+            <div>
+                <label for="resourceTitle">Resource Title</label>
+                <input type="text" id="resourceTitle" placeholder="Example: Class 10 Trigonometry Worksheet" required>
+            </div>
+            <div>
+                <label for="resourceChapter">Chapter / Topic</label>
+                <input type="text" id="resourceChapter" placeholder="Example: Introduction to Trigonometry">
+            </div>
+            <div>
+                <label for="resourceType">Resource Format</label>
+                <select id="resourceType" required>
+                    <option value="">Choose Format</option>
+                    <option value="PDF">PDF</option>
+                    <option value="Video">Video</option>
+                    <option value="Link">External Link</option>
+                </select>
+            </div>
+            <div>
+                <label for="resourceDifficulty">Difficulty Level</label>
+                <select id="resourceDifficulty">
+                    <option value="">Not specified</option>
+                    <option value="Basic">Basic</option>
+                    <option value="Intermediate">Intermediate</option>
+                    <option value="Advanced">Advanced</option>
+                </select>
+            </div>
+            <div class="full-width">
+                <label for="resourceDescription">Short Description (optional)</label>
+                <textarea id="resourceDescription" placeholder="Briefly explain what students will learn or practise."></textarea>
+            </div>
+            <div class="full-width">
+                <label for="resourceUrl">Resource Link</label>
+                <input type="url" id="resourceUrl" placeholder="Paste Google Drive, iCloud or YouTube link" required>
+                <p class="hint">For Google Drive PDFs, ensure the sharing permission allows intended students to view the file.</p>
+            </div>
+        </div>
+        <button type="submit" id="saveResourceButton">Add Resource</button>
+        <button type="button" id="cancelEditButton" class="secondary-button" hidden>Cancel Edit</button>
+    </form>
+
+    <p id="resourceMessage" class="message" role="status"></p>
+    <hr>
+    <div class="section-heading">
+        <h2>Existing Learning Resources</h2>
+        <button id="refreshResourcesButton">Refresh Materials</button>
+    </div>
+    <div class="filter-grid">
+        <div><label for="resourceSearch">Search resources</label><input id="resourceSearch" type="search" placeholder="Title or chapter"></div>
+        <div><label for="resourceClassFilter">Filter by class</label><select id="resourceClassFilter"><option value="all">All classes</option><option value="6">Class 6</option><option value="7">Class 7</option><option value="8">Class 8</option><option value="9">Class 9</option><option value="10">Class 10</option><option value="11">Class 11</option><option value="12">Class 12</option><option value="all-classes">All Classes resources</option></select></div>
+        <div><label for="resourceCategoryFilter">Filter by category</label><select id="resourceCategoryFilter"><option value="all">All categories</option><option>Class Notes</option><option>Practice Worksheets</option><option>Tests and Assignments</option><option>Previous Year Papers</option><option>Video Lectures</option><option>Formula and Revision Bank</option><option>Olympiad and Advanced Mathematics</option><option>Problem Lab</option><option>Exam Strategy and Preparation</option><option>Mathematics in Real Life</option><option>Mathematical History</option><option>Interactive Mathematics</option><option>Mathematics Dictionary</option><option>Other Resources</option></select></div>
+    </div>
+    <div id="resourceList"></div>
+</section>
+</main>
+</div>
+
+<section class="panel" id="examReportsPanel" hidden>
+    <h2>Secure Examination Reports</h2>
+    <p class="hint">Results in this section are graded and saved by the trusted server function.</p>
+    <div id="examAdminList">Loading secure examinations...</div>
+    <div id="examAttemptList">Loading secure exam attempts...</div>
+</section>
+
+
+
+<dialog id="answerKeyCorrectionDialog" class="answer-key-dialog" aria-labelledby="answerKeyCorrectionTitle">
+  <div class="answer-key-dialog-inner">
+    <h2 id="answerKeyCorrectionTitle">Correct answer key and regrade all attempts</h2>
+    <p id="answerKeyExamSummary" class="hint"></p>
+    <p class="answer-key-note">This operation changes only the private answer key for the selected examination, then recalculates every submitted attempt using the original saved answers and the existing marking rules. Revised scores and answer reviews will appear in each affected student's portal. An audit record is created.</p>
+    <p class="answer-key-warning">Preview first. No student result or answer key is changed until you select Apply after reviewing the impact.</p>
+    <p class="resource-meta">Atomic batch limit: up to 200 submitted attempts per examination in this release. If there are more, the operation stops without making changes.</p>
+    <div id="answerKeyQuestionList" class="answer-key-question-list"></div>
+    <label class="answer-key-reason" for="answerKeyCorrectionReason">Reason for the answer-key correction (required)
+      <textarea id="answerKeyCorrectionReason" maxlength="500" placeholder="For example: The published answer key for Question 5 was incorrect after rechecking the solution."></textarea>
+    </label>
+    <p id="answerKeyCorrectionMessage" class="answer-key-dialog-message" role="status"></p>
+    <div id="answerKeyCorrectionPreviewDetails" class="answer-key-dialog-message" aria-live="polite"></div>
+    <div class="answer-key-dialog-actions">
+      <button type="button" class="secondary-button" id="closeAnswerKeyCorrection">Close</button>
+      <button type="button" class="secondary-button" id="previewAnswerKeyCorrection">Preview impact</button>
+      <button type="button" id="applyAnswerKeyCorrection" hidden>Apply correction to all attempts</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="regradeDialog" class="regrade-dialog" aria-labelledby="regradeTitle">
+  <div class="regrade-dialog-inner">
+    <h2 id="regradeTitle">Re-evaluate submitted attempt</h2>
+    <p id="regradeAttemptSummary" class="hint"></p>
+    <p class="regrade-note">This changes only this student's submitted attempt. The published answer key, examination paper and other students' results remain unchanged. Every re-evaluation is recorded in an audit log.</p>
+    <div id="regradeQuestionList" class="regrade-question-list"></div>
+    <label class="regrade-reason-label" for="regradeReason">Reason for re-evaluation (required)</label>
+    <textarea id="regradeReason" maxlength="500" placeholder="Explain why this attempt is being re-evaluated."></textarea>
+    <p id="regradeDialogMessage" class="regrade-dialog-message" role="status"></p>
+    <div class="regrade-dialog-actions">
+      <button type="button" class="secondary-button" id="cancelRegradeButton">Cancel</button>
+      <button type="button" id="saveRegradeButton">Save re-evaluation</button>
+    </div>
+  </div>
+</dialog>
+
+
+<dialog id="attemptAuditDialog" class="regrade-dialog" aria-labelledby="attemptAuditTitle">
+  <div class="regrade-dialog-inner">
+    <h2 id="attemptAuditTitle">Re-evaluation audit history</h2>
+    <p id="attemptAuditSummary" class="hint"></p>
+    <div id="attemptAuditContent" class="regrade-question-list"></div>
+    <div class="regrade-dialog-actions"><button type="button" class="secondary-button" id="closeAttemptAudit">Close</button></div>
+  </div>
+</dialog>
+
+<script type="module">
+import { app, auth, db, functions } from "./js/firebase-client.js";
+import { browserSessionPersistence, setPersistence, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
+import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, updateDoc, where } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
+import { httpsCallable } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
+
+
+
+
+
+
+
+
+
+
+
+
+
+const ADMIN_UID = "6Z7MBdLK3HT4HDlXGiCXmQFron42";
+const adminSaveExamCallable = httpsCallable(functions, "adminSaveExam");
+const adminGetExamCallable = httpsCallable(functions, "adminGetExam");
+const adminRegradeExamAttemptCallable = httpsCallable(functions, "adminRegradeExamAttempt");
+const adminPreviewExamAnswerKeyCorrectionCallable = httpsCallable(functions, "adminPreviewExamAnswerKeyCorrection");
+const adminApplyExamAnswerKeyCorrectionCallable = httpsCallable(functions, "adminApplyExamAnswerKeyCorrection");
+const adminGetExamAttemptAuditCallable = httpsCallable(functions, "adminGetExamAttemptAudit");
+const $ = (id) => document.getElementById(id);
+
+// Keep administrator authentication isolated to this browser tab. Student sign-in
+// in another tab must not replace the administrator's session.
+async function requireAdminSession(messageElement, listElement) {
+    const user = auth.currentUser;
+    if (!user || user.uid !== ADMIN_UID) {
+        if (listElement) listElement.textContent = "Admin session expired. Please sign in again.";
+        if (messageElement) messageElement.textContent = "Admin session expired. Please sign in again.";
+        if (dashboardSection) dashboardSection.hidden = true;
+        if (loginSection) loginSection.hidden = false;
+        return false;
+    }
+    try {
+        await user.getIdToken();
+        return true;
+    } catch (error) {
+        console.error("Admin session validation failed:", error);
+        if (listElement) listElement.textContent = "Admin session expired. Please sign in again.";
+        if (messageElement) messageElement.textContent = "Admin session expired. Please sign in again.";
+        if (dashboardSection) dashboardSection.hidden = true;
+        if (loginSection) loginSection.hidden = false;
+        return false;
+    }
+}
+
+const loginSection = $("loginSection");
+const dashboardSection = $("dashboardSection");
+const loginMessage = $("loginMessage");
+const dashboardMessage = $("dashboardMessage");
+const studentList = $("studentList");
+const resourceList = $("resourceList");
+const resourceMessage = $("resourceMessage");
+const resourceForm = $("resourceForm");
+let studentsCache = [];
+let resourcesCache = [];
+let quizzesCache = [];
+let attemptsCache = [];
+let secureExamsCache = [];
+let secureExamAttemptsCache = [];
+let examDraftQuestions = [];
+let savedExamId = null;
+let regradingAttempt = null;
+let answerKeyCorrectionExam = null;
+let answerKeyCorrectionPreview = null;
+let answerKeyCorrectionEditRevision = 0;
+
+function updateOverview() {
+    $("statTotalStudents").textContent = studentsCache.length;
+    $("statPendingStudents").textContent = studentsCache.filter(s => s.status === "pending").length;
+    $("statPublishedQuizzes").textContent = quizzesCache.filter(q => q.active === true).length;
+    $("statQuizAttempts").textContent = attemptsCache.length;
+}
+
+// ADMIN LOGIN
+$("adminLoginForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const email = $("adminEmail").value.trim();
+    const password = $("adminPassword").value;
+
+    try {
+        loginMessage.textContent = "Checking admin account...";
+        await setPersistence(auth, browserSessionPersistence);
+        const result = await signInWithEmailAndPassword(auth, email, password);
+
+        if (result.user.uid !== ADMIN_UID) {
+            await signOut(auth);
+            loginMessage.textContent = "Access denied. This account is not an administrator.";
+            return;
+        }
+
+        loginSection.hidden = true;
+        dashboardSection.hidden = false;
+        $("examReportsPanel").hidden = false;
+        $("adminLoginForm").reset();
+
+        await Promise.all([
+            loadStudents(),
+            loadResources(),
+            loadQuizzes(),
+            loadQuizAttempts(),
+            loadSecureExams(),
+            loadSecureExamAttempts()
+        ]);
+    } catch (error) {
+        console.error(error);
+        loginMessage.textContent = "Login failed. Please check your email and password.";
+    }
+});
+
+
+
+// EXAM CREATOR — configuration preview only; no Firestore writes in this stage.
+let latestExamConfiguration = null;
+const examForm = $("examCreatorForm");
+
+function collectExamConfiguration() {
+    const subjects = ["examMaths", "examPhysics", "examChemistry"]
+        .filter(id => $(id).checked)
+        .map(id => $(id).value);
+    return {
+        schemaVersion: 2,
+        mode: "exam",
+        title: $("examTitle").value.trim(),
+        targetClass: $("examClass").value,
+        examType: $("examType").value,
+        questionFormat: $("examFormat").value,
+        subjects,
+        durationMinutes: Number($("examDuration").value),
+        totalQuestions: Number($("examTotalQuestions").value),
+        markingScheme: {
+            correct: Number($("examPositiveMarks").value),
+            incorrect: -Number($("examNegativeMarks").value),
+            unattempted: Number($("examUnattemptedMarks").value)
+        },
+        availability: $("examStatus").value,
+        scheduledStart: $("examStart").value || null,
+        scheduledEnd: $("examEnd").value || null,
+        attemptsAllowed: $("examAttemptsAllowed").value === "unlimited" ? "unlimited" : Number($("examAttemptsAllowed").value),
+        questionOrder: $("examShuffle").value,
+        instructions: $("examInstructions").value.trim()
+    };
+}
+
+function selectedIndicesFromChecks() { return [0,1,2,3].filter(i => $("examCorrect"+i).checked); }
+function buildDefaultMultipleRules(correctIndices, maxMarks) {
+    const correct = new Set(correctIndices), jeeStyle=$("examMultipleMode")?.value==="jee-advanced-style";
+    return Array.from({length:16},(_,mask)=>{
+        const selectedIndices=[0,1,2,3].filter(i => mask & (1<<i));
+        const hasWrong=selectedIndices.some(i=>!correct.has(i));
+        const allCorrect=selectedIndices.length===correct.size && selectedIndices.every(i=>correct.has(i));
+        const partial=selectedIndices.length>0 && !hasWrong;
+        const wrongMarks=jeeStyle ? -maxMarks/4 : 0;
+        return {selectedIndices,marks:mask===0?0:allCorrect?maxMarks:partial?Math.min(maxMarks/2,maxMarks):wrongMarks};
+    });
+}
+function renderMultipleRulesGrid(existingRules=null) {
+    const grid=$("examMultipleRulesGrid"); grid.replaceChildren();
+    const rules=existingRules || buildDefaultMultipleRules(selectedIndicesFromChecks(),Number($("examMultipleMaxMarks").value)||4);
+    rules.forEach((rule,mask)=>{
+        const wrap=document.createElement("div");
+        const label=document.createElement("label");
+        const combo=rule.selectedIndices.length?rule.selectedIndices.map(i=>String.fromCharCode(65+i)).join(" + "):"No selection";
+        label.textContent=`${combo} → marks`;
+        const input=document.createElement("input");input.type="number";input.step="0.25";input.dataset.mask=String(mask);input.value=String(rule.marks);input.disabled=mask===0;
+        if(mask===0) input.value="0";
+        wrap.append(label,input);grid.appendChild(wrap);
+    });
+}
+function collectMultipleRules() {
+    const correctIndices=selectedIndicesFromChecks();
+    if(correctIndices.length<2) throw new Error("Select at least two correct options for a multiple-correct question.");
+    const maxMarks=Number($("examMultipleMaxMarks").value);
+    if(!Number.isFinite(maxMarks)||maxMarks<=0) throw new Error("Enter a valid maximum mark for this question.");
+    const rules=Array.from({length:16},(_,mask)=>({selectedIndices:[0,1,2,3].filter(i=>mask&(1<<i)),marks:mask===0?0:Number($("examMultipleRulesGrid").querySelector(`[data-mask="${mask}"]`)?.value)}));
+    if(rules.some(r=>!Number.isFinite(r.marks))) throw new Error("Complete all multiple-correct marking rules.");
+    return {correctIndices,maxMarks,markingRules:{mode:$("examMultipleMode").value,allowNegativeScore:$("examAllowNegativeScore").checked,rules}};
+}
+function syncExamQuestionTypeFields() {
+    const type=$("examQuestionType").value;
+    $("examMcqFields").hidden=type==="numerical";
+    $("examSingleAnswerFields").hidden=type!=="single";
+    $("examMultipleAnswerFields").hidden=type!=="multiple";
+    $("examNumericalFields").hidden=type!=="numerical";
+    if(type==="multiple") renderMultipleRulesGrid();
+}
+$("examQuestionType").addEventListener("change",syncExamQuestionTypeFields);
+["examCorrect0","examCorrect1","examCorrect2","examCorrect3","examMultipleMaxMarks","examMultipleMode"].forEach(id=>$(id).addEventListener("change",()=>{if($("examQuestionType").value==="multiple")renderMultipleRulesGrid();}));
+function renderExamQuestionDrafts() {
+    const list = $("examQuestionDraftList"); list.replaceChildren();
+    examDraftQuestions.forEach((q, index) => {
+        const card = document.createElement("div"); card.className = "quiz-question-row";
+        const title = document.createElement("strong"); title.textContent = `Q${index + 1}. ${q.text}`;
+        let detailText = `${q.subject} · ${q.questionType || "single"}`;
+        if(q.questionType==="single") detailText += ` · Correct: ${["A","B","C","D"][q.correctIndex]}`;
+        if(q.questionType==="multiple") detailText += ` · Correct: ${q.correctIndices.map(i=>["A","B","C","D"][i]).join(", ")} · ${q.markingRules.mode} · ${q.maxMarks} max marks`;
+        if(q.questionType==="numerical") detailText += ` · Answer: ${q.correctAnswer} ± ${q.tolerance} · ${q.numericalMarking.correct} marks`;
+        const detail = document.createElement("p"); detail.textContent = detailText;
+        const remove = document.createElement("button"); remove.type = "button"; remove.className = "delete-button"; remove.textContent = "Remove";
+        remove.addEventListener("click", () => { examDraftQuestions.splice(index, 1); renderExamQuestionDrafts(); });
+        card.append(title, detail, remove); list.appendChild(card);
+    });
+    $("examQuestionDraftMessage").textContent = `${examDraftQuestions.length} question(s) added.`;
+}
+$("addExamQuestionButton").addEventListener("click", () => {
+    const text = $("examQuestionText").value.trim(), type=$("examQuestionType").value, subject=$("examQuestionSubject").value;
+    if(!text){$("examQuestionDraftMessage").textContent="Enter the question text.";return;}
+    let question={questionType:type,text,subject,explanation:$("examQuestionExplanation").value.trim()};
+    try {
+        if(type==="single") {
+            const options=[0,1,2,3].map(i=>$("examOption"+i).value.trim());
+            if(options.some(x=>!x)) throw new Error("Enter all four options.");
+            question={...question,options,correctIndex:Number($("examCorrectOption").value)};
+        } else if(type==="multiple") {
+            const options=[0,1,2,3].map(i=>$("examOption"+i).value.trim());
+            if(options.some(x=>!x)) throw new Error("Enter all four options.");
+            const marking=collectMultipleRules();
+            question={...question,options,correctIndices:marking.correctIndices,maxMarks:marking.maxMarks,markingRules:marking.markingRules};
+        } else {
+            const correctAnswer=$("examNumericalAnswer").value.trim(),tolerance=$("examNumericalTolerance").value.trim();
+            const numericalMarking={correct:Number($("examNumericalCorrectMarks").value),incorrect:Number($("examNumericalIncorrectMarks").value),unattempted:0};
+            if(!correctAnswer||!tolerance) throw new Error("Enter the correct numerical answer and tolerance.");
+            if(!Number.isFinite(numericalMarking.correct)||numericalMarking.correct<=0||!Number.isFinite(numericalMarking.incorrect)||numericalMarking.incorrect>0) throw new Error("Enter valid numerical marking values.");
+            question={...question,correctAnswer,tolerance,numericalMarking};
+        }
+        examDraftQuestions.push(question);
+        $("examQuestionText").value="";[0,1,2,3].forEach(i=>{$("examOption"+i).value="";$("examCorrect"+i).checked=false;});
+        $("examQuestionExplanation").value="";$("examNumericalAnswer").value="";$("examNumericalTolerance").value="0";
+        renderExamQuestionDrafts();
+    } catch(error) { $("examQuestionDraftMessage").textContent=error.message||"Question is incomplete."; }
+});
+
+syncExamQuestionTypeFields();
+
+async function saveSecureExam(status) {
+    const config = latestExamConfiguration || collectExamConfiguration();
+    const message = $("examCreatorMessage");
+    if (examDraftQuestions.length !== config.totalQuestions) { message.textContent = `Add exactly ${config.totalQuestions} questions before saving or publishing. Currently added: ${examDraftQuestions.length}.`; return; }
+    const button = status === "published" ? $("publishExamButton") : $("saveExamDraftButton"); button.disabled = true;
+    try {
+        const payload = { ...config, schemaVersion: 2, examId: savedExamId, status, questions: examDraftQuestions,
+            scheduledStart: config.scheduledStart ? new Date(config.scheduledStart).toISOString() : null,
+            scheduledEnd: config.scheduledEnd ? new Date(config.scheduledEnd).toISOString() : null };
+        const response = await adminSaveExamCallable(payload);
+        savedExamId = response.data.examId;
+        message.textContent = status === "published" ? `Exam published securely. Exam ID: ${savedExamId}` : `Draft saved securely. Exam ID: ${savedExamId}`;
+        await loadSecureExams();
+    } catch (error) { console.error("Secure exam save error:", error); message.textContent = error?.message || "Could not save the exam. Check admin access and Cloud Functions deployment."; }
+    finally { button.disabled = false; }
+}
+
+$("saveExamDraftButton").addEventListener("click", () => saveSecureExam("draft"));
+$("publishExamButton").addEventListener("click", () => saveSecureExam("published"));
+
+async function loadSecureExams() {
+    const list = $("examAdminList"); if (!list) return; list.replaceChildren();
+    try {
+        const snapshot = await getDocs(collection(db, "exams"));
+        secureExamsCache = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+        if (!secureExamsCache.length) { list.textContent = "No secure examinations created yet."; return; }
+        secureExamsCache.sort((a,b) => (b.updatedAt?.toMillis?.() || 0) - (a.updatedAt?.toMillis?.() || 0)).forEach(exam => {
+            const card = document.createElement("div"); card.className = "resource-card";
+            const heading = document.createElement("strong"); heading.textContent = exam.title || "Untitled exam";
+            const detail = document.createElement("p"); detail.className = "resource-meta"; detail.textContent = `Class ${exam.targetClass} · ${exam.totalQuestions} questions · ${exam.durationMinutes} min · ${exam.status}`;
+            const edit = document.createElement("button"); edit.type = "button"; edit.className = "secondary-button"; edit.textContent = "Load into Creator";
+            edit.addEventListener("click", async () => {
+                edit.disabled = true;
+                try {
+                    const privateResponse = await adminGetExamCallable({ examId: exam.id });
+                    const fullExam = privateResponse.data.exam;
+                    savedExamId = exam.id;
+                    $("examTitle").value = fullExam.title || ""; $("examClass").value = String(fullExam.targetClass || "");
+                    $("examType").value = fullExam.examType || "coaching-test"; $("examFormat").value = fullExam.questionFormat || "mcq";
+                    ["Mathematics","Physics","Chemistry"].forEach(subject => { const id = subject === "Mathematics" ? "examMaths" : subject === "Physics" ? "examPhysics" : "examChemistry"; $(id).checked = (fullExam.subjects || []).includes(subject); });
+                    $("examDuration").value = fullExam.durationMinutes || 60; $("examTotalQuestions").value = fullExam.totalQuestions || 1;
+                    $("examPositiveMarks").value = fullExam.markingScheme?.correct ?? 4; $("examNegativeMarks").value = Math.abs(Number(fullExam.markingScheme?.incorrect ?? -1));
+                    $("examUnattemptedMarks").value = fullExam.markingScheme?.unattempted ?? 0; $("examShuffle").value = fullExam.questionOrder || "fixed"; $("examInstructions").value = fullExam.instructions || "";
+                    $("examAttemptsAllowed").value = String(fullExam.attemptsAllowed ?? 1);
+                    $("examStart").value = fullExam.scheduledStart ? new Date(fullExam.scheduledStart).toISOString().slice(0,16) : "";
+                    $("examEnd").value = fullExam.scheduledEnd ? new Date(fullExam.scheduledEnd).toISOString().slice(0,16) : "";
+                    $("examStatus").value = fullExam.status || "draft";
+                    examDraftQuestions = fullExam.questions || []; renderExamQuestionDrafts();
+                    latestExamConfiguration = null;
+                    $("examCreatorMessage").textContent = "Exam and private answer key loaded through the admin-only callable. You can edit and save this examination.";
+                    examForm.scrollIntoView({ behavior: "smooth", block: "start" });
+                } catch (error) { console.error(error); $("examCreatorMessage").textContent = error?.message || "Unable to load the private answer key."; }
+                finally { edit.disabled = false; }
+            });
+            const correctKey = document.createElement("button"); correctKey.type = "button"; correctKey.className = "secondary-button"; correctKey.textContent = "Correct Answer Key & Regrade All"; correctKey.addEventListener("click", (event) => openAnswerKeyCorrection(exam, event.currentTarget));
+            card.append(heading, detail, edit, correctKey); list.appendChild(card);
+        });
+    } catch (error) { console.error(error); list.textContent = "Could not load secure exams."; }
+}
+
+
+function appendAnswerKeyCorrectionQuestion(host, question, index) {
+    const type = question.questionType || "single";
+    const row = document.createElement("section"); row.className = "answer-key-question";
+    const heading = document.createElement("strong"); heading.textContent = "Question " + (index + 1) + " · " + (type === "multiple" ? "Multiple Correct" : type === "numerical" ? "Numerical Answer" : "Single Correct");
+    const prompt = document.createElement("p"); prompt.textContent = question.text || "Question text unavailable.";
+    row.append(heading, prompt);
+
+    if (type === "single") {
+        const field = document.createElement("div"); field.className = "answer-key-field";
+        const label = document.createElement("label"); label.textContent = "Correct option";
+        const select = document.createElement("select"); select.dataset.answerKeySingle = String(index);
+        (question.options || []).forEach((value, optionIndex) => {
+            const option = document.createElement("option");
+            option.value = String(optionIndex);
+            option.textContent = String.fromCharCode(65 + optionIndex) + ". " + value;
+            select.appendChild(option);
+        });
+        select.value = String(question.correctIndex ?? 0);
+        label.appendChild(select); field.appendChild(label); row.appendChild(field);
+    } else if (type === "multiple") {
+        const label = document.createElement("p"); label.className = "resource-meta";
+        label.textContent = "Correct options (select at least two). The existing 16-combination marking table is preserved unless you edit it below.";
+        row.appendChild(label);
+        const choices = document.createElement("div");
+        const selected = new Set(question.correctIndices || []);
+        (question.options || []).forEach((value, optionIndex) => {
+            const optionLabel = document.createElement("label");
+            const checkbox = document.createElement("input"); checkbox.type = "checkbox";
+            checkbox.dataset.answerKeyMultiple = String(index); checkbox.dataset.optionIndex = String(optionIndex);
+            checkbox.checked = selected.has(optionIndex);
+            const text = document.createElement("span"); text.textContent = String.fromCharCode(65 + optionIndex) + ". " + value;
+            optionLabel.append(checkbox, text); choices.appendChild(optionLabel);
+        });
+        row.appendChild(choices);
+
+        const marking = question.markingRules || { mode: "custom", allowNegativeScore: false, rules: [] };
+        const maxLabel = document.createElement("label"); maxLabel.textContent = "Maximum marks";
+        const maxInput = document.createElement("input"); maxInput.type = "number"; maxInput.step = "any";
+        maxInput.dataset.answerKeyMaxMarks = String(index); maxInput.value = String(question.maxMarks ?? 4);
+        maxLabel.appendChild(maxInput); row.appendChild(maxLabel);
+
+        const negativeLabel = document.createElement("label");
+        const negativeInput = document.createElement("input"); negativeInput.type = "checkbox";
+        negativeInput.dataset.answerKeyAllowNegative = String(index); negativeInput.checked = Boolean(marking.allowNegativeScore);
+        const negativeText = document.createElement("span"); negativeText.textContent = "Allow negative marks for this question";
+        negativeLabel.append(negativeInput, negativeText); row.appendChild(negativeLabel);
+
+        const rulesByMask = new Map((marking.rules || []).map(rule => [
+            (rule.selectedIndices || []).reduce((mask, optionIndex) => mask | (1 << optionIndex), 0),
+            Number(rule.marks)
+        ]));
+        const grid = document.createElement("div"); grid.className = "answer-key-rule-grid";
+        for (let mask = 0; mask < 16; mask += 1) {
+            const selectedIndices = [0,1,2,3].filter(optionIndex => mask & (1 << optionIndex));
+            const ruleLine = document.createElement("label"); ruleLine.className = "answer-key-rule-line";
+            const combo = selectedIndices.length ? selectedIndices.map(optionIndex => String.fromCharCode(65 + optionIndex)).join(" + ") : "No selection";
+            const comboText = document.createElement("span"); comboText.textContent = combo;
+            const markInput = document.createElement("input"); markInput.type = "number"; markInput.step = "any";
+            markInput.dataset.answerKeyRule = String(index); markInput.dataset.ruleMask = String(mask);
+            markInput.value = String(rulesByMask.has(mask) ? rulesByMask.get(mask) : 0);
+            ruleLine.append(comboText, markInput); grid.appendChild(ruleLine);
+        }
+        const rulesHeading = document.createElement("p"); rulesHeading.className = "resource-meta";
+        rulesHeading.textContent = "Marks for each possible selection combination:";
+        row.append(rulesHeading, grid);
+    } else if (type === "numerical") {
+        const field = document.createElement("div"); field.className = "answer-key-field";
+        const answerLabel = document.createElement("label"); answerLabel.textContent = "Correct numerical answer";
+        const answerInput = document.createElement("input"); answerInput.type = "text"; answerInput.dataset.answerKeyNumericalAnswer = String(index); answerInput.value = String(question.correctAnswer ?? "");
+        answerLabel.appendChild(answerInput);
+        const toleranceLabel = document.createElement("label"); toleranceLabel.textContent = "Accepted tolerance";
+        const toleranceInput = document.createElement("input"); toleranceInput.type = "text"; toleranceInput.dataset.answerKeyNumericalTolerance = String(index); toleranceInput.value = String(question.tolerance ?? "0");
+        toleranceLabel.appendChild(toleranceInput);
+        field.append(answerLabel, toleranceLabel); row.appendChild(field);
+    }
+    host.appendChild(row);
+}
+async function openAnswerKeyCorrection(exam, button) {
+    if (!(await requireAdminSession(dashboardMessage, $("examAttemptList")))) return;
+    if (button) button.disabled = true;
+    try {
+        const response = await adminGetExamCallable({ examId: exam.id });
+        answerKeyCorrectionExam = { id: exam.id, data: response.data.exam };
+        answerKeyCorrectionPreview = null;
+        answerKeyCorrectionEditRevision += 1;
+        $("answerKeyExamSummary").textContent = (exam.title || "Examination") + " · Class " + exam.targetClass + " · " + (exam.totalQuestions || 0) + " questions";
+        $("answerKeyCorrectionReason").value = "";
+        $("answerKeyCorrectionMessage").textContent = "";
+        $("answerKeyCorrectionPreviewDetails").replaceChildren();
+        $("applyAnswerKeyCorrection").hidden = true;
+        const host = $("answerKeyQuestionList"); host.replaceChildren(); host.scrollTop = 0;
+        (answerKeyCorrectionExam.data.questions || []).forEach((question, index) => appendAnswerKeyCorrectionQuestion(host, question, index));
+        if (!$("answerKeyCorrectionDialog").open) $("answerKeyCorrectionDialog").showModal();
+    } catch (error) {
+        console.error("Load private answer key for correction failed:", error);
+        dashboardMessage.textContent = error?.message || "Could not load the private answer key.";
+    } finally {
+        if (button) button.disabled = false;
+    }
+}
+
+function collectAnswerKeyCorrections() {
+    if (!answerKeyCorrectionExam) return [];
+    const questions = answerKeyCorrectionExam.data.questions || [];
+    const corrections = [];
+    questions.forEach((question, index) => {
+        const type = question.questionType || "single";
+        if (type === "single") {
+            const input = $("answerKeyQuestionList").querySelector('[data-answer-key-single="' + index + '"]');
+            const next = Number(input?.value);
+            if (Number.isInteger(next) && next !== Number(question.correctIndex)) corrections.push({ questionIndex: index, correctIndex: next });
+        } else if (type === "multiple") {
+            const correction = { questionIndex: index };
+            const inputs = [...$("answerKeyQuestionList").querySelectorAll('[data-answer-key-multiple="' + index + '"]')];
+            const next = inputs.filter(input => input.checked).map(input => Number(input.dataset.optionIndex)).sort((a,b)=>a-b);
+            const previous = [...(question.correctIndices || [])].sort((a,b)=>a-b);
+            if (JSON.stringify(next) !== JSON.stringify(previous)) correction.correctIndices = next;
+
+            const maxInput = $("answerKeyQuestionList").querySelector('[data-answer-key-max-marks="' + index + '"]');
+            const nextMax = Number(maxInput?.value);
+            if (Number.isFinite(nextMax) && nextMax !== Number(question.maxMarks)) correction.maxMarks = nextMax;
+
+            const marking = question.markingRules || { mode: "custom", allowNegativeScore: false, rules: [] };
+            const allowNegativeInput = $("answerKeyQuestionList").querySelector('[data-answer-key-allow-negative="' + index + '"]');
+            const allowNegativeScore = Boolean(allowNegativeInput?.checked);
+            const ruleInputs = [...$("answerKeyQuestionList").querySelectorAll('[data-answer-key-rule="' + index + '"]')];
+            const rules = ruleInputs.map(input => {
+                const mask = Number(input.dataset.ruleMask);
+                return { selectedIndices: [0,1,2,3].filter(optionIndex => mask & (1 << optionIndex)), marks: Number(input.value) };
+            });
+            const oldRules = Array.from({length:16},(_,mask) => {
+                const old = (marking.rules || []).find(rule => (rule.selectedIndices || []).reduce((value, optionIndex) => value | (1 << optionIndex),0) === mask);
+                return { selectedIndices:[0,1,2,3].filter(optionIndex => mask & (1 << optionIndex)), marks:Number(old?.marks ?? 0) };
+            });
+            const rulesChanged = rules.length !== 16 || rules.some((rule,ruleIndex) => !Number.isFinite(rule.marks) || rule.marks !== oldRules[ruleIndex].marks);
+            const negativeChanged = allowNegativeScore !== Boolean(marking.allowNegativeScore);
+            if (rulesChanged || negativeChanged) {
+                correction.markingRules = {
+                    mode: marking.mode || "custom",
+                    allowNegativeScore,
+                    rules
+                };
+            }
+            if (Object.keys(correction).length > 1) corrections.push(correction);
+        } else if (type === "numerical") {
+            const answer = $("answerKeyQuestionList").querySelector('[data-answer-key-numerical-answer="' + index + '"]')?.value.trim() ?? "";
+            const tolerance = $("answerKeyQuestionList").querySelector('[data-answer-key-numerical-tolerance="' + index + '"]')?.value.trim() ?? "";
+            const correction = { questionIndex: index };
+            if (answer !== String(question.correctAnswer ?? "").trim()) correction.correctAnswer = answer;
+            if (tolerance !== String(question.tolerance ?? "0").trim()) correction.tolerance = tolerance;
+            if (Object.keys(correction).length > 1) corrections.push(correction);
+        }
+    });
+    return corrections;
+}
+
+function invalidateAnswerKeyCorrectionPreview() {
+    if (!answerKeyCorrectionPreview) return;
+    answerKeyCorrectionPreview = null;
+    $("applyAnswerKeyCorrection").hidden = true;
+    $("applyAnswerKeyCorrection").disabled = false;
+    $("answerKeyCorrectionPreviewDetails").replaceChildren();
+    $("answerKeyCorrectionMessage").textContent =
+        "The answer key or reason changed after preview. Preview impact again before applying.";
+}
+
+function noteAnswerKeyCorrectionEdit() {
+    answerKeyCorrectionEditRevision += 1;
+    invalidateAnswerKeyCorrectionPreview();
+}
+
+$("answerKeyCorrectionReason").addEventListener("input", noteAnswerKeyCorrectionEdit);
+$("answerKeyQuestionList").addEventListener("input", noteAnswerKeyCorrectionEdit);
+$("answerKeyQuestionList").addEventListener("change", noteAnswerKeyCorrectionEdit);
+
+$("closeAnswerKeyCorrection").addEventListener("click", () => $("answerKeyCorrectionDialog").close());
+$("answerKeyCorrectionDialog").addEventListener("close", () => {
+    answerKeyCorrectionEditRevision += 1;
+    answerKeyCorrectionExam = null;
+    answerKeyCorrectionPreview = null;
+});
+$("previewAnswerKeyCorrection").addEventListener("click", async () => {
+    if (!answerKeyCorrectionExam) return;
+    const reason = $("answerKeyCorrectionReason").value.trim();
+    if (reason.length < 5) { $("answerKeyCorrectionMessage").textContent = "Please enter a reason of at least 5 characters."; return; }
+    const corrections = collectAnswerKeyCorrections();
+    if (!corrections.length) {
+        answerKeyCorrectionPreview = null;
+        $("answerKeyCorrectionMessage").textContent = "No answer-key changes detected.";
+        $("applyAnswerKeyCorrection").hidden = true;
+        $("answerKeyCorrectionPreviewDetails").replaceChildren();
+        return;
+    }
+    const previewRevision = answerKeyCorrectionEditRevision;
+    const button = $("previewAnswerKeyCorrection"); button.disabled = true;
+    answerKeyCorrectionPreview = null;
+    $("applyAnswerKeyCorrection").hidden = true;
+    $("answerKeyCorrectionPreviewDetails").replaceChildren();
+    $("answerKeyCorrectionMessage").textContent = "Calculating the impact. No records will be changed…";
+    try {
+        const response = await adminPreviewExamAnswerKeyCorrectionCallable({
+            examId: answerKeyCorrectionExam.id, reason, corrections
+        });
+        if (previewRevision !== answerKeyCorrectionEditRevision) {
+            answerKeyCorrectionPreview = null;
+            $("applyAnswerKeyCorrection").hidden = true;
+            $("answerKeyCorrectionPreviewDetails").replaceChildren();
+            $("answerKeyCorrectionMessage").textContent =
+                "The form changed while the preview was being calculated. Preview impact again before applying.";
+            return;
+        }
+        answerKeyCorrectionPreview = {
+            examId: answerKeyCorrectionExam.id,
+            reason,
+            corrections,
+            keyUpdatedAtMillis: response.data.keyUpdatedAtMillis
+        };
+        const data = response.data || {};
+        $("answerKeyCorrectionMessage").textContent =
+            "Preview only — no changes made. " + data.affectedAttemptCount + " submitted attempt(s) will be recalculated; " +
+            data.scoreChangedCount + " student score(s) will change. Corrected questions: " + data.correctedQuestionCount + ".";
+        const detailHost = $("answerKeyCorrectionPreviewDetails"); detailHost.replaceChildren();
+        const scoreChanges = (data.scoreChanges || []).filter(item => item.scoreChanged);
+        if (scoreChanges.length) {
+            const heading = document.createElement("strong"); heading.textContent = "Previewed score changes";
+            const lines = document.createElement("p"); lines.style.whiteSpace = "pre-wrap";
+            lines.textContent = scoreChanges.slice(0, 30).map(item =>
+                item.studentName + " · Class " + item.studentClass + " · Previous: " + item.previousScore + " → Revised: " + item.revisedScore
+            ).join(String.fromCharCode(10)) + (data.scoreChangedCount > 30 ? String.fromCharCode(10) + "Showing first 30 of " + data.scoreChangedCount + " changed scores." : "");
+            detailHost.append(heading, lines);
+        } else {
+            const noScores = document.createElement("p");
+            noScores.textContent = data.affectedAttemptCount
+                ? "No total marks will change, but all submitted answer reviews will be refreshed with the corrected key."
+                : "No submitted attempts are recorded for this examination yet.";
+            detailHost.appendChild(noScores);
+        }
+        $("applyAnswerKeyCorrection").hidden = false;
+        $("applyAnswerKeyCorrection").disabled = false;
+    } catch (error) {
+        console.error("Answer-key correction preview failed:", error);
+        answerKeyCorrectionPreview = null;
+        $("answerKeyCorrectionMessage").textContent = error?.message || "Could not preview the answer-key correction.";
+    } finally { button.disabled = false; }
+});
+
+$("applyAnswerKeyCorrection").addEventListener("click", async () => {
+    if (!answerKeyCorrectionPreview) { $("answerKeyCorrectionMessage").textContent = "Preview the correction again before applying it."; return; }
+    const preview = answerKeyCorrectionPreview;
+    const currentReason = $("answerKeyCorrectionReason").value.trim();
+    const currentCorrections = collectAnswerKeyCorrections();
+    const formStillMatchesPreview =
+        preview.examId === answerKeyCorrectionExam?.id &&
+        currentReason === preview.reason &&
+        JSON.stringify(currentCorrections) === JSON.stringify(preview.corrections);
+    if (!formStillMatchesPreview) {
+        invalidateAnswerKeyCorrectionPreview();
+        $("answerKeyCorrectionMessage").textContent =
+            "The current form differs from the last preview. Preview impact again before applying.";
+        return;
+    }
+    const changes = preview.corrections.length;
+    if (!confirm("Apply " + changes + " answer-key correction(s) and recalculate every submitted attempt for this examination? This changes the private key and student results. The action is audited.")) return;
+    const button = $("applyAnswerKeyCorrection"); button.disabled = true;
+    $("answerKeyCorrectionMessage").textContent = "Applying the answer-key correction and updating submitted results…";
+    try {
+        const response = await adminApplyExamAnswerKeyCorrectionCallable({
+            examId: preview.examId,
+            reason: preview.reason,
+            corrections: preview.corrections,
+            expectedKeyUpdatedAtMillis: preview.keyUpdatedAtMillis
+        });
+        const data = response.data || {};
+        $("answerKeyCorrectionMessage").textContent =
+            "Correction saved. " + data.affectedAttemptCount + " attempt(s) recalculated; " +
+            data.scoreChangedCount + " score(s) changed. Audit ID: " + data.auditId + ".";
+        answerKeyCorrectionPreview = null;
+        await Promise.all([loadSecureExams(), loadSecureExamAttempts()]);
+        button.hidden = true;
+    } catch (error) {
+        console.error("Answer-key correction failed:", error);
+        $("answerKeyCorrectionMessage").textContent = error?.message || "Could not apply the correction.";
+        button.disabled = false;
+    }
+});
+
+
+function answerKeyAuditValue(value, type) {
+    if (type === "single") return "Correct option: " + (Number.isInteger(value?.correctIndex) ? String.fromCharCode(65 + value.correctIndex) : "—");
+    if (type === "multiple") {
+        const parts = [];
+        if (Array.isArray(value?.correctIndices)) parts.push("Correct options: " + value.correctIndices.map(index => String.fromCharCode(65 + index)).join(", "));
+        if (value?.maxMarks !== undefined) parts.push("Maximum marks: " + value.maxMarks);
+        if (value?.markingRules !== undefined) parts.push("16-combination marking table updated");
+        return parts.join(" · ") || "Multiple-correct marking details updated";
+    }
+    const parts = [];
+    if (value?.correctAnswer !== undefined) parts.push("Correct answer: " + value.correctAnswer);
+    if (value?.tolerance !== undefined) parts.push("Tolerance: ±" + value.tolerance);
+    return parts.join(" · ") || "Numerical answer details updated";
+}
+
+async function openAttemptAudit(attempt) {
+    const dialog = $("attemptAuditDialog"), host = $("attemptAuditContent");
+    host.replaceChildren();
+    $("attemptAuditSummary").textContent = (attempt.studentName || "Student") + " · " + (attempt.examTitle || "Examination") + " · Current score " + (attempt.score ?? 0) + "/" + (attempt.maxScore ?? 0);
+    const loading = document.createElement("p"); loading.textContent = "Loading audit history…"; host.appendChild(loading);
+    if (!dialog.open) dialog.showModal();
+    try {
+        const response = await adminGetExamAttemptAuditCallable({ attemptId: attempt.id });
+        const events = response.data?.events || [];
+        host.replaceChildren();
+        if (!events.length) {
+            const empty = document.createElement("p"); empty.textContent = "No re-evaluation history is recorded for this attempt."; host.appendChild(empty); return;
+        }
+        events.forEach(entry => {
+            const card = document.createElement("section"); card.className = "regrade-question";
+            const heading = document.createElement("strong");
+            heading.textContent = entry.type === "answer-key-correction" ? "Exam-wide answer-key correction" : "Individual student re-evaluation";
+            const date = document.createElement("p"); date.className = "resource-meta";
+            date.textContent = entry.timestampMillis ? new Date(entry.timestampMillis).toLocaleString() : "Date unavailable";
+            const reason = document.createElement("p"); reason.textContent = "Reason: " + (entry.reason || "Not recorded");
+            const score = document.createElement("p");
+            score.textContent = "Score: " + (entry.before?.score ?? "—") + " (" + (entry.before?.percentage ?? "—") + "%) → " + (entry.after?.score ?? "—") + " (" + (entry.after?.percentage ?? "—") + "%)";
+            card.append(heading,date,reason,score);
+            if (entry.type === "individual") {
+                (entry.changes || []).forEach(change => {
+                    const line = document.createElement("p"); line.className = "resource-meta";
+                    line.textContent = "Question " + change.questionNumber + ": " + change.previousStatus + " · " + change.previousMarks + " marks → " + change.newStatus + " · " + change.newMarks + " marks";
+                    card.appendChild(line);
+                });
+            } else {
+                (entry.correctedQuestions || []).forEach(change => {
+                    const line = document.createElement("p"); line.className = "resource-meta";
+                    line.textContent = "Question " + change.questionNumber + ": " +
+                        answerKeyAuditValue(change.before, change.questionType) + " → " +
+                        answerKeyAuditValue(change.after, change.questionType);
+                    card.appendChild(line);
+                });
+            }
+            const auditId = document.createElement("p"); auditId.className = "resource-meta"; auditId.textContent = "Audit record: " + entry.auditId;
+            card.appendChild(auditId); host.appendChild(card);
+        });
+    } catch (error) {
+        console.error("Load attempt audit history failed:", error);
+        host.replaceChildren();
+        const failure = document.createElement("p"); failure.textContent = error?.message || "Could not load audit history."; host.appendChild(failure);
+    }
+}
+$("closeAttemptAudit").addEventListener("click", () => $("attemptAuditDialog").close());
+
+function regradeAnswerText(question) {
+    const type = question.questionType || "single";
+    if (type === "multiple") {
+        const format = indices => (Array.isArray(indices) ? indices : []).map(index =>
+            `${String.fromCharCode(65 + index)}. ${question.options?.[index] ?? ""}`).join("; ") || "Not attempted";
+        return `Student selected: ${format(question.selectedIndices)} · Correct options: ${format(question.correctIndices)}`;
+    }
+    if (type === "numerical") {
+        return `Student response: ${question.response || "Not attempted"} · Correct answer: ${question.correctAnswer ?? "Unavailable"} · Tolerance: ±${question.tolerance ?? "—"}`;
+    }
+    const selected = Number.isInteger(question.selectedIndex) && question.selectedIndex >= 0
+        ? question.options?.[question.selectedIndex] ?? "Unavailable" : "Not attempted";
+    const correct = Number.isInteger(question.correctIndex) && question.correctIndex >= 0
+        ? question.options?.[question.correctIndex] ?? "Unavailable" : "Unavailable";
+    return `Student answer: ${selected} · Correct answer: ${correct}`;
+}
+
+function openRegradeDialog(attempt) {
+    regradingAttempt = attempt;
+    const dialog = $("regradeDialog");
+    const host = $("regradeQuestionList");
+    host.replaceChildren();
+    $("regradeAttemptSummary").textContent =
+        `${attempt.studentName || "Student"} · Class ${attempt.studentClass} · ${attempt.examTitle || "Examination"} · Current score ${attempt.score ?? 0}/${attempt.maxScore ?? 0}`;
+    $("regradeReason").value = "";
+    $("regradeDialogMessage").textContent = "";
+
+    (attempt.questionSnapshot || []).forEach((question, index) => {
+        const row = document.createElement("section");
+        row.className = "regrade-question";
+        const prompt = document.createElement("p");
+        prompt.textContent = `Q${index + 1}. ${question.text || "Question text unavailable"}`;
+        const answer = document.createElement("p");
+        answer.className = "resource-meta";
+        answer.textContent = regradeAnswerText(question);
+        const current = document.createElement("p");
+        current.className = "resource-meta";
+        current.textContent = `Current evaluation: ${String(question.status || "unknown").toUpperCase()} · ${question.marksAwarded ?? 0} marks`;
+
+        const controls = document.createElement("div");
+        controls.className = "regrade-question-controls";
+        const marksLabel = document.createElement("label");
+        marksLabel.textContent = "Awarded marks";
+        const marksInput = document.createElement("input");
+        marksInput.type = "number"; marksInput.step = "any"; marksInput.required = true;
+        marksInput.value = String(question.marksAwarded ?? 0);
+        marksInput.dataset.regradeMarks = String(index);
+        marksLabel.appendChild(marksInput);
+
+        const statusLabel = document.createElement("label");
+        statusLabel.textContent = "Evaluation status";
+        const statusSelect = document.createElement("select");
+        statusSelect.dataset.regradeStatus = String(index);
+        [["correct","Correct"],["partial","Partial"],["incorrect","Incorrect"],["unattempted","Unattempted"]]
+            .forEach(([value,label]) => {
+                const option = document.createElement("option");
+                option.value = value; option.textContent = label;
+                statusSelect.appendChild(option);
+            });
+        statusSelect.value = ["correct","partial","incorrect","unattempted"].includes(question.status)
+            ? question.status : "incorrect";
+        statusLabel.appendChild(statusSelect);
+        controls.append(marksLabel,statusLabel);
+        row.append(prompt,answer,current,controls);
+        host.appendChild(row);
+    });
+    $("saveRegradeButton").disabled = false;
+    if (!dialog.open) dialog.showModal();
+}
+
+async function loadSecureExamAttempts() {
+    const list = $("examAttemptList"); if (!list) return; list.replaceChildren();
+    if (!(await requireAdminSession(dashboardMessage, list))) return;
+    try {
+        const snapshot = await getDocs(collection(db, "examAttempts"));
+        secureExamAttemptsCache = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+        secureExamAttemptsCache.sort((a,b) => (b.submittedAt?.toMillis?.() || 0) - (a.submittedAt?.toMillis?.() || 0));
+        if (!secureExamAttemptsCache.length) { list.textContent = "No secure exam attempts recorded yet."; return; }
+        secureExamAttemptsCache.forEach(attempt => {
+            const card = document.createElement("div"); card.className = "resource-card";
+            const heading = document.createElement("strong"); heading.textContent = `${attempt.studentName || "Student"} — ${attempt.examTitle || "Exam"}`;
+            const detail = document.createElement("p"); detail.className = "resource-meta";
+            detail.textContent = `Class ${attempt.studentClass} · Score ${attempt.score}/${attempt.maxScore} (${attempt.percentage}%) · Correct ${attempt.correctCount}, Incorrect ${attempt.incorrectCount}, Unattempted ${attempt.unattemptedCount} · ${attempt.submittedAt?.toDate ? attempt.submittedAt.toDate().toLocaleString() : "Date unavailable"}`;
+            const screenLeaveCount = Math.max(0, Number(attempt.tabSwitchCount) || 0);
+            const reviewFlag = attempt.tabSwitchReviewFlag === true || screenLeaveCount >= 3;
+            const activity = document.createElement("p"); activity.className = "resource-meta";
+            activity.textContent = `Exam screen left: ${screenLeaveCount} time(s)${reviewFlag ? " · Flagged for Admin review" : ""}`;
+            if (reviewFlag) activity.style.color = "#b42318";
+            if (Number(attempt.regradeCount) > 0) {
+                const audit = document.createElement("p"); audit.className = "resource-meta";
+                audit.textContent = `Re-evaluated ${attempt.regradeCount} time(s) · Latest update: ${attempt.lastRegradedAt?.toDate ? attempt.lastRegradedAt.toDate().toLocaleString() : "Date unavailable"}`;
+                card.append(heading,detail,audit);
+            } else card.append(heading,detail);
+            card.appendChild(activity);
+            const regrade = document.createElement("button"); regrade.type = "button"; regrade.className = "secondary-button";
+            regrade.textContent = "Re-evaluate attempt";
+            regrade.addEventListener("click", () => openRegradeDialog(attempt));
+            const auditButton = document.createElement("button"); auditButton.type = "button"; auditButton.className = "secondary-button"; auditButton.textContent = "View re-evaluation history"; auditButton.addEventListener("click", () => openAttemptAudit(attempt));
+            card.append(regrade, auditButton);
+            list.appendChild(card);
+        });
+    } catch (error) { console.error(error); list.textContent = "Could not load secure exam reports."; }
+}
+
+$("cancelRegradeButton").addEventListener("click", () => $("regradeDialog").close());
+$("regradeDialog").addEventListener("close", () => { regradingAttempt = null; });
+$("saveRegradeButton").addEventListener("click", async () => {
+    if (!regradingAttempt) return;
+    const reason = $("regradeReason").value.trim();
+    if (reason.length < 5) { $("regradeDialogMessage").textContent = "Please enter a reason of at least 5 characters."; return; }
+    const questionResults = [];
+    const count = regradingAttempt.questionSnapshot?.length || 0;
+    for (let index=0; index<count; index++) {
+        const marksInput = $("regradeQuestionList").querySelector(`[data-regrade-marks="${index}"]`);
+        const statusInput = $("regradeQuestionList").querySelector(`[data-regrade-status="${index}"]`);
+        if (!marksInput || marksInput.value.trim() === "" || !Number.isFinite(Number(marksInput.value))) {
+            $("regradeDialogMessage").textContent = `Enter valid marks for Question ${index + 1}.`;
+            marksInput?.focus(); return;
+        }
+        questionResults.push({ marksAwarded: Number(marksInput.value), status: statusInput?.value || "incorrect" });
+    }
+    if (!questionResults.length) { $("regradeDialogMessage").textContent = "No question-level result is available to re-evaluate."; return; }
+    const changes = questionResults.filter((item,index) =>
+        Number(item.marksAwarded) !== Number(regradingAttempt.questionSnapshot[index].marksAwarded || 0) ||
+        item.status !== regradingAttempt.questionSnapshot[index].status).length;
+    if (!changes) { $("regradeDialogMessage").textContent = "No changes detected."; return; }
+    if (!confirm(`Save ${changes} question-level change(s) for this student's attempt? The action will be recorded in the audit log.`)) return;
+
+    const button = $("saveRegradeButton"); button.disabled = true;
+    $("regradeDialogMessage").textContent = "Saving the audited re-evaluation…";
+    try {
+        const response = await adminRegradeExamAttemptCallable({
+            attemptId: regradingAttempt.id, reason, questionResults
+        });
+        const updated = response.data || {};
+        $("regradeDialogMessage").textContent =
+            `Saved. Revised score: ${updated.score}/${updated.maxScore} (${updated.percentage}%). Audit record: ${updated.auditId}.`;
+        await loadSecureExamAttempts();
+        setTimeout(() => { if ($("regradeDialog").open) $("regradeDialog").close(); }, 900);
+    } catch (error) {
+        console.error("Secure CBT re-evaluation failed:", error);
+        $("regradeDialogMessage").textContent = error?.message || "Could not save the re-evaluation.";
+        button.disabled = false;
+    }
+});
+
+
+examForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const config = collectExamConfiguration();
+    const message = $("examCreatorMessage");
+    if (!config.subjects.length) {
+        message.textContent = "Select at least one subject.";
+        return;
+    }
+    if (!config.title || !config.targetClass || config.durationMinutes < 1 || config.totalQuestions < 1) {
+        message.textContent = "Please complete the title, class, duration and question count.";
+        return;
+    }
+    if (config.scheduledStart && config.scheduledEnd && new Date(config.scheduledEnd) <= new Date(config.scheduledStart)) {
+        message.textContent = "End date and time must be later than the start date and time.";
+        return;
+    }
+    if (config.examType.startsWith("jee-") && config.subjects.length !== 3) {
+        message.textContent = "JEE Main and JEE Advanced simulations must include Mathematics, Physics and Chemistry.";
+        return;
+    }
+    const types = [...new Set(examDraftQuestions.map(q=>q.questionType||"single"))];
+    const expected = config.questionFormat;
+    const valid = expected==="mixed" ? types.length>=2 : expected==="mcq" ? types.every(t=>t==="single") : expected==="multiple-correct" ? types.every(t=>t==="multiple") : expected==="numerical" ? types.every(t=>t==="numerical") : false;
+    if(examDraftQuestions.length && !valid) { message.textContent="The selected examination format does not match the question types added."; return; }
+    latestExamConfiguration = config;
+    const subjectText = config.subjects.join(", ");
+    const summary = document.createElement("p");
+    summary.textContent = `${config.title} · Class ${config.targetClass} · ${subjectText} · ${config.totalQuestions} questions · ${config.durationMinutes} minutes · +${config.markingScheme.correct} / ${config.markingScheme.incorrect} / ${config.markingScheme.unattempted}`;
+    $("examConfigSummary").replaceChildren(summary);
+    $("examConfigJson").textContent = JSON.stringify(config, null, 2);
+    $("examConfigPreview").hidden = false;
+    message.textContent = "Configuration validated. It has not been saved to Firebase or published.";
+    $("examConfigPreview").scrollIntoView({ behavior: "smooth", block: "start" });
+});
+
+$("resetExamCreator").addEventListener("click", () => {
+    examForm.reset();
+    $("examMaths").checked = true;
+    latestExamConfiguration = null;
+    savedExamId = null;
+    examDraftQuestions = [];
+    renderExamQuestionDrafts();
+    $("examConfigPreview").hidden = true;
+    $("examCreatorMessage").textContent = "Exam configuration form reset.";
+});
+
+$("editExamConfig").addEventListener("click", () => {
+    $("examConfigPreview").hidden = true;
+    $("examCreatorMessage").textContent = "You can edit the configuration above.";
+    examForm.scrollIntoView({ behavior: "smooth", block: "start" });
+});
+
+$("downloadExamConfig").addEventListener("click", () => {
+    if (!latestExamConfiguration) return;
+    const blob = new Blob([JSON.stringify(latestExamConfiguration, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "PMC-Exam-Configuration.json";
+    link.click();
+    URL.revokeObjectURL(url);
+});
+
+// QUIZ MANAGEMENT (questions are stored together in each quiz document)
+let quizDraftQuestions = [];
+let editingQuizId = null;
+
+function resetQuizEditor() {
+    editingQuizId = null;
+    $("quizForm").reset();
+    $("quizClass").value = "9";
+    $("quizSubject").value = "Mathematics";
+    $("quizChapter").value = "";
+    $("quizTitle").value = "";
+    quizDraftQuestions = [];
+    $("quizQuestionHeading").textContent = "Add Questions";
+    $("quizEditModeMessage").hidden = true;
+    $("quizForm").querySelector('button[type="submit"]').textContent = "Save Quiz as Published";
+    $("resetQuizForm").textContent = "Clear Form";
+    $("quizAdminMessage").textContent = "";
+    renderQuizDraft();
+}
+
+function renderQuizDraft() {
+    const list = $("questionDraftList");
+    list.replaceChildren();
+    quizDraftQuestions.forEach((question, index) => {
+        const row = document.createElement("div");
+        row.className = "quiz-question-row";
+        const title = document.createElement("strong");
+        title.textContent = `Question ${index + 1}: ${question.text}`;
+        const detail = document.createElement("p");
+        detail.textContent = `Correct option: ${["A", "B", "C", "D"][question.correctIndex]}`;
+        const edit = document.createElement("button");
+        edit.type = "button";
+        edit.className = "edit-button";
+        edit.textContent = "Edit Question";
+        edit.addEventListener("click", () => {
+            $("questionText").value = question.text || "";
+            [0, 1, 2, 3].forEach(i => $(`option${i}`).value = question.options?.[i] || "");
+            $("correctOption").value = String(question.correctIndex ?? 0);
+            $("questionExplanation").value = question.explanation || "";
+            quizDraftQuestions.splice(index, 1);
+            renderQuizDraft();
+            $("questionText").focus();
+        });
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "delete-button";
+        remove.textContent = "Remove";
+        remove.addEventListener("click", () => {
+            quizDraftQuestions.splice(index, 1);
+            renderQuizDraft();
+        });
+        row.append(title, detail, edit, remove);
+        list.appendChild(row);
+    });
+    $("questionDraftMessage").textContent =
+        `${quizDraftQuestions.length} question(s) added to this quiz.`;
+}
+
+$("addQuestionButton").addEventListener("click", () => {
+    const text = $("questionText").value.trim();
+    const options = [0, 1, 2, 3].map(i => $(`option${i}`).value.trim());
+    if (!text || options.some(option => !option)) {
+        $("questionDraftMessage").textContent = "Please enter the question and all four options.";
+        return;
+    }
+    quizDraftQuestions.push({
+        text,
+        options,
+        correctIndex: Number($("correctOption").value),
+        explanation: $("questionExplanation").value.trim()
+    });
+    $("questionText").value = "";
+    [0, 1, 2, 3].forEach(i => $(`option${i}`).value = "");
+    $("questionExplanation").value = "";
+    renderQuizDraft();
+});
+
+$("resetQuizForm").addEventListener("click", () => {
+    if (editingQuizId && !confirm("Cancel editing this quiz? Your unsaved changes will be lost.")) return;
+    resetQuizEditor();
+});
+
+$("quizForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (quizDraftQuestions.length === 0) {
+        $("quizAdminMessage").textContent = "Add at least one question before saving.";
+        return;
+    }
+    const button = event.submitter || $("quizForm").querySelector('button[type="submit"]');
+    button.disabled = true;
+    try {
+        const quizData = {
+            quizMode: "practice",
+            targetClass: $("quizClass").value,
+            subject: $("quizSubject").value.trim(),
+            chapter: $("quizChapter").value.trim(),
+            title: $("quizTitle").value.trim(),
+            difficulty: $("quizDifficulty").value,
+            questions: quizDraftQuestions,
+            updatedAt: serverTimestamp()
+        };
+
+        if (editingQuizId) {
+            await updateDoc(doc(db, "quizzes", editingQuizId), quizData);
+            $("quizAdminMessage").textContent = "Quiz changes saved successfully. Existing attempt records have not been deleted.";
+        } else {
+            await addDoc(collection(db, "quizzes"), {
+                ...quizData,
+                active: true,
+                createdAt: serverTimestamp()
+            });
+            $("quizAdminMessage").textContent = "Quiz saved and published.";
+        }
+        resetQuizEditor();
+        await loadQuizzes();
+    } catch (error) {
+        console.error("Save quiz error:", error);
+        $("quizAdminMessage").textContent = "Could not save quiz. Check Firestore rules and try again.";
+    } finally {
+        button.disabled = false;
+    }
+});
+
+async function loadQuizzes() {
+    const list = $("quizList");
+    if (!list) return;
+    list.replaceChildren();
+    try {
+        const snapshot = await getDocs(collection(db, "quizzes"));
+        quizzesCache = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+        // Legacy quiz documents are not modified automatically on admin login.
+        // Migrate missing quizMode fields only after an explicit, reviewed data migration.
+        updateOverview();
+        if (snapshot.empty) {
+            list.textContent = "No quizzes created yet.";
+            return;
+        }
+        snapshot.forEach(quizDoc => {
+            const quiz = quizDoc.data();
+            const card = document.createElement("div");
+            card.className = "resource-card";
+            const heading = document.createElement("h3");
+            heading.textContent = quiz.title || "Untitled Quiz";
+            const info = document.createElement("p");
+            info.className = "resource-meta";
+            info.textContent = `Class ${quiz.targetClass} · ${quiz.subject} · ${quiz.chapter} · ${quiz.questions?.length || 0} questions · ${quiz.active ? "Published" : "Inactive"}`;
+            const editQuiz = document.createElement("button");
+            editQuiz.type = "button";
+            editQuiz.className = "edit-button";
+            editQuiz.textContent = "Edit Quiz";
+            editQuiz.addEventListener("click", () => {
+                editingQuizId = quizDoc.id;
+                $("quizClass").value = String(quiz.targetClass ?? "");
+                $("quizSubject").value = quiz.subject || "Mathematics";
+                $("quizChapter").value = quiz.chapter || "";
+                $("quizTitle").value = quiz.title || "";
+                $("quizDifficulty").value = quiz.difficulty || "Mixed";
+                quizDraftQuestions = Array.isArray(quiz.questions)
+                    ? quiz.questions.map(q => ({
+                        text: q.text || "",
+                        options: Array.isArray(q.options) ? [...q.options] : ["", "", "", ""],
+                        correctIndex: Number(q.correctIndex ?? 0),
+                        explanation: q.explanation || ""
+                    }))
+                    : [];
+                $("quizQuestionHeading").textContent = "Edit Questions";
+                $("quizEditModeMessage").hidden = false;
+                $("quizForm").querySelector('button[type="submit"]').textContent = "Save Quiz Changes";
+                $("resetQuizForm").textContent = "Cancel Edit";
+                $("quizAdminMessage").textContent = `Editing: ${quiz.title || "Untitled Quiz"}`;
+                renderQuizDraft();
+                $("quizForm").scrollIntoView({ behavior: "smooth", block: "start" });
+            });
+
+            const toggle = document.createElement("button");
+            toggle.type = "button";
+            toggle.textContent = quiz.active ? "Deactivate" : "Publish";
+            toggle.addEventListener("click", async () => {
+                try {
+                    await updateDoc(doc(db, "quizzes", quizDoc.id), {
+                        active: !quiz.active,
+                        updatedAt: serverTimestamp()
+                    });
+                    await loadQuizzes();
+                } catch (error) {
+                    console.error(error);
+                    $("quizAdminMessage").textContent = "Could not update quiz status.";
+                }
+            });
+            const remove = document.createElement("button");
+            remove.type = "button";
+            remove.className = "delete-button";
+            remove.textContent = "Delete";
+            remove.addEventListener("click", async () => {
+                if (!confirm("Delete this quiz? Existing attempt records will remain.")) return;
+                try {
+                    await deleteDoc(doc(db, "quizzes", quizDoc.id));
+                    await loadQuizzes();
+                } catch (error) {
+                    console.error(error);
+                    $("quizAdminMessage").textContent = "Could not delete quiz.";
+                }
+            });
+            card.append(heading, info, editQuiz, toggle, remove);
+            list.appendChild(card);
+        });
+    } catch (error) {
+        console.error("Load quizzes error:", error);
+        list.textContent = "Unable to load quizzes. Check Firestore rules.";
+    }
+}
+
+async function loadQuizAttempts() {
+    const list = $("quizAttemptList");
+    if (!list) return;
+    list.replaceChildren();
+    if (!(await requireAdminSession(dashboardMessage, list))) return;
+    try {
+        const snapshot = await getDocs(collection(db, "quizAttempts"));
+        attemptsCache = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+        updateOverview();
+        const quizSelect = $("attemptQuizFilter");
+        const selectedQuiz = quizSelect.value || "all";
+        quizSelect.replaceChildren(new Option("All quizzes", "all"));
+        [...new Set(attemptsCache.map(a => a.quizTitle).filter(Boolean))].sort().forEach(title => quizSelect.add(new Option(title, title)));
+        if ([...quizSelect.options].some(o => o.value === selectedQuiz)) quizSelect.value = selectedQuiz;
+        renderQuizAttempts();
+    } catch (error) {
+        console.error("Load quiz attempts error:", error);
+        list.textContent = "Unable to load attempts. Check Firestore rules.";
+    }
+}
+
+function renderQuizAttempts() {
+    const list = $("quizAttemptList");
+    list.replaceChildren();
+    const term = $("attemptSearch").value.trim().toLowerCase();
+    const classValue = $("attemptClassFilter").value;
+    const quizValue = $("attemptQuizFilter").value;
+    const filtered = attemptsCache.filter(a => {
+        const matchesSearch = !term || `${a.studentName || ""} ${a.quizTitle || ""}`.toLowerCase().includes(term);
+        const matchesClass = classValue === "all" || String(a.studentClass || "") === classValue;
+        const matchesQuiz = quizValue === "all" || a.quizTitle === quizValue;
+        return matchesSearch && matchesClass && matchesQuiz;
+    });
+    if (!filtered.length) { list.textContent = attemptsCache.length ? "No attempts match these filters." : "No quiz attempts recorded yet."; return; }
+    filtered.sort((a,b) => (b.submittedAt?.toMillis?.() || 0) - (a.submittedAt?.toMillis?.() || 0)).forEach(attempt => {
+        const card = document.createElement("div");
+        card.className = "resource-card";
+        const heading = document.createElement("strong");
+        heading.textContent = `${attempt.studentName || "Student"} — ${attempt.quizTitle || "Quiz"}`;
+        const detail = document.createElement("p");
+        detail.className = "resource-meta";
+        detail.textContent = `Class ${attempt.studentClass || "—"} · Score: ${attempt.score}/${attempt.totalQuestions} · ${attempt.submittedAt?.toDate ? attempt.submittedAt.toDate().toLocaleString() : "Time unavailable"}`;
+        card.append(heading, detail);
+        list.appendChild(card);
+    });
+}
+
+$("refreshQuizzesButton").addEventListener("click", loadQuizzes);
+$("refreshAttemptsButton").addEventListener("click", loadQuizAttempts);
+["studentSearch", "studentStatusFilter", "studentClassFilter"].forEach(id => $(id).addEventListener("change", loadStudents));
+["attemptSearch", "attemptClassFilter", "attemptQuizFilter"].forEach(id => $(id).addEventListener("input", renderQuizAttempts));
+["resourceSearch", "resourceClassFilter", "resourceCategoryFilter"].forEach(id => $(id).addEventListener("change", loadResources));
+
+
+// LOAD STUDENTS
+async function loadStudents() {
+    studentList.replaceChildren();
+    dashboardMessage.textContent = "Loading students...";
+
+    try {
+        const snapshot = await getDocs(collection(db, "students"));
+        studentsCache = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+        updateOverview();
+
+        if (snapshot.empty) {
+            dashboardMessage.textContent = "No students registered yet.";
+            return;
+        }
+
+        dashboardMessage.textContent = "Total registered students: " + snapshot.size;
+
+        const searchTerm = $("studentSearch").value.trim().toLowerCase();
+        const statusFilter = $("studentStatusFilter").value;
+        const classFilter = $("studentClassFilter").value;
+        const visibleStudents = studentsCache.filter(student => {
+            const matchesSearch = !searchTerm || `${student.name || ""} ${student.email || ""}`.toLowerCase().includes(searchTerm);
+            const matchesStatus = statusFilter === "all" || student.status === statusFilter;
+            const matchesClass = classFilter === "all" || normalizeClassValue(student.class) === classFilter;
+            return matchesSearch && matchesStatus && matchesClass;
+        });
+        if (!visibleStudents.length) { studentList.textContent = "No students match these filters."; return; }
+        visibleStudents.forEach((student) => {
+            const studentDoc = { id: student.id };
+            
+            const card = document.createElement("div");
+            card.className = "student-card";
+
+            const name = document.createElement("h3");
+            name.textContent = student.name || "Name not available";
+
+            const email = document.createElement("p");
+            email.textContent = "Email: " + (student.email || "");
+
+            const studentClass = document.createElement("p");
+            studentClass.textContent = "Class: " + (student.class || "");
+
+            const status = document.createElement("p");
+            status.textContent = "Status: " + (student.status || "Unknown");
+
+            card.append(name, email, studentClass, status);
+
+            // Only approved students can have their class changed.
+            if (student.status === "approved") {
+                const classControls = document.createElement("div");
+                classControls.className = "student-class-controls";
+
+                const classLabel = document.createElement("label");
+                classLabel.textContent = "Change class:";
+                classLabel.htmlFor = `class-${studentDoc.id}`;
+
+                const classSelect = document.createElement("select");
+                classSelect.id = `class-${studentDoc.id}`;
+                classSelect.setAttribute("aria-label", `New class for ${student.name || "student"}`);
+
+                const classOptions = [
+                    ["6", "Class 6"],
+                    ["7", "Class 7"],
+                    ["8", "Class 8"],
+                    ["9", "Class 9"],
+                    ["10", "Class 10"],
+                    ["11", "Class 11"],
+                    ["12", "Class 12"]
+                ];
+
+                const currentClass = normalizeClassValue(student.class);
+                const validCurrentClass = classOptions.some(([value]) => value === currentClass);
+
+                if (!validCurrentClass) {
+                    const placeholder = document.createElement("option");
+                    placeholder.value = "";
+                    placeholder.textContent = student.class
+                        ? `Current value: ${student.class} — choose a class`
+                        : "Choose a class";
+                    placeholder.selected = true;
+                    placeholder.disabled = true;
+                    classSelect.appendChild(placeholder);
+                }
+
+                classOptions.forEach(([value, label]) => {
+                    const option = document.createElement("option");
+                    option.value = value;
+                    option.textContent = label;
+                    if (value === currentClass) option.selected = true;
+                    classSelect.appendChild(option);
+                });
+
+                const saveClassButton = document.createElement("button");
+                saveClassButton.type = "button";
+                saveClassButton.textContent = "Save Class";
+
+                saveClassButton.addEventListener("click", () => {
+                    changeStudentClass(studentDoc.id, classSelect.value, saveClassButton);
+                });
+
+                classControls.append(classLabel, classSelect, saveClassButton);
+                card.appendChild(classControls);
+            }
+
+            if (student.status === "pending") {
+                const approveButton = document.createElement("button");
+                approveButton.textContent = "Approve";
+                approveButton.addEventListener("click", () => {
+                    changeStatus(studentDoc.id, "approved");
+                });
+
+                const rejectButton = document.createElement("button");
+                rejectButton.textContent = "Reject";
+                rejectButton.className = "delete-button";
+                rejectButton.addEventListener("click", () => {
+                    changeStatus(studentDoc.id, "rejected");
+                });
+
+                card.append(approveButton, rejectButton);
+            }
+
+            studentList.appendChild(card);
+        });
+    } catch (error) {
+        console.error(error);
+        dashboardMessage.textContent = "Unable to load students. Please check admin access.";
+    }
+}
+
+// Convert common class labels to the portal's standard values ("6" to "12").
+// For example: "11th", "Class 11" and "XI" become "11".
+function normalizeClassValue(value) {
+    const raw = String(value ?? "").trim().toLowerCase();
+    const cleaned = raw.replace(/^class\s*/, "").replace(/(st|nd|rd|th)$/i, "").trim();
+
+    const romanNumerals = {
+        "vi": "6",
+        "vii": "7",
+        "viii": "8",
+        "ix": "9",
+        "x": "10",
+        "xi": "11",
+        "xii": "12"
+    };
+
+    if (romanNumerals[cleaned]) return romanNumerals[cleaned];
+
+    return ["6", "7", "8", "9", "10", "11", "12"].includes(cleaned)
+        ? cleaned
+        : "";
+}
+
+// CHANGE CLASS OF AN APPROVED STUDENT
+async function changeStudentClass(studentId, newClass, button) {
+    if (!auth.currentUser || auth.currentUser.uid !== ADMIN_UID) {
+        dashboardMessage.textContent = "Admin login required.";
+        return;
+    }
+
+    if (!["6", "7", "8", "9", "10", "11", "12"].includes(newClass)) {
+        dashboardMessage.textContent = "Please select a valid class from 6 to 12.";
+        return;
+    }
+
+    if (!confirm(`Change this student's class to Class ${newClass}?`)) {
+        return;
+    }
+
+    try {
+        button.disabled = true;
+        dashboardMessage.textContent = "Updating student class...";
+
+        const studentRef = doc(db, "students", studentId);
+        const studentSnapshot = await getDoc(studentRef);
+
+        if (!studentSnapshot.exists()) {
+            throw new Error("Student record not found.");
+        }
+
+        if (studentSnapshot.data().status !== "approved") {
+            throw new Error("Only approved students can have their class changed.");
+        }
+
+        await updateDoc(studentRef, { class: newClass });
+
+        dashboardMessage.textContent =
+            `Student class updated to Class ${newClass}. The student should refresh the dashboard to see the new class resources.`;
+
+        await loadStudents();
+    } catch (error) {
+        console.error("Change student class error:", error);
+        dashboardMessage.textContent =
+            error.message || "Could not update the student's class.";
+        button.disabled = false;
+    }
+}
+
+// APPROVE / REJECT STUDENT
+async function changeStatus(studentId, newStatus) {
+    try {
+        await updateDoc(
+            doc(db, "students", studentId),
+            { status: newStatus }
+        );
+
+        dashboardMessage.textContent = "Student status updated successfully.";
+        await loadStudents();
+    } catch (error) {
+        console.error(error);
+        dashboardMessage.textContent = "Could not update student status.";
+    }
+}
+
+// COLLECT RESOURCE FORM DATA
+function getResourceFormData() {
+    return {
+        title: $("resourceTitle").value.trim(),
+        type: $("resourceType").value,
+        url: $("resourceUrl").value.trim(),
+        targetClass: $("targetClass").value,
+        category: $("resourceCategory").value,
+        chapter: $("resourceChapter").value.trim(),
+        difficulty: $("resourceDifficulty").value,
+        description: $("resourceDescription").value.trim()
+    };
+}
+
+// ADD OR UPDATE RESOURCE
+resourceForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+
+    const resourceId = $("resourceId").value;
+    const resourceData = getResourceFormData();
+
+    if (!auth.currentUser || auth.currentUser.uid !== ADMIN_UID) {
+        resourceMessage.textContent = "Admin login required.";
+        return;
+    }
+
+    try {
+        $("saveResourceButton").disabled = true;
+        resourceMessage.textContent = "Saving resource...";
+
+        if (resourceId) {
+            await updateDoc(
+                doc(db, "resources", resourceId),
+                resourceData
+            );
+
+            resourceMessage.textContent = "Resource updated successfully.";
+        } else {
+            await addDoc(
+                collection(db, "resources"),
+                {
+                    ...resourceData,
+                    createdAt: serverTimestamp()
+                }
+            );
+
+            resourceMessage.textContent = "New resource added successfully.";
+        }
+
+        resetResourceForm();
+        await loadResources();
+    } catch (error) {
+        console.error(error);
+        resourceMessage.textContent =
+            "Unable to save resource. Please check Firestore rules and try again.";
+    } finally {
+        $("saveResourceButton").disabled = false;
+    }
+});
+
+// LOAD EXISTING RESOURCES
+async function loadResources() {
+    resourceList.replaceChildren();
+    resourceMessage.textContent = "Loading study materials...";
+
+    try {
+        const snapshot = await getDocs(collection(db, "resources"));
+        resourcesCache = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+
+        if (snapshot.empty) {
+            resourceMessage.textContent = "No study materials added yet.";
+            return;
+        }
+
+        resourceMessage.textContent = "Total resources: " + snapshot.size;
+
+        const searchTerm = $("resourceSearch").value.trim().toLowerCase();
+        const classFilter = $("resourceClassFilter").value;
+        const categoryFilter = $("resourceCategoryFilter").value;
+        const visibleResources = resourcesCache.filter(resource => {
+            const matchesSearch = !searchTerm || `${resource.title || ""} ${resource.chapter || ""}`.toLowerCase().includes(searchTerm);
+            const matchesClass = classFilter === "all" || (classFilter === "all-classes" ? resource.targetClass === "all" : String(resource.targetClass) === classFilter);
+            const matchesCategory = categoryFilter === "all" || resource.category === categoryFilter;
+            return matchesSearch && matchesClass && matchesCategory;
+        });
+        if (!visibleResources.length) { resourceList.textContent = "No resources match these filters."; return; }
+        visibleResources.forEach((resource) => {
+            const resourceDoc = { id: resource.id };
+            
+            const card = document.createElement("div");
+            card.className = "resource-card";
+
+            const title = document.createElement("h3");
+            title.textContent = resource.title || "Untitled resource";
+
+            const details = document.createElement("p");
+            details.className = "resource-meta";
+
+            const className =
+                resource.targetClass === "all"
+                    ? "All Classes"
+                    : (resource.targetClass || "Not set");
+
+            details.textContent =
+                "Class: " + className +
+                " · Format: " + (resource.type || "Not set") +
+                " · Category: " + (resource.category || "Other Resources") +
+                (resource.chapter ? " · Chapter: " + resource.chapter : "") +
+                (resource.difficulty ? " · Difficulty: " + resource.difficulty : "");
+
+            const description = document.createElement("p");
+            description.textContent = resource.description || "";
+
+            const link = document.createElement("a");
+            link.href = resource.url || "#";
+            link.textContent = "Open Resource";
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+
+            card.append(title, details);
+
+            if (resource.description) {
+                card.appendChild(description);
+            }
+
+            card.appendChild(link);
+
+            // EDIT BUTTON
+            const editButton = document.createElement("button");
+            editButton.textContent = "Edit";
+            editButton.className = "edit-button";
+
+            editButton.addEventListener("click", () => {
+                $("resourceId").value = resourceDoc.id;
+                $("targetClass").value = resource.targetClass || "";
+                $("resourceTitle").value = resource.title || "";
+                $("resourceType").value = resource.type || "";
+                $("resourceUrl").value = resource.url || "";
+                $("resourceCategory").value = resource.category || "Other Resources";
+                $("resourceChapter").value = resource.chapter || "";
+                $("resourceDifficulty").value = resource.difficulty || "";
+                $("resourceDescription").value = resource.description || "";
+
+                $("saveResourceButton").textContent = "Update Resource";
+                $("cancelEditButton").hidden = false;
+
+                resourceMessage.textContent =
+                    "Editing: " + (resource.title || "Resource");
+
+                resourceForm.scrollIntoView({
+                    behavior: "smooth",
+                    block: "start"
+                });
+            });
+
+            // DELETE BUTTON
+            const deleteButton = document.createElement("button");
+            deleteButton.textContent = "Delete";
+            deleteButton.className = "delete-button";
+
+            deleteButton.addEventListener("click", async () => {
+                if (!confirm("Are you sure you want to delete this resource?")) {
+                    return;
+                }
+
+                try {
+                    await deleteDoc(
+                        doc(db, "resources", resourceDoc.id)
+                    );
+
+                    resourceMessage.textContent = "Resource deleted successfully.";
+
+                    if ($("resourceId").value === resourceDoc.id) {
+                        resetResourceForm();
+                    }
+
+                    await loadResources();
+                } catch (error) {
+                    console.error(error);
+                    resourceMessage.textContent = "Unable to delete resource.";
+                }
+            });
+
+            card.append(editButton, deleteButton);
+            resourceList.appendChild(card);
+        });
+    } catch (error) {
+        console.error(error);
+        resourceMessage.textContent =
+            "Unable to load resources. Please check your admin access.";
+    }
+}
+
+// RESET RESOURCE FORM
+function resetResourceForm() {
+    resourceForm.reset();
+    $("resourceId").value = "";
+    $("saveResourceButton").textContent = "Add Resource";
+    $("cancelEditButton").hidden = true;
+}
+
+// CANCEL EDIT
+$("cancelEditButton").addEventListener("click", () => {
+    resetResourceForm();
+    resourceMessage.textContent = "Editing cancelled.";
+});
+
+// REFRESH BUTTONS
+$("refreshButton").addEventListener("click", loadStudents);
+$("refreshResourcesButton").addEventListener("click", loadResources);
+
+// LOGOUT
+$("logoutButton").addEventListener("click", async () => {
+    await signOut(auth);
+
+    dashboardSection.hidden = true;
+    loginSection.hidden = false;
+    studentList.replaceChildren();
+    resourceList.replaceChildren();
+    dashboardMessage.textContent = "";
+    resourceMessage.textContent = "";
+
+    resetResourceForm();
+    loginMessage.textContent = "You have logged out.";
+});
+</script>
+</body>
+</html>

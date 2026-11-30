@@ -1,0 +1,26 @@
+{
+  "environment": "emulator",
+  "firebaseConfig": {
+    "apiKey": "demo-api-key-not-valid-for-production",
+    "authDomain": "demo-pmc-mathematics-test.firebaseapp.com",
+    "projectId": "demo-pmc-mathematics-test",
+    "storageBucket": "demo-pmc-mathematics-test.firebasestorage.app",
+    "messagingSenderId": "523762241856",
+    "appId": "1:000000000000:web:0000000000000000000000"
+  },
+  "emulators": {
+    "auth": {
+      "host": "127.0.0.1",
+      "port": 9599
+    },
+    "firestore": {
+      "host": "127.0.0.1",
+      "port": 8580
+    },
+    "functions": {
+      "host": "127.0.0.1",
+      "port": 5501
+    }
+  },
+  "functionsRegion": "asia-south2"
+}
