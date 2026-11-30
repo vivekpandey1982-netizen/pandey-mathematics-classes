@@ -196,8 +196,8 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
    height, and keep the action row visible. Mobile rules below remain independent. */
 @media (min-width:768px){
     .answer-key-dialog{
-        height:92vh;
-        max-height:92vh;
+        height:96vh;
+        max-height:96vh;
         overflow:hidden;
     }
     .answer-key-dialog-inner{
@@ -226,11 +226,15 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
     .answer-key-reason{
         flex:0 0 auto;
     }
+    .answer-key-reason textarea{
+        max-width:none;
+        width:100%;
+    }
     .answer-key-dialog-actions{
         flex:0 0 auto;
         position:static;
         margin-top:0;
-        padding:12px 0 4px;
+        padding:12px 0 10px;
         border-top:1px solid var(--border);
         background:#fff;
     }
