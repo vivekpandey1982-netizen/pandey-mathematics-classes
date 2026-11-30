@@ -1084,7 +1084,7 @@ $("previewAnswerKeyCorrection").addEventListener("click", async () => {
             const lines = document.createElement("p"); lines.style.whiteSpace = "pre-wrap";
             lines.textContent = scoreChanges.slice(0, 30).map(item =>
                 item.studentName + " · Class " + item.studentClass + " · " + item.previousScore + " → " + item.revisedScore
-            ).join(String.fromCharCode(10)) + (scoreChanges.length > 30 ? String.fromCharCode(10) + "Showing first 30 of " + scoreChanges.length + " changed scores." : "");
+            ).join(String.fromCharCode(10)) + (data.scoreChangedCount > 30 ? String.fromCharCode(10) + "Showing first 30 of " + data.scoreChangedCount + " changed scores." : "");
             detailHost.append(heading, lines);
         } else {
             const noScores = document.createElement("p");
