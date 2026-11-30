@@ -205,11 +205,16 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
         height:100%;
         max-height:100%;
         min-height:0;
+        gap:8px;
         overflow:hidden;
+    }
+    /* Keep every control block at its natural height; only the question list flexes. */
+    .answer-key-dialog-inner > :not(.answer-key-question-list){
+        flex:0 0 auto;
     }
     .answer-key-question-list{
         flex:1 1 0;
-        min-height:150px;
+        min-height:0;
         max-height:none;
         overflow-y:auto;
         overscroll-behavior:contain;
