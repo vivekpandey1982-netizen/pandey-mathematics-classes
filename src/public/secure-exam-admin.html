@@ -1078,16 +1078,19 @@ $("previewAnswerKeyCorrection").addEventListener("click", async () => {
             "Preview only — no changes made. " + data.affectedAttemptCount + " submitted attempt(s) will be recalculated; " +
             data.scoreChangedCount + " student score(s) will change. Corrected questions: " + data.correctedQuestionCount + ".";
         const detailHost = $("answerKeyCorrectionPreviewDetails"); detailHost.replaceChildren();
-        const scoreChanges = data.scoreChanges || [];
+        const scoreChanges = (data.scoreChanges || []).filter(item => item.scoreChanged);
         if (scoreChanges.length) {
             const heading = document.createElement("strong"); heading.textContent = "Previewed score changes";
             const lines = document.createElement("p"); lines.style.whiteSpace = "pre-wrap";
             lines.textContent = scoreChanges.slice(0, 30).map(item =>
                 item.studentName + " · Class " + item.studentClass + " · " + item.previousScore + " → " + item.revisedScore
-            ).join(String.fromCharCode(10)) + (scoreChanges.length > 30 ? String.fromCharCode(10) + "Showing first 30 of " + scoreChanges.length + " attempts." : "");
+            ).join(String.fromCharCode(10)) + (scoreChanges.length > 30 ? String.fromCharCode(10) + "Showing first 30 of " + scoreChanges.length + " changed scores." : "");
             detailHost.append(heading, lines);
         } else {
-            const noScores = document.createElement("p"); noScores.textContent = "No submitted attempts are recorded for this examination yet.";
+            const noScores = document.createElement("p");
+            noScores.textContent = data.affectedAttemptCount
+                ? "No total marks will change, but all submitted answer reviews will be refreshed with the corrected key."
+                : "No submitted attempts are recorded for this examination yet.";
             detailHost.appendChild(noScores);
         }
         $("applyAnswerKeyCorrection").hidden = false;
