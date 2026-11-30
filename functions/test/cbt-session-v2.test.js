@@ -34,10 +34,11 @@ class MockQuery {
     const docs = [];
     for (const [path, data] of store.entries()) {
       if (path.startsWith(`${this.collection}/`) && data?.[this.field] === this.value) {
-        docs.push({ id: path.split('/').pop(), exists: true, data: () => data });
+        const ref = new MockDocRef(path);
+        docs.push({ id: ref.id, ref, exists: true, data: () => data });
       }
     }
-    return { docs, empty: docs.length === 0 };
+    return { docs, empty: docs.length === 0, size: docs.length };
   }
 }
 const mockDb = {
@@ -331,4 +332,192 @@ test('legacy schema-v1 sessions keep their original response payload and storage
   assert.equal('responses' in saved, false);
   assert.equal('questionTypes' in saved, false);
   assert.equal('schemaVersion' in saved, false);
+});
+
+
+function adminRequest(data, uid = admin.uid) {
+  return { auth: { uid, token: { email: 'admin@pmc.test' } }, data };
+}
+
+async function createSubmittedMixedAttempt() {
+  seedMixedSession();
+  const result = await functions.submitExam({
+    ...auth,
+    data: {
+      sessionId: 'session-phase3',
+      answers: [-1, -1, 3],
+      responses: [
+        { type: 'multiple', selectedIndices: [0, 2] },
+        { type: 'numerical', value: '2.51' },
+        null
+      ],
+      visited: [true, true, true],
+      marked: [false, false, false],
+      tabSwitchCount: 1
+    }
+  });
+  return result;
+}
+
+test('Admin individual re-evaluation updates only the selected submitted attempt and records an audit', async () => {
+  const submitted = await createSubmittedMixedAttempt();
+  const originalScore = store.get('examAttempts/' + submitted.attemptId).score;
+  assert.equal(originalScore, 12);
+
+  await assert.rejects(
+    functions.adminRegradeExamAttempt({
+      auth: { uid: studentUid },
+      data: { attemptId: submitted.attemptId, reason: 'Unauthorized edit', questionResults: [] }
+    }),
+    error => error.code === 'permission-denied'
+  );
+
+  const result = await functions.adminRegradeExamAttempt(adminRequest({
+    attemptId: submitted.attemptId,
+    reason: 'Correct a manual marking error',
+    questionResults: [
+      { marksAwarded: 4, status: 'correct' },
+      { marksAwarded: 4, status: 'correct' },
+      { marksAwarded: 3, status: 'partial' }
+    ]
+  }));
+
+  assert.equal(result.score, 11);
+  assert.equal(result.percentage, 91.67);
+  const saved = store.get('examAttempts/' + submitted.attemptId);
+  assert.equal(saved.score, 11);
+  assert.equal(saved.regradeCount, 1);
+  assert.equal(saved.lastRegradeType, 'individual');
+  assert.equal(store.get('examSessions/session-phase3').status, 'submitted');
+
+  const audit = store.get('examRegradeAuditLogs/' + result.auditId);
+  assert.equal(audit.reason, 'Correct a manual marking error');
+  assert.equal(audit.actorUid, admin.uid);
+  assert.equal(audit.before.score, 12);
+  assert.equal(audit.after.score, 11);
+  assert.equal(audit.changedQuestionCount, 1);
+});
+
+test('Answer-key preview is read-only and reports the score impact', async () => {
+  const submitted = await createSubmittedMixedAttempt();
+  const preview = await functions.adminPreviewExamAnswerKeyCorrection(adminRequest({
+    examId: 'exam-phase3',
+    reason: 'Correct the published single answer',
+    corrections: [{ questionIndex: 0, correctIndex: 2 }]
+  }));
+
+  assert.equal(preview.affectedAttemptCount, 1);
+  assert.equal(preview.scoreChangedCount, 1);
+  assert.equal(preview.scoreChanges.length, 1);
+  assert.equal(preview.scoreChanges[0].attemptId, submitted.attemptId);
+  assert.equal(preview.scoreChanges[0].previousScore, 12);
+  assert.equal(preview.scoreChanges[0].revisedScore, 7);
+
+  assert.equal(store.get('examAnswerKeys/exam-phase3').questions[0].correctIndex, 3);
+  assert.equal(store.get('examAttempts/' + submitted.attemptId).score, 12);
+  assert.equal([...store.keys()].some(path => path.startsWith('examAnswerKeyAuditLogs/')), false);
+});
+
+test('Answer-key apply updates the private key and matching submitted attempts, then writes an audit', async () => {
+  const submitted = await createSubmittedMixedAttempt();
+  const unrelatedAttempt = {
+    examId: 'another-exam',
+    score: 99,
+    studentUid: 'other-student'
+  };
+  store.set('examAttempts/unrelated-attempt', unrelatedAttempt);
+
+  const preview = await functions.adminPreviewExamAnswerKeyCorrection(adminRequest({
+    examId: 'exam-phase3',
+    reason: 'Correct the published single answer',
+    corrections: [{ questionIndex: 0, correctIndex: 2 }]
+  }));
+
+  const applied = await functions.adminApplyExamAnswerKeyCorrection(adminRequest({
+    examId: 'exam-phase3',
+    reason: 'Correct the published single answer',
+    corrections: [{ questionIndex: 0, correctIndex: 2 }],
+    expectedKeyUpdatedAtMillis: preview.keyUpdatedAtMillis
+  }));
+
+  assert.equal(applied.affectedAttemptCount, 1);
+  assert.equal(applied.scoreChangedCount, 1);
+  assert.equal(store.get('examAnswerKeys/exam-phase3').questions[0].correctIndex, 2);
+  assert.equal(store.get('examAttempts/' + submitted.attemptId).score, 7);
+  assert.equal(store.get('examAttempts/' + submitted.attemptId).regradeCount, 1);
+  assert.equal(store.get('examAttempts/unrelated-attempt').score, 99);
+
+  const audit = store.get('examAnswerKeyAuditLogs/' + applied.auditId);
+  assert.equal(audit.reason, 'Correct the published single answer');
+  assert.equal(audit.actorUid, admin.uid);
+  assert.equal(audit.affectedAttemptCount, 1);
+  assert.equal(audit.scoreChangedCount, 1);
+  assert.equal(audit.affectedAttemptResults[0].attemptId, submitted.attemptId);
+
+  const history = await functions.adminGetExamAttemptAudit(adminRequest({ attemptId: submitted.attemptId }));
+  assert.equal(history.events.length, 1);
+  assert.equal(history.events[0].type, 'answer-key-correction');
+  assert.equal(history.events[0].before.score, 12);
+  assert.equal(history.events[0].after.score, 7);
+  assert.equal(history.events[0].correctedQuestions[0].questionNumber, 1);
+});
+
+test('Answer-key apply rejects a preview when the answer key changes after preview', async () => {
+  await createSubmittedMixedAttempt();
+  const preview = await functions.adminPreviewExamAnswerKeyCorrection(adminRequest({
+    examId: 'exam-phase3',
+    reason: 'Correct the published single answer',
+    corrections: [{ questionIndex: 0, correctIndex: 2 }]
+  }));
+
+  store.get('examAnswerKeys/exam-phase3').updatedAt = MockTimestamp.fromMillis(5000);
+  await assert.rejects(
+    functions.adminApplyExamAnswerKeyCorrection(adminRequest({
+      examId: 'exam-phase3',
+      reason: 'Correct the published single answer',
+      corrections: [{ questionIndex: 0, correctIndex: 2 }],
+      expectedKeyUpdatedAtMillis: preview.keyUpdatedAtMillis
+    })),
+    error => error.code === 'failed-precondition' && /answer key changed after your preview/i.test(error.message)
+  );
+
+  assert.equal(store.get('examAnswerKeys/exam-phase3').questions[0].correctIndex, 3);
+  assert.equal(store.get('examAttempts/' + [...store.keys()].find(path => path.startsWith('examAttempts/')).split('/')[1]).score, 12);
+  assert.equal([...store.keys()].some(path => path.startsWith('examAnswerKeyAuditLogs/')), false);
+});
+
+test('Answer-key preview refuses an exam with more than 200 submitted attempts without writes', async () => {
+  store.clear();
+  store.set('exams/exam-over-limit', {
+    title: 'Over-limit test',
+    subjects: ['Maths'],
+    questions: [{ questionType: 'single', text: '1+1?', options: ['1', '2', '3', '4'], subject: 'Maths' }]
+  });
+  store.set('examAnswerKeys/exam-over-limit', { questions: [{ correctIndex: 1, explanation: '' }] });
+  for (let index = 0; index < 201; index += 1) {
+    store.set('examAttempts/over-limit-' + index, { examId: 'exam-over-limit' });
+  }
+
+  await assert.rejects(
+    functions.adminPreviewExamAnswerKeyCorrection(adminRequest({
+      examId: 'exam-over-limit',
+      reason: 'Correct an answer for the exam',
+      corrections: [{ questionIndex: 0, correctIndex: 2 }]
+    })),
+    error => error.code === 'resource-exhausted' && /more than 200 submitted attempts/i.test(error.message)
+  );
+  assert.equal(store.get('examAnswerKeys/exam-over-limit').questions[0].correctIndex, 1);
+  assert.equal([...store.keys()].some(path => path.startsWith('examAnswerKeyAuditLogs/')), false);
+});
+
+test('All four re-evaluation callables reject non-admin callers', async () => {
+  const request = { auth: { uid: studentUid }, data: {} };
+  for (const name of [
+    'adminRegradeExamAttempt',
+    'adminPreviewExamAnswerKeyCorrection',
+    'adminApplyExamAnswerKeyCorrection',
+    'adminGetExamAttemptAudit'
+  ]) {
+    await assert.rejects(functions[name](request), error => error.code === 'permission-denied', name);
+  }
 });
