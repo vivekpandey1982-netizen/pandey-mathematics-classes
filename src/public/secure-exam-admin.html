@@ -190,6 +190,42 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
 .answer-key-rule-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:9px}
 .answer-key-rule-line{display:grid;grid-template-columns:minmax(0,1fr) 88px;align-items:center;gap:8px;padding:5px 7px;border:1px solid #e2e8f0;border-radius:6px;font-size:12px}
 .answer-key-rule-line input{width:100%;min-width:0;box-sizing:border-box;min-height:32px;padding:5px;border:1px solid var(--border);border-radius:6px}
+
+/* Desktop answer-key correction layout.
+   Keep the dialog within the viewport, let the question list absorb the available
+   height, and keep the action row visible. Mobile rules below remain independent. */
+@media (min-width:768px){
+    .answer-key-dialog{
+        height:92vh;
+        max-height:92vh;
+        overflow:hidden;
+    }
+    .answer-key-dialog-inner{
+        box-sizing:border-box;
+        height:100%;
+        max-height:100%;
+        min-height:0;
+        overflow:hidden;
+    }
+    .answer-key-question-list{
+        flex:1 1 0;
+        min-height:150px;
+        max-height:none;
+        overflow-y:auto;
+        overscroll-behavior:contain;
+    }
+    .answer-key-dialog-actions{
+        flex:0 0 auto;
+        position:sticky;
+        bottom:0;
+        z-index:2;
+        margin-top:auto;
+        padding:12px 0 4px;
+        border-top:1px solid var(--border);
+        background:#fff;
+    }
+}
+
 @media(max-width:600px){.answer-key-rule-grid{grid-template-columns:1fr}}
 
 @media(max-width:600px){.answer-key-dialog-inner{padding:14px}.answer-key-field{grid-template-columns:1fr}}
