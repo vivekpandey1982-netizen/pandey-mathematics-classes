@@ -205,7 +205,19 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
     .answer-key-dialog-inner{
         box-sizing:border-box;
         display:grid;
-        grid-template-rows:auto auto auto auto auto minmax(120px,1fr) auto auto auto auto;
+        grid-template-columns:minmax(0,1fr);
+        grid-template-rows:auto auto auto auto auto minmax(160px,1fr) auto auto minmax(0,10vh) auto;
+        grid-template-areas:
+            "title"
+            "summary"
+            "note"
+            "warning"
+            "limit"
+            "questions"
+            "reason"
+            "message"
+            "details"
+            "actions";
         align-content:stretch;
         height:100%;
         max-height:100%;
@@ -216,29 +228,43 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
     .answer-key-dialog-inner > *{
         min-width:0;
     }
-    .answer-key-dialog-message:empty{
-        display:none;
-    }
-    .answer-key-question-list{
+    #answerKeyCorrectionTitle{grid-area:title}
+    #answerKeyExamSummary{grid-area:summary}
+    .answer-key-note{grid-area:note}
+    .answer-key-warning{grid-area:warning}
+    .answer-key-dialog-inner > .resource-meta{grid-area:limit}
+    #answerKeyQuestionList{
+        grid-area:questions;
         min-height:0;
         max-height:none;
         overflow-y:auto;
         overscroll-behavior:contain;
     }
     .answer-key-reason{
+        grid-area:reason;
         min-height:0;
     }
     .answer-key-reason textarea{
         max-width:none;
         width:100%;
+        margin-bottom:0;
+    }
+    #answerKeyCorrectionMessage{
+        grid-area:message;
+        min-height:0;
+    }
+    #answerKeyCorrectionMessage:empty{
+        display:none;
     }
     #answerKeyCorrectionPreviewDetails{
+        grid-area:details;
         min-height:0;
         max-height:10vh;
         overflow-y:auto;
         overscroll-behavior:contain;
     }
     .answer-key-dialog-actions{
+        grid-area:actions;
         position:static;
         margin-top:0;
         padding:12px 0 10px;
