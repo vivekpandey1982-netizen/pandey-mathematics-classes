@@ -192,73 +192,48 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
 .answer-key-rule-line input{width:100%;min-width:0;box-sizing:border-box;min-height:32px;padding:5px;border:1px solid var(--border);border-radius:6px}
 
 /* Desktop answer-key correction layout.
-   Keep the dialog within the viewport, let the question list absorb the available
-   height, and keep the action row visible. Mobile rules below remain independent. */
+   Flex layout keeps the question editor as the only growing region. Empty preview
+   containers leave the flow entirely; populated score details get their own scroll
+   area, and the action row remains in normal flow at the bottom. Mobile rules below
+   are intentionally left unchanged. */
 @media (min-width:768px){
     .answer-key-dialog{
         height:96vh;
         max-height:96vh;
         overflow:hidden;
     }
-    /* Use explicit rows so preview details cannot push the action buttons below
-       the viewport. Only the question list and long score-detail panel scroll. */
     .answer-key-dialog-inner{
         box-sizing:border-box;
-        display:grid;
-        grid-template-columns:minmax(0,1fr);
-        grid-template-rows:
-            minmax(30px,auto)
-            minmax(18px,auto)
-            minmax(60px,auto)
-            minmax(45px,auto)
-            minmax(20px,auto)
-            minmax(120px,1fr)
-            minmax(100px,auto)
-            minmax(18px,auto)
-            minmax(76px,16vh)
-            58px;
-        grid-template-areas:
-            "title"
-            "summary"
-            "note"
-            "warning"
-            "limit"
-            "questions"
-            "reason"
-            "message"
-            "details"
-            "actions";
-        align-content:stretch;
+        display:flex;
+        flex-direction:column;
         height:100%;
         max-height:100%;
         min-height:0;
-        gap:6px;
+        gap:8px;
         overflow:hidden;
     }
     .answer-key-dialog-inner > *{
+        flex:0 0 auto;
         min-width:0;
     }
-    #answerKeyCorrectionTitle{grid-area:title}
-    #answerKeyExamSummary{grid-area:summary}
-    .answer-key-note{grid-area:note}
-    .answer-key-warning{grid-area:warning}
     .answer-key-dialog-inner > .resource-meta{
-        grid-area:limit;
         margin:0;
         line-height:1.35;
     }
     #answerKeyQuestionList{
-        grid-area:questions;
-        min-height:0;
+        flex:1 1 180px;
+        min-height:120px;
         max-height:none;
         overflow-y:auto;
         overscroll-behavior:contain;
     }
     .answer-key-reason{
-        grid-area:reason;
+        flex:0 0 auto;
         min-height:0;
     }
     .answer-key-reason textarea{
+        display:block;
+        box-sizing:border-box;
         max-width:none;
         width:100%;
         height:72px;
@@ -266,20 +241,20 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
         max-height:72px;
         margin:4px 0 0;
     }
-    #answerKeyCorrectionMessage{
-        grid-area:message;
-        min-height:0;
-        max-height:30px;
-        overflow-y:auto;
-        line-height:1.3;
-    }
-    #answerKeyCorrectionMessage:empty{
+    #answerKeyCorrectionMessage:empty,
+    #answerKeyCorrectionPreviewDetails:empty{
         display:none;
     }
+    #answerKeyCorrectionMessage{
+        flex:0 0 auto;
+        min-height:0;
+        margin:0;
+        line-height:1.35;
+    }
     #answerKeyCorrectionPreviewDetails{
-        grid-area:details;
-        min-height:76px;
-        max-height:16vh;
+        flex:0 1 auto;
+        min-height:0;
+        max-height:14vh;
         overflow-y:auto;
         overscroll-behavior:contain;
         padding:6px 10px;
@@ -289,6 +264,10 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
         font-size:13px;
         line-height:1.4;
     }
+    #answerKeyCorrectionPreviewDetails strong{
+        display:block;
+        margin-bottom:4px;
+    }
     #answerKeyCorrectionPreviewDetails p{
         margin:4px 0;
         white-space:pre-wrap;
@@ -297,15 +276,14 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
         line-height:1.4;
     }
     .answer-key-dialog-actions{
-        grid-area:actions;
+        flex:0 0 auto;
         position:static;
-        margin-top:0;
+        margin:0;
         padding:12px 0 10px;
         border-top:1px solid var(--border);
         background:#fff;
     }
 }
-
 @media(max-width:600px){.answer-key-rule-grid{grid-template-columns:1fr}}
 
 @media(max-width:600px){.answer-key-dialog-inner{padding:14px}.answer-key-field{grid-template-columns:1fr}}
@@ -1170,7 +1148,7 @@ async function openAnswerKeyCorrection(exam, button) {
         $("answerKeyCorrectionMessage").textContent = "";
         $("answerKeyCorrectionPreviewDetails").replaceChildren();
         $("applyAnswerKeyCorrection").hidden = true;
-        const host = $("answerKeyQuestionList"); host.replaceChildren();
+        const host = $("answerKeyQuestionList"); host.replaceChildren(); host.scrollTop = 0;
         (answerKeyCorrectionExam.data.questions || []).forEach((question, index) => appendAnswerKeyCorrectionQuestion(host, question, index));
         if (!$("answerKeyCorrectionDialog").open) $("answerKeyCorrectionDialog").showModal();
     } catch (error) {
