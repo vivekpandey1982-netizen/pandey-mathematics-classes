@@ -163,6 +163,56 @@ test('saveExamProgress persists typed responses, increments revision and preserv
   assert.equal(saved.currentQuestionIndex, 1);
 });
 
+
+test('saveExamProgress preserves a monotonic screen-leaving count and flags the attempt at three events', async () => {
+  seedMixedSession();
+
+  await functions.saveExamProgress({
+    ...auth, data: {
+      sessionId: 'session-phase3', answers: [-1, -1, 3],
+      responses: [null, null, null], currentQuestionIndex: 0,
+      expectedRevision: 4, tabSwitchCount: 0
+    }
+  });
+  let saved = store.get('examSessions/session-phase3');
+  assert.equal(saved.tabSwitchCount, 1, 'a stale/lower client count must not reduce the saved count');
+  assert.equal(saved.tabSwitchReviewFlag, false);
+
+  await functions.saveExamProgress({
+    ...auth, data: {
+      sessionId: 'session-phase3', answers: [-1, -1, 3],
+      responses: [null, null, null], currentQuestionIndex: 0,
+      expectedRevision: 5, tabSwitchCount: 3
+    }
+  });
+  saved = store.get('examSessions/session-phase3');
+  assert.equal(saved.tabSwitchCount, 3);
+  assert.equal(saved.tabSwitchReviewFlag, true);
+});
+
+test('submission persists the screen-leaving count and review flag without changing exam scoring or submission mode', async () => {
+  seedMixedSession();
+  const result = await functions.submitExam({
+    ...auth, data: {
+      sessionId: 'session-phase3', answers: [-1, -1, 3],
+      responses: [
+        { type: 'multiple', selectedIndices: [0, 2] },
+        { type: 'numerical', value: '2.50' }, null
+      ],
+      visited: [true, true, true], marked: [false, false, false],
+      tabSwitchCount: 3
+    }
+  });
+  const savedAttempt = store.get('examAttempts/' + result.attemptId);
+  const savedSession = store.get('examSessions/session-phase3');
+  assert.equal(result.score, 12);
+  assert.equal(result.autoSubmitted, false);
+  assert.equal(savedAttempt.tabSwitchCount, 3);
+  assert.equal(savedAttempt.tabSwitchReviewFlag, true);
+  assert.equal(savedSession.tabSwitchReviewFlag, true);
+  assert.equal(savedSession.status, 'submitted');
+});
+
 test('saveExamProgress rejects a typed response in the legacy answers array and stale revisions', async () => {
   seedMixedSession();
   await assert.rejects(functions.saveExamProgress({
