@@ -7,8 +7,9 @@ echo PMC V13.3.2 - SIX CLOUD FUNCTIONS ONLY
 echo Project: pandey-mathematics-classes
 echo Region: asia-south2
 echo ======================================================
-echo This script will NOT deploy Hosting, Firestore rules, or indexes.
-echo It will NOT build or publish the website.
+echo This script deploys ONLY the six core CBT functions listed below.
+echo The four Admin re-evaluation functions are deployed separately.
+echo It will NOT deploy Hosting, Firestore rules, or indexes.
 echo.
 where node >nul 2>nul || (echo Node.js 22 is required.& exit /b 1)
 where npm.cmd >nul 2>nul || (echo npm.cmd not found.& exit /b 1)
@@ -30,8 +31,8 @@ echo IMPORTANT: If Firebase proposes deleting any existing function, answer NO a
 echo No Hosting, Firestore rules, indexes, Auth users, or Firestore data are included.
 echo.
 pause
-call firebase.cmd deploy --only functions --project pandey-mathematics-classes --config firebase.production.template.json
+call firebase.cmd deploy --only "functions:adminSaveExam,functions:adminGetExam,functions:getActiveExamSession,functions:startExam,functions:saveExamProgress,functions:submitExam" --project pandey-mathematics-classes --config firebase.production.template.json
 if errorlevel 1 (echo Deployment failed or was incomplete. Save the output for diagnosis.& exit /b 1)
 echo.
-echo Functions deployment command completed. Verify all six callable functions in Firebase Console.
+echo Core six-functions deployment command completed. Verify the six named functions in Firebase Console.
 pause
