@@ -558,6 +558,7 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
       <textarea id="answerKeyCorrectionReason" maxlength="500" placeholder="For example: The published answer key for Question 5 was incorrect after rechecking the solution."></textarea>
     </label>
     <p id="answerKeyCorrectionMessage" class="answer-key-dialog-message" role="status"></p>
+    <div id="answerKeyCorrectionPreviewDetails" class="answer-key-dialog-message" aria-live="polite"></div>
     <div class="answer-key-dialog-actions">
       <button type="button" class="secondary-button" id="closeAnswerKeyCorrection">Close</button>
       <button type="button" class="secondary-button" id="previewAnswerKeyCorrection">Preview impact</button>
@@ -946,6 +947,7 @@ async function openAnswerKeyCorrection(exam, button) {
         $("answerKeyExamSummary").textContent = (exam.title || "Examination") + " · Class " + exam.targetClass + " · " + (exam.totalQuestions || 0) + " questions";
         $("answerKeyCorrectionReason").value = "";
         $("answerKeyCorrectionMessage").textContent = "";
+        $("answerKeyCorrectionPreviewDetails").replaceChildren();
         $("applyAnswerKeyCorrection").hidden = true;
         const host = $("answerKeyQuestionList"); host.replaceChildren();
         (answerKeyCorrectionExam.data.questions || []).forEach((question, index) => appendAnswerKeyCorrectionQuestion(host, question, index));
@@ -1010,6 +1012,19 @@ $("previewAnswerKeyCorrection").addEventListener("click", async () => {
         $("answerKeyCorrectionMessage").textContent =
             "Preview only — no changes made. " + data.affectedAttemptCount + " submitted attempt(s) will be recalculated; " +
             data.scoreChangedCount + " student score(s) will change. Corrected questions: " + data.correctedQuestionCount + ".";
+        const detailHost = $("answerKeyCorrectionPreviewDetails"); detailHost.replaceChildren();
+        const scoreChanges = data.scoreChanges || [];
+        if (scoreChanges.length) {
+            const heading = document.createElement("strong"); heading.textContent = "Previewed score changes";
+            const lines = document.createElement("p"); lines.style.whiteSpace = "pre-wrap";
+            lines.textContent = scoreChanges.slice(0, 30).map(item =>
+                item.studentName + " · Class " + item.studentClass + " · " + item.previousScore + " → " + item.revisedScore
+            ).join("\\n") + (scoreChanges.length > 30 ? "\\nShowing first 30 of " + scoreChanges.length + " attempts." : "");
+            detailHost.append(heading, lines);
+        } else {
+            const noScores = document.createElement("p"); noScores.textContent = "No submitted attempts are recorded for this examination yet.";
+            detailHost.appendChild(noScores);
+        }
         $("applyAnswerKeyCorrection").hidden = false;
         $("applyAnswerKeyCorrection").disabled = false;
     } catch (error) {
