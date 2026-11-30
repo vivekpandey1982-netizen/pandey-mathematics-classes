@@ -221,8 +221,10 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
         line-height:1.35;
     }
     #answerKeyQuestionList{
-        flex:1 1 180px;
-        min-height:120px;
+        /* Question editor is the flexible area: it can yield height to the
+           correction reason and the post-preview impact summary. */
+        flex:1 1 120px;
+        min-height:100px;
         max-height:none;
         overflow-y:auto;
         overscroll-behavior:contain;
@@ -252,12 +254,14 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
         line-height:1.35;
     }
     #answerKeyCorrectionPreviewDetails{
-        flex:0 1 auto;
-        min-height:0;
-        max-height:14vh;
+        /* Do not let flex-shrink collapse the score-change summary to one line.
+           Show short impacts in full; longer lists scroll within this capped area. */
+        flex:0 0 auto;
+        min-height:48px;
+        max-height:18vh;
         overflow-y:auto;
         overscroll-behavior:contain;
-        padding:6px 10px;
+        padding:8px 10px;
         border:1px solid #dbe4f0;
         border-radius:7px;
         background:#f8fafc;
