@@ -675,3 +675,192 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
   });
   return result;
 });
+
+// Admin-only, audited re-evaluation of an individual submitted attempt.
+// This does not change the published answer key or any other student's result.
+exports.adminRegradeExamAttempt = onCall({ region: REGION }, async (request) => {
+  const adminUid = requireAdmin(request);
+  const attemptId = String(request.data?.attemptId || '').trim();
+  const reason = String(request.data?.reason || '').trim();
+  const questionResults = request.data?.questionResults;
+
+  if (!attemptId) throw new HttpsError('invalid-argument', 'Attempt ID is required.');
+  if (reason.length < 5 || reason.length > 500) {
+    throw new HttpsError('invalid-argument', 'Enter a re-evaluation reason (5 to 500 characters).');
+  }
+  if (!Array.isArray(questionResults) || questionResults.length < 1 || questionResults.length > 300) {
+    throw new HttpsError('invalid-argument', 'Question-level re-evaluation data is invalid.');
+  }
+
+  const attemptRef = db.doc(`examAttempts/${attemptId}`);
+  const auditRef = db.collection('examRegradeAuditLogs').doc();
+  const now = Timestamp.now();
+
+  const result = await db.runTransaction(async (tx) => {
+    const attemptSnap = await tx.get(attemptRef);
+    if (!attemptSnap.exists) throw new HttpsError('not-found', 'Submitted examination attempt not found.');
+    const attempt = attemptSnap.data();
+    if (!attempt.sessionId || !attempt.examId) {
+      throw new HttpsError('failed-precondition', 'This attempt does not contain the secure examination records needed for re-evaluation.');
+    }
+
+    const sessionRef = db.doc(`examSessions/${attempt.sessionId}`);
+    const examRef = db.doc(`exams/${attempt.examId}`);
+    const answerKeyRef = db.doc(`examAnswerKeys/${attempt.examId}`);
+    const [sessionSnap, examSnap, answerKeySnap] = await Promise.all([
+      tx.get(sessionRef), tx.get(examRef), tx.get(answerKeyRef)
+    ]);
+    if (!sessionSnap.exists || !examSnap.exists || !answerKeySnap.exists) {
+      throw new HttpsError('failed-precondition', 'The original session, examination or private answer key is unavailable.');
+    }
+
+    const session = sessionSnap.data();
+    const exam = examSnap.data();
+    const answerKey = answerKeySnap.data().questions || [];
+    const snapshot = Array.isArray(attempt.questionSnapshot) ? attempt.questionSnapshot : [];
+    const order = Array.isArray(session.questionOrder)
+      ? session.questionOrder
+      : exam.questions.map((_, index) => index);
+
+    if (session.status !== 'submitted' || session.attemptId !== attemptId) {
+      throw new HttpsError('failed-precondition', 'Only the matching, submitted examination attempt can be re-evaluated.');
+    }
+    if (snapshot.length !== questionResults.length || order.length !== snapshot.length) {
+      throw new HttpsError('invalid-argument', 'The supplied question results do not match the saved attempt.');
+    }
+
+    const previousSummary = {
+      score: Number(attempt.score) || 0,
+      maxScore: Number(attempt.maxScore) || 0,
+      percentage: Number(attempt.percentage) || 0,
+      correctCount: Number(attempt.correctCount) || 0,
+      partialCount: Number(attempt.partialCount) || 0,
+      incorrectCount: Number(attempt.incorrectCount) || 0,
+      unattemptedCount: Number(attempt.unattemptedCount) || 0
+    };
+
+    const allowedStatuses = new Set(['correct', 'partial', 'incorrect', 'unattempted']);
+    const nextSnapshot = [];
+    const changes = [];
+    const subjectBreakdown = {};
+    let score = 0;
+    let correctCount = 0;
+    let partialCount = 0;
+    let incorrectCount = 0;
+    let unattemptedCount = 0;
+
+    questionResults.forEach((submitted, displayIndex) => {
+      if (!submitted || typeof submitted !== 'object' || Array.isArray(submitted)) {
+        throw new HttpsError('invalid-argument', `Question ${displayIndex + 1} re-evaluation is invalid.`);
+      }
+      const marksAwarded = Number(submitted.marksAwarded);
+      const status = String(submitted.status || '');
+      if (!Number.isFinite(marksAwarded) || !allowedStatuses.has(status)) {
+        throw new HttpsError('invalid-argument', `Question ${displayIndex + 1} needs valid marks and a valid evaluation status.`);
+      }
+
+      const originalIndex = order[displayIndex];
+      const question = exam.questions?.[originalIndex];
+      const key = answerKey[originalIndex];
+      if (!question || !key) {
+        throw new HttpsError('failed-precondition', `Question ${displayIndex + 1} or its answer key is unavailable.`);
+      }
+
+      const type = question.questionType || 'single';
+      let maximum;
+      let minimum;
+      if (type === 'multiple') {
+        maximum = Number(key.maxMarks);
+        const rules = key.markingRules?.rules || [];
+        minimum = key.markingRules?.allowNegativeScore
+          ? Math.min(0, ...rules.map(rule => Number(rule.marks)).filter(Number.isFinite))
+          : 0;
+      } else if (type === 'numerical') {
+        maximum = Number(key.numericalMarking?.correct);
+        minimum = Number(key.numericalMarking?.incorrect ?? 0);
+      } else {
+        maximum = Number(session.markingScheme?.correct);
+        minimum = Number(session.markingScheme?.incorrect ?? 0);
+      }
+      if (!Number.isFinite(maximum) || !Number.isFinite(minimum) ||
+          marksAwarded > maximum || marksAwarded < minimum) {
+        throw new HttpsError('invalid-argument', `Question ${displayIndex + 1} marks must be between ${minimum} and ${maximum} under the original marking scheme.`);
+      }
+
+      const oldQuestion = snapshot[displayIndex];
+      const nextQuestion = { ...oldQuestion, status, marksAwarded };
+      nextSnapshot.push(nextQuestion);
+      const subject = String(oldQuestion.subject || question.subject || 'Other');
+      if (!subjectBreakdown[subject]) {
+        subjectBreakdown[subject] = { score: 0, correct: 0, partial: 0, incorrect: 0, unattempted: 0, total: 0 };
+      }
+      subjectBreakdown[subject].score += marksAwarded;
+      subjectBreakdown[subject].total += 1;
+      subjectBreakdown[subject][status] += 1;
+      score += marksAwarded;
+
+      if (oldQuestion.status !== status || Number(oldQuestion.marksAwarded || 0) !== marksAwarded) {
+        changes.push({
+          questionNumber: displayIndex + 1,
+          previousStatus: String(oldQuestion.status || 'unknown'),
+          previousMarks: Number(oldQuestion.marksAwarded) || 0,
+          newStatus: status,
+          newMarks: marksAwarded
+        });
+      }
+      if (status === 'correct') correctCount += 1;
+      else if (status === 'partial') partialCount += 1;
+      else if (status === 'incorrect') incorrectCount += 1;
+      else unattemptedCount += 1;
+    });
+
+    if (!changes.length) {
+      throw new HttpsError('failed-precondition', 'No changes were made to this attempt.');
+    }
+
+    const roundedScore = Math.round(score * 100) / 100;
+    const maxScore = Number(attempt.maxScore) || 0;
+    const percentage = maxScore > 0 ? Math.round((roundedScore / maxScore) * 10000) / 100 : 0;
+    const nextSummary = {
+      score: roundedScore,
+      maxScore,
+      percentage,
+      correctCount,
+      partialCount,
+      incorrectCount,
+      unattemptedCount
+    };
+    const regradeCount = Number(attempt.regradeCount) || 0;
+
+    tx.update(attemptRef, {
+      ...nextSummary,
+      questionSnapshot: nextSnapshot,
+      subjectBreakdown,
+      regradeCount: regradeCount + 1,
+      lastRegradedAt: now,
+      lastRegradedBy: adminUid,
+      latestRegradeAuditId: auditRef.id
+    });
+    tx.create(auditRef, {
+      attemptId,
+      examId: attempt.examId,
+      sessionId: attempt.sessionId,
+      studentUid: attempt.studentUid,
+      studentName: attempt.studentName || 'Student',
+      studentClass: String(attempt.studentClass || ''),
+      reason,
+      actorUid: adminUid,
+      actorEmail: request.auth?.token?.email || null,
+      regradedAt: now,
+      changedQuestionCount: changes.length,
+      changes,
+      before: previousSummary,
+      after: nextSummary
+    });
+
+    return { attemptId, auditId: auditRef.id, changedQuestionCount: changes.length, ...nextSummary };
+  });
+
+  return result;
+});
+
