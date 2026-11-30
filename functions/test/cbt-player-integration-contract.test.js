@@ -53,6 +53,30 @@ test('admin builder exposes single, multiple and numerical question authoring', 
   assert.ok(adminHtml.includes('schemaVersion: 2'));
 });
 
+
+test('student sees graduated tab-switch warnings on return without pausing or submitting the exam', () => {
+  for (const id of ['tabSwitchWarningDialog','tabSwitchWarningTitle','tabSwitchWarningMessage','acknowledgeTabSwitchWarning']) {
+    assert.ok(playerHtml.includes(`id="${id}"`), `missing warning UI element: ${id}`);
+  }
+  assert.match(player, /function tabSwitchWarningCopy\(count\)/);
+  assert.match(player, /Warning 1: Examination screen left/);
+  assert.match(player, /Warning 2: Repeated screen leaving/);
+  assert.match(player, /Final warning: Attempt flagged for review/);
+  assert.match(player, /Reminder: Attempt remains flagged/);
+  assert.match(player, /function showTabSwitchWarning\(\)/);
+  assert.match(player, /function acknowledgeTabSwitchWarning\(\)/);
+  assert.match(player, /document\.addEventListener\("visibilitychange",onVisibility\)/);
+  assert.match(player, /if\(document\.hidden\)\s*\{\s*tabSwitchCount=Math\.min\(10000,tabSwitchCount\+1\);\s*markDirty\(0\);\s*return;\s*\}\s*showTabSwitchWarning\(\)/);
+  assert.match(playerHtml, /The examination timer continues while you view these instructions\./);
+  assert.doesNotMatch(player, /tabSwitchCount[^;]{0,100}submitCurrentAttempt\(true\)/);
+});
+
+test('Admin secure exam reports show screen-leaving count and review flag', () => {
+  assert.match(adminHtml, /Exam screen left:/);
+  assert.match(adminHtml, /attempt\.tabSwitchReviewFlag === true \|\| screenLeaveCount >= 3/);
+  assert.match(adminHtml, /Flagged for Admin review/);
+});
+
 test('typed production examinations are not restricted by owner-pilot flags or UID allowlists', () => {
   assert.doesNotMatch(functions, /PMC_ENABLE_TYPED_EXAMS|PMC_TYPED_EXAM_TEST_UIDS|typedExamPilotUidAllowed/);
   assert.match(functions, /allowTypedInProduction: true/);
