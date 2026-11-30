@@ -165,5 +165,19 @@ Hosting 5500; Functions 5501; Hub 5502 (loopback only); UI 5503 (loopback only);
 - The owner confirmed successful live-connected preview testing of Admin re-evaluation, answer-key correction, audit history, and student-side updated results.
 - Incremental V13.4 changes since the V13.3.3 checkpoint modify only `functions/index.js` and `src/public/secure-exam-admin.html`; student CBT page/player files, Firestore rules and indexes are unchanged by this incremental feature work.
 - Review-branch maintenance: both Windows deployment helpers now explicitly target the six core CBT functions rather than the entire Functions codebase. New automated tests cover individual re-evaluation, read-only preview, batch apply and attempt isolation, stale-preview rejection, the 200-attempt cap, Admin-only access, and deployment-script scope.
-- The newly added tests have been syntax-checked, but still require execution in the owner's Node.js 22 environment before sign-off.
+- The owner confirmed 58/58 tests passed before the tab-switch policy enhancement. Four additional regression tests now cover graduated student warnings, Admin visibility, monotonic counter persistence, and the three-event review flag; the expanded suite requires a fresh run in the owner's Node.js 22 environment before sign-off.
 - PR #1 remains open and unmerged. The production website has not been deployed. Any future merge to `main` or production website deployment requires separate explicit owner approval.
+
+
+## V13.4 Enhancement — Graduated CBT Tab-Switch Warnings (30 Nov 2026)
+
+- Implemented the owner-approved warning policy in the review branch.
+- The student sees a blocking acknowledgement dialog on return to the exam screen: first warning at event 1, strong warning at event 2, final warning and administrator-review notice at event 3, and a reminder for every later event.
+- Warning acknowledgement state is retained for the current browser tab/session so previously acknowledged events do not repeatedly trigger the same warning after an ordinary refresh.
+- Screen-leaving counts are cached with pending local progress and sent through the existing progress/submission flow.
+- Backend progress writes keep the count monotonic; at three or more events the session and submitted attempt store `tabSwitchReviewFlag: true`.
+- Admin secure-exam reports display the screen-leaving count and flag attempts for review from the third event onward.
+- The timer continues; no marks are deducted; no attempt is automatically submitted or cancelled because of screen leaving.
+- Browser visibility events are an activity signal only. They may also occur for calls, app switching, locking the device, or browser minimization; the review flag is not a finding of cheating.
+- Two backend regression tests and two student/Admin source-contract tests were added. Physical-device testing of first/second/third/fourth event messaging and refreshed/offline recovery remains required.
+- Changes are limited to the V13.4 review branch. No new Firebase deployment, merge to `main`, or production website deployment was performed.
