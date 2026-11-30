@@ -899,7 +899,7 @@ function buildCorrectedAnswerKey(exam, currentKeys, corrections) {
     const allowed = type === 'single'
       ? ['correctIndex']
       : type === 'multiple'
-        ? ['correctIndices']
+        ? ['correctIndices', 'maxMarks', 'markingRules']
         : type === 'numerical'
           ? ['correctAnswer', 'tolerance']
           : [];
