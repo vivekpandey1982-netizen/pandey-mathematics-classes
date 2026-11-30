@@ -930,12 +930,18 @@ function buildCorrectedAnswerKey(exam, currentKeys, corrections) {
     }
 
     nextKeys[questionIndex] = normalized.privateQuestion;
+    const beforeChangedFields = {};
+    const afterChangedFields = {};
+    submittedKeys.forEach((key) => {
+      beforeChangedFields[key] = currentKey[key];
+      afterChangedFields[key] = normalized.privateQuestion[key];
+    });
     normalizedChanges.push({
       questionIndex,
       questionNumber: questionIndex + 1,
       questionType: type,
-      before: currentKey,
-      after: normalized.privateQuestion
+      before: beforeChangedFields,
+      after: afterChangedFields
     });
   }
 
