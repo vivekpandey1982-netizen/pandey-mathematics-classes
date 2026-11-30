@@ -821,7 +821,7 @@ exports.adminRegradeExamAttempt = onCall({ region: REGION }, async (request) => 
 
     const roundedScore = Math.round(score * 100) / 100;
     const maxScore = Number(attempt.maxScore) || 0;
-    const percentage = maxScore > 0 ? Math.round((roundedScore / maxScore) * 10000) / 100 : 0;
+    const percentage = maxScore > 0 ? Math.round((score / maxScore) * 10000) / 100 : 0;
     const nextSummary = {
       score: roundedScore,
       maxScore,
