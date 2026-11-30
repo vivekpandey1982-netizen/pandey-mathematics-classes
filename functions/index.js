@@ -840,6 +840,7 @@ exports.adminRegradeExamAttempt = onCall({ region: REGION }, async (request) => 
       regradeCount: regradeCount + 1,
       lastRegradedAt: now,
       lastRegradedBy: adminUid,
+      lastRegradeType: 'individual',
       latestRegradeAuditId: auditRef.id
     });
     tx.create(auditRef, {
@@ -1206,5 +1207,60 @@ exports.adminApplyExamAnswerKeyCorrection = onCall({ region: REGION }, async (re
     };
   });
   return result;
+});
+
+// Admin-only retrieval of the full audit trail for one submitted attempt.
+exports.adminGetExamAttemptAudit = onCall({ region: REGION }, async (request) => {
+  requireAdmin(request);
+  const attemptId = String(request.data?.attemptId || '').trim();
+  if (!attemptId) throw new HttpsError('invalid-argument', 'Attempt ID is required.');
+  const attemptSnap = await db.doc('examAttempts/' + attemptId).get();
+  if (!attemptSnap.exists) throw new HttpsError('not-found', 'Submitted examination attempt not found.');
+  const attempt = attemptSnap.data();
+
+  const [individualSnap, answerKeySnap] = await Promise.all([
+    db.collection('examRegradeAuditLogs').where('attemptId', '==', attemptId).get(),
+    db.collection('examAnswerKeyAuditLogs').where('examId', '==', attempt.examId).get()
+  ]);
+
+  const events = individualSnap.docs.map((doc) => {
+    const audit = doc.data();
+    return {
+      auditId: doc.id,
+      type: 'individual',
+      reason: audit.reason || '',
+      actorEmail: audit.actorEmail || '',
+      actorUid: audit.actorUid || '',
+      timestampMillis: audit.regradedAt?.toMillis?.() || 0,
+      before: audit.before || {},
+      after: audit.after || {},
+      changes: audit.changes || []
+    };
+  });
+
+  answerKeySnap.docs.forEach((doc) => {
+    const audit = doc.data();
+    const attemptResult = (audit.affectedAttemptResults || []).find((item) => item.attemptId === attemptId);
+    if (!attemptResult) return;
+    events.push({
+      auditId: doc.id,
+      type: 'answer-key-correction',
+      reason: audit.reason || '',
+      actorEmail: audit.actorEmail || '',
+      actorUid: audit.actorUid || '',
+      timestampMillis: audit.correctedAt?.toMillis?.() || 0,
+      before: { score: attemptResult.previousScore, percentage: attemptResult.previousPercentage },
+      after: { score: attemptResult.revisedScore, percentage: attemptResult.revisedPercentage },
+      correctedQuestions: (audit.corrections || []).map((item) => ({
+        questionNumber: item.questionNumber,
+        questionType: item.questionType,
+        before: item.before,
+        after: item.after
+      }))
+    });
+  });
+
+  events.sort((a, b) => b.timestampMillis - a.timestampMillis);
+  return { attemptId, events };
 });
 
