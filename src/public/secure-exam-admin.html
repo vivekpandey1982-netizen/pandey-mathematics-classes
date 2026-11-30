@@ -187,6 +187,11 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
 .answer-key-reason textarea{display:block;width:100%;box-sizing:border-box;min-height:72px;margin-top:5px;padding:9px;border:1px solid var(--border);border-radius:7px;resize:vertical}
 .answer-key-dialog-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
 .answer-key-dialog-message{margin:0;min-height:18px;color:#334155;font-size:13px;line-height:1.5}
+.answer-key-rule-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:9px}
+.answer-key-rule-line{display:grid;grid-template-columns:minmax(0,1fr) 88px;align-items:center;gap:8px;padding:5px 7px;border:1px solid #e2e8f0;border-radius:6px;font-size:12px}
+.answer-key-rule-line input{width:100%;min-width:0;box-sizing:border-box;min-height:32px;padding:5px;border:1px solid var(--border);border-radius:6px}
+@media(max-width:600px){.answer-key-rule-grid{grid-template-columns:1fr}}
+
 @media(max-width:600px){.answer-key-dialog-inner{padding:14px}.answer-key-field{grid-template-columns:1fr}}
 
 </style>
@@ -912,7 +917,9 @@ function appendAnswerKeyCorrectionQuestion(host, question, index) {
         select.value = String(question.correctIndex ?? 0);
         label.appendChild(select); field.appendChild(label); row.appendChild(field);
     } else if (type === "multiple") {
-        const label = document.createElement("p"); label.className = "resource-meta"; label.textContent = "Correct options (select at least two). Existing 16-combination marking rules will be preserved."; row.appendChild(label);
+        const label = document.createElement("p"); label.className = "resource-meta";
+        label.textContent = "Correct options (select at least two). The existing 16-combination marking table is preserved unless you edit it below.";
+        row.appendChild(label);
         const choices = document.createElement("div");
         const selected = new Set(question.correctIndices || []);
         (question.options || []).forEach((value, optionIndex) => {
@@ -924,6 +931,37 @@ function appendAnswerKeyCorrectionQuestion(host, question, index) {
             optionLabel.append(checkbox, text); choices.appendChild(optionLabel);
         });
         row.appendChild(choices);
+
+        const marking = question.markingRules || { mode: "custom", allowNegativeScore: false, rules: [] };
+        const maxLabel = document.createElement("label"); maxLabel.textContent = "Maximum marks";
+        const maxInput = document.createElement("input"); maxInput.type = "number"; maxInput.step = "any";
+        maxInput.dataset.answerKeyMaxMarks = String(index); maxInput.value = String(question.maxMarks ?? 4);
+        maxLabel.appendChild(maxInput); row.appendChild(maxLabel);
+
+        const negativeLabel = document.createElement("label");
+        const negativeInput = document.createElement("input"); negativeInput.type = "checkbox";
+        negativeInput.dataset.answerKeyAllowNegative = String(index); negativeInput.checked = Boolean(marking.allowNegativeScore);
+        const negativeText = document.createElement("span"); negativeText.textContent = "Allow negative marks for this question";
+        negativeLabel.append(negativeInput, negativeText); row.appendChild(negativeLabel);
+
+        const rulesByMask = new Map((marking.rules || []).map(rule => [
+            (rule.selectedIndices || []).reduce((mask, optionIndex) => mask | (1 << optionIndex), 0),
+            Number(rule.marks)
+        ]));
+        const grid = document.createElement("div"); grid.className = "answer-key-rule-grid";
+        for (let mask = 0; mask < 16; mask += 1) {
+            const selectedIndices = [0,1,2,3].filter(optionIndex => mask & (1 << optionIndex));
+            const ruleLine = document.createElement("label"); ruleLine.className = "answer-key-rule-line";
+            const combo = selectedIndices.length ? selectedIndices.map(optionIndex => String.fromCharCode(65 + optionIndex)).join(" + ") : "No selection";
+            const comboText = document.createElement("span"); comboText.textContent = combo;
+            const markInput = document.createElement("input"); markInput.type = "number"; markInput.step = "any";
+            markInput.dataset.answerKeyRule = String(index); markInput.dataset.ruleMask = String(mask);
+            markInput.value = String(rulesByMask.has(mask) ? rulesByMask.get(mask) : 0);
+            ruleLine.append(comboText, markInput); grid.appendChild(ruleLine);
+        }
+        const rulesHeading = document.createElement("p"); rulesHeading.className = "resource-meta";
+        rulesHeading.textContent = "Marks for each possible selection combination:";
+        row.append(rulesHeading, grid);
     } else if (type === "numerical") {
         const field = document.createElement("div"); field.className = "answer-key-field";
         const answerLabel = document.createElement("label"); answerLabel.textContent = "Correct numerical answer";
@@ -936,7 +974,6 @@ function appendAnswerKeyCorrectionQuestion(host, question, index) {
     }
     host.appendChild(row);
 }
-
 async function openAnswerKeyCorrection(exam, button) {
     if (!(await requireAdminSession(dashboardMessage, $("examAttemptList")))) return;
     if (button) button.disabled = true;
@@ -971,10 +1008,38 @@ function collectAnswerKeyCorrections() {
             const next = Number(input?.value);
             if (Number.isInteger(next) && next !== Number(question.correctIndex)) corrections.push({ questionIndex: index, correctIndex: next });
         } else if (type === "multiple") {
+            const correction = { questionIndex: index };
             const inputs = [...$("answerKeyQuestionList").querySelectorAll('[data-answer-key-multiple="' + index + '"]')];
             const next = inputs.filter(input => input.checked).map(input => Number(input.dataset.optionIndex)).sort((a,b)=>a-b);
             const previous = [...(question.correctIndices || [])].sort((a,b)=>a-b);
-            if (JSON.stringify(next) !== JSON.stringify(previous)) corrections.push({ questionIndex: index, correctIndices: next });
+            if (JSON.stringify(next) !== JSON.stringify(previous)) correction.correctIndices = next;
+
+            const maxInput = $("answerKeyQuestionList").querySelector('[data-answer-key-max-marks="' + index + '"]');
+            const nextMax = Number(maxInput?.value);
+            if (Number.isFinite(nextMax) && nextMax !== Number(question.maxMarks)) correction.maxMarks = nextMax;
+
+            const marking = question.markingRules || { mode: "custom", allowNegativeScore: false, rules: [] };
+            const allowNegativeInput = $("answerKeyQuestionList").querySelector('[data-answer-key-allow-negative="' + index + '"]');
+            const allowNegativeScore = Boolean(allowNegativeInput?.checked);
+            const ruleInputs = [...$("answerKeyQuestionList").querySelectorAll('[data-answer-key-rule="' + index + '"]')];
+            const rules = ruleInputs.map(input => {
+                const mask = Number(input.dataset.ruleMask);
+                return { selectedIndices: [0,1,2,3].filter(optionIndex => mask & (1 << optionIndex)), marks: Number(input.value) };
+            });
+            const oldRules = Array.from({length:16},(_,mask) => {
+                const old = (marking.rules || []).find(rule => (rule.selectedIndices || []).reduce((value, optionIndex) => value | (1 << optionIndex),0) === mask);
+                return { selectedIndices:[0,1,2,3].filter(optionIndex => mask & (1 << optionIndex)), marks:Number(old?.marks ?? 0) };
+            });
+            const rulesChanged = rules.length !== 16 || rules.some((rule,ruleIndex) => !Number.isFinite(rule.marks) || rule.marks !== oldRules[ruleIndex].marks);
+            const negativeChanged = allowNegativeScore !== Boolean(marking.allowNegativeScore);
+            if (rulesChanged || negativeChanged) {
+                correction.markingRules = {
+                    mode: marking.mode || "custom",
+                    allowNegativeScore,
+                    rules
+                };
+            }
+            if (Object.keys(correction).length > 1) corrections.push(correction);
         } else if (type === "numerical") {
             const answer = $("answerKeyQuestionList").querySelector('[data-answer-key-numerical-answer="' + index + '"]')?.value.trim() ?? "";
             const tolerance = $("answerKeyQuestionList").querySelector('[data-answer-key-numerical-tolerance="' + index + '"]')?.value.trim() ?? "";
