@@ -1346,11 +1346,17 @@ async function loadSecureExamAttempts() {
             const heading = document.createElement("strong"); heading.textContent = `${attempt.studentName || "Student"} — ${attempt.examTitle || "Exam"}`;
             const detail = document.createElement("p"); detail.className = "resource-meta";
             detail.textContent = `Class ${attempt.studentClass} · Score ${attempt.score}/${attempt.maxScore} (${attempt.percentage}%) · Correct ${attempt.correctCount}, Incorrect ${attempt.incorrectCount}, Unattempted ${attempt.unattemptedCount} · ${attempt.submittedAt?.toDate ? attempt.submittedAt.toDate().toLocaleString() : "Date unavailable"}`;
+            const screenLeaveCount = Math.max(0, Number(attempt.tabSwitchCount) || 0);
+            const reviewFlag = attempt.tabSwitchReviewFlag === true || screenLeaveCount >= 3;
+            const activity = document.createElement("p"); activity.className = "resource-meta";
+            activity.textContent = `Exam screen left: ${screenLeaveCount} time(s)${reviewFlag ? " · Flagged for Admin review" : ""}`;
+            if (reviewFlag) activity.style.color = "#b42318";
             if (Number(attempt.regradeCount) > 0) {
                 const audit = document.createElement("p"); audit.className = "resource-meta";
                 audit.textContent = `Re-evaluated ${attempt.regradeCount} time(s) · Latest update: ${attempt.lastRegradedAt?.toDate ? attempt.lastRegradedAt.toDate().toLocaleString() : "Date unavailable"}`;
                 card.append(heading,detail,audit);
             } else card.append(heading,detail);
+            card.appendChild(activity);
             const regrade = document.createElement("button"); regrade.type = "button"; regrade.className = "secondary-button";
             regrade.textContent = "Re-evaluate attempt";
             regrade.addEventListener("click", () => openRegradeDialog(attempt));
