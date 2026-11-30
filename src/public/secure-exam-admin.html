@@ -215,7 +215,7 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
             minmax(120px,1fr)
             minmax(100px,auto)
             minmax(18px,auto)
-            minmax(0,8vh)
+            minmax(76px,16vh)
             58px;
         grid-template-areas:
             "title"
@@ -278,10 +278,23 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
     }
     #answerKeyCorrectionPreviewDetails{
         grid-area:details;
-        min-height:0;
-        max-height:8vh;
+        min-height:76px;
+        max-height:16vh;
         overflow-y:auto;
         overscroll-behavior:contain;
+        padding:6px 10px;
+        border:1px solid #dbe4f0;
+        border-radius:7px;
+        background:#f8fafc;
+        font-size:13px;
+        line-height:1.4;
+    }
+    #answerKeyCorrectionPreviewDetails p{
+        margin:4px 0;
+        white-space:pre-wrap;
+        overflow-wrap:anywhere;
+        font-size:13px;
+        line-height:1.4;
     }
     .answer-key-dialog-actions{
         grid-area:actions;
@@ -1254,7 +1267,7 @@ $("previewAnswerKeyCorrection").addEventListener("click", async () => {
             const heading = document.createElement("strong"); heading.textContent = "Previewed score changes";
             const lines = document.createElement("p"); lines.style.whiteSpace = "pre-wrap";
             lines.textContent = scoreChanges.slice(0, 30).map(item =>
-                item.studentName + " · Class " + item.studentClass + " · " + item.previousScore + " → " + item.revisedScore
+                item.studentName + " · Class " + item.studentClass + " · Previous: " + item.previousScore + " → Revised: " + item.revisedScore
             ).join(String.fromCharCode(10)) + (data.scoreChangedCount > 30 ? String.fromCharCode(10) + "Showing first 30 of " + data.scoreChangedCount + " changed scores." : "");
             detailHost.append(heading, lines);
         } else {
