@@ -582,6 +582,16 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
   </div>
 </dialog>
 
+
+<dialog id="attemptAuditDialog" class="regrade-dialog" aria-labelledby="attemptAuditTitle">
+  <div class="regrade-dialog-inner">
+    <h2 id="attemptAuditTitle">Re-evaluation audit history</h2>
+    <p id="attemptAuditSummary" class="hint"></p>
+    <div id="attemptAuditContent" class="regrade-question-list"></div>
+    <div class="regrade-dialog-actions"><button type="button" class="secondary-button" id="closeAttemptAudit">Close</button></div>
+  </div>
+</dialog>
+
 <script type="module">
 import { app, auth, db, functions } from "./js/firebase-client.js";
 import { browserSessionPersistence, setPersistence, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
@@ -606,6 +616,7 @@ const adminGetExamCallable = httpsCallable(functions, "adminGetExam");
 const adminRegradeExamAttemptCallable = httpsCallable(functions, "adminRegradeExamAttempt");
 const adminPreviewExamAnswerKeyCorrectionCallable = httpsCallable(functions, "adminPreviewExamAnswerKeyCorrection");
 const adminApplyExamAnswerKeyCorrectionCallable = httpsCallable(functions, "adminApplyExamAnswerKeyCorrection");
+const adminGetExamAttemptAuditCallable = httpsCallable(functions, "adminGetExamAttemptAudit");
 const $ = (id) => document.getElementById(id);
 
 // Keep administrator authentication isolated to this browser tab. Student sign-in
@@ -1036,6 +1047,62 @@ $("applyAnswerKeyCorrection").addEventListener("click", async () => {
     }
 });
 
+
+function answerKeyAuditValue(value, type) {
+    if (type === "single") return "Correct option: " + (Number.isInteger(value?.correctIndex) ? String.fromCharCode(65 + value.correctIndex) : "—");
+    if (type === "multiple") return "Correct options: " + ((value?.correctIndices || []).map(index => String.fromCharCode(65 + index)).join(", ") || "—");
+    return "Correct answer: " + (value?.correctAnswer ?? "—") + " · Tolerance: ±" + (value?.tolerance ?? "—");
+}
+
+async function openAttemptAudit(attempt) {
+    const dialog = $("attemptAuditDialog"), host = $("attemptAuditContent");
+    host.replaceChildren();
+    $("attemptAuditSummary").textContent = (attempt.studentName || "Student") + " · " + (attempt.examTitle || "Examination") + " · Current score " + (attempt.score ?? 0) + "/" + (attempt.maxScore ?? 0);
+    const loading = document.createElement("p"); loading.textContent = "Loading audit history…"; host.appendChild(loading);
+    if (!dialog.open) dialog.showModal();
+    try {
+        const response = await adminGetExamAttemptAuditCallable({ attemptId: attempt.id });
+        const events = response.data?.events || [];
+        host.replaceChildren();
+        if (!events.length) {
+            const empty = document.createElement("p"); empty.textContent = "No re-evaluation history is recorded for this attempt."; host.appendChild(empty); return;
+        }
+        events.forEach(entry => {
+            const card = document.createElement("section"); card.className = "regrade-question";
+            const heading = document.createElement("strong");
+            heading.textContent = entry.type === "answer-key-correction" ? "Exam-wide answer-key correction" : "Individual student re-evaluation";
+            const date = document.createElement("p"); date.className = "resource-meta";
+            date.textContent = entry.timestampMillis ? new Date(entry.timestampMillis).toLocaleString() : "Date unavailable";
+            const reason = document.createElement("p"); reason.textContent = "Reason: " + (entry.reason || "Not recorded");
+            const score = document.createElement("p");
+            score.textContent = "Score: " + (entry.before?.score ?? "—") + " (" + (entry.before?.percentage ?? "—") + "%) → " + (entry.after?.score ?? "—") + " (" + (entry.after?.percentage ?? "—") + "%)";
+            card.append(heading,date,reason,score);
+            if (entry.type === "individual") {
+                (entry.changes || []).forEach(change => {
+                    const line = document.createElement("p"); line.className = "resource-meta";
+                    line.textContent = "Question " + change.questionNumber + ": " + change.previousStatus + " · " + change.previousMarks + " marks → " + change.newStatus + " · " + change.newMarks + " marks";
+                    card.appendChild(line);
+                });
+            } else {
+                (entry.correctedQuestions || []).forEach(change => {
+                    const line = document.createElement("p"); line.className = "resource-meta";
+                    line.textContent = "Question " + change.questionNumber + ": " +
+                        answerKeyAuditValue(change.before, change.questionType) + " → " +
+                        answerKeyAuditValue(change.after, change.questionType);
+                    card.appendChild(line);
+                });
+            }
+            const auditId = document.createElement("p"); auditId.className = "resource-meta"; auditId.textContent = "Audit record: " + entry.auditId;
+            card.appendChild(auditId); host.appendChild(card);
+        });
+    } catch (error) {
+        console.error("Load attempt audit history failed:", error);
+        host.replaceChildren();
+        const failure = document.createElement("p"); failure.textContent = error?.message || "Could not load audit history."; host.appendChild(failure);
+    }
+}
+$("closeAttemptAudit").addEventListener("click", () => $("attemptAuditDialog").close());
+
 function regradeAnswerText(question) {
     const type = question.questionType || "single";
     if (type === "multiple") {
@@ -1127,7 +1194,8 @@ async function loadSecureExamAttempts() {
             const regrade = document.createElement("button"); regrade.type = "button"; regrade.className = "secondary-button";
             regrade.textContent = "Re-evaluate attempt";
             regrade.addEventListener("click", () => openRegradeDialog(attempt));
-            card.appendChild(regrade);
+            const auditButton = document.createElement("button"); auditButton.type = "button"; auditButton.className = "secondary-button"; auditButton.textContent = "View re-evaluation history"; auditButton.addEventListener("click", () => openAttemptAudit(attempt));
+            card.append(regrade, auditButton);
             list.appendChild(card);
         });
     } catch (error) { console.error(error); list.textContent = "Could not load secure exam reports."; }
