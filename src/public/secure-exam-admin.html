@@ -835,6 +835,7 @@ let savedExamId = null;
 let regradingAttempt = null;
 let answerKeyCorrectionExam = null;
 let answerKeyCorrectionPreview = null;
+let answerKeyCorrectionEditRevision = 0;
 
 function updateOverview() {
     $("statTotalStudents").textContent = studentsCache.length;
@@ -1148,6 +1149,7 @@ async function openAnswerKeyCorrection(exam, button) {
         const response = await adminGetExamCallable({ examId: exam.id });
         answerKeyCorrectionExam = { id: exam.id, data: response.data.exam };
         answerKeyCorrectionPreview = null;
+        answerKeyCorrectionEditRevision += 1;
         $("answerKeyExamSummary").textContent = (exam.title || "Examination") + " · Class " + exam.targetClass + " · " + (exam.totalQuestions || 0) + " questions";
         $("answerKeyCorrectionReason").value = "";
         $("answerKeyCorrectionMessage").textContent = "";
@@ -1219,21 +1221,61 @@ function collectAnswerKeyCorrections() {
     return corrections;
 }
 
+function invalidateAnswerKeyCorrectionPreview() {
+    if (!answerKeyCorrectionPreview) return;
+    answerKeyCorrectionPreview = null;
+    $("applyAnswerKeyCorrection").hidden = true;
+    $("applyAnswerKeyCorrection").disabled = false;
+    $("answerKeyCorrectionPreviewDetails").replaceChildren();
+    $("answerKeyCorrectionMessage").textContent =
+        "The answer key or reason changed after preview. Preview impact again before applying.";
+}
+
+function noteAnswerKeyCorrectionEdit() {
+    answerKeyCorrectionEditRevision += 1;
+    invalidateAnswerKeyCorrectionPreview();
+}
+
+$("answerKeyCorrectionReason").addEventListener("input", noteAnswerKeyCorrectionEdit);
+$("answerKeyQuestionList").addEventListener("input", noteAnswerKeyCorrectionEdit);
+$("answerKeyQuestionList").addEventListener("change", noteAnswerKeyCorrectionEdit);
+
 $("closeAnswerKeyCorrection").addEventListener("click", () => $("answerKeyCorrectionDialog").close());
-$("answerKeyCorrectionDialog").addEventListener("close", () => { answerKeyCorrectionExam = null; answerKeyCorrectionPreview = null; });
+$("answerKeyCorrectionDialog").addEventListener("close", () => {
+    answerKeyCorrectionEditRevision += 1;
+    answerKeyCorrectionExam = null;
+    answerKeyCorrectionPreview = null;
+});
 $("previewAnswerKeyCorrection").addEventListener("click", async () => {
     if (!answerKeyCorrectionExam) return;
     const reason = $("answerKeyCorrectionReason").value.trim();
     if (reason.length < 5) { $("answerKeyCorrectionMessage").textContent = "Please enter a reason of at least 5 characters."; return; }
     const corrections = collectAnswerKeyCorrections();
-    if (!corrections.length) { $("answerKeyCorrectionMessage").textContent = "No answer-key changes detected."; $("applyAnswerKeyCorrection").hidden = true; return; }
+    if (!corrections.length) {
+        answerKeyCorrectionPreview = null;
+        $("answerKeyCorrectionMessage").textContent = "No answer-key changes detected.";
+        $("applyAnswerKeyCorrection").hidden = true;
+        $("answerKeyCorrectionPreviewDetails").replaceChildren();
+        return;
+    }
+    const previewRevision = answerKeyCorrectionEditRevision;
     const button = $("previewAnswerKeyCorrection"); button.disabled = true;
+    answerKeyCorrectionPreview = null;
     $("applyAnswerKeyCorrection").hidden = true;
+    $("answerKeyCorrectionPreviewDetails").replaceChildren();
     $("answerKeyCorrectionMessage").textContent = "Calculating the impact. No records will be changed…";
     try {
         const response = await adminPreviewExamAnswerKeyCorrectionCallable({
             examId: answerKeyCorrectionExam.id, reason, corrections
         });
+        if (previewRevision !== answerKeyCorrectionEditRevision) {
+            answerKeyCorrectionPreview = null;
+            $("applyAnswerKeyCorrection").hidden = true;
+            $("answerKeyCorrectionPreviewDetails").replaceChildren();
+            $("answerKeyCorrectionMessage").textContent =
+                "The form changed while the preview was being calculated. Preview impact again before applying.";
+            return;
+        }
         answerKeyCorrectionPreview = {
             examId: answerKeyCorrectionExam.id,
             reason,
@@ -1272,6 +1314,18 @@ $("previewAnswerKeyCorrection").addEventListener("click", async () => {
 $("applyAnswerKeyCorrection").addEventListener("click", async () => {
     if (!answerKeyCorrectionPreview) { $("answerKeyCorrectionMessage").textContent = "Preview the correction again before applying it."; return; }
     const preview = answerKeyCorrectionPreview;
+    const currentReason = $("answerKeyCorrectionReason").value.trim();
+    const currentCorrections = collectAnswerKeyCorrections();
+    const formStillMatchesPreview =
+        preview.examId === answerKeyCorrectionExam?.id &&
+        currentReason === preview.reason &&
+        JSON.stringify(currentCorrections) === JSON.stringify(preview.corrections);
+    if (!formStillMatchesPreview) {
+        invalidateAnswerKeyCorrectionPreview();
+        $("answerKeyCorrectionMessage").textContent =
+            "The current form differs from the last preview. Preview impact again before applying.";
+        return;
+    }
     const changes = preview.corrections.length;
     if (!confirm("Apply " + changes + " answer-key correction(s) and recalculate every submitted attempt for this examination? This changes the private key and student results. The action is audited.")) return;
     const button = $("applyAnswerKeyCorrection"); button.disabled = true;
