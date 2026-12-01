@@ -712,6 +712,18 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
 <section class="panel" id="examReportsPanel" hidden>
     <h2>Secure Examination Reports</h2>
     <p class="hint">Results in this section are graded and saved by the trusted server function.</p>
+    <div class="section-heading">
+        <div>
+            <h3>Student Access Controls</h3>
+            <p class="hint">Hide published examinations individually or select multiple examinations for a bulk action. Hidden examinations and all existing student records are preserved.</p>
+        </div>
+        <button type="button" class="secondary-button" id="refreshSecureExamsButton">Refresh Examinations</button>
+    </div>
+    <div class="quiz-actions">
+        <button type="button" class="secondary-button" id="hideSelectedExamsButton" disabled>Hide Selected from Students</button>
+        <button type="button" class="secondary-button" id="restoreSelectedExamsButton" disabled>Restore Selected for Students</button>
+    </div>
+    <p id="examAvailabilityMessage" class="message" role="status" aria-live="polite"></p>
     <div id="examAdminList">Loading secure examinations...</div>
     <div id="examAttemptList">Loading secure exam attempts...</div>
 </section>
@@ -790,6 +802,7 @@ const adminRegradeExamAttemptCallable = httpsCallable(functions, "adminRegradeEx
 const adminPreviewExamAnswerKeyCorrectionCallable = httpsCallable(functions, "adminPreviewExamAnswerKeyCorrection");
 const adminApplyExamAnswerKeyCorrectionCallable = httpsCallable(functions, "adminApplyExamAnswerKeyCorrection");
 const adminGetExamAttemptAuditCallable = httpsCallable(functions, "adminGetExamAttemptAudit");
+const adminSetExamAvailabilityCallable = httpsCallable(functions, "adminSetExamAvailability");
 const $ = (id) => document.getElementById(id);
 
 // Keep administrator authentication isolated to this browser tab. Student sign-in
@@ -1024,16 +1037,84 @@ async function saveSecureExam(status) {
 $("saveExamDraftButton").addEventListener("click", () => saveSecureExam("draft"));
 $("publishExamButton").addEventListener("click", () => saveSecureExam("published"));
 
+function isExamHiddenByAvailabilityControl(exam) {
+    return exam?.status === "inactive" && exam.studentHidden === true &&
+        exam.studentHiddenPreviousStatus === "published";
+}
+function getSelectedAvailabilityExams() {
+    const list = $("examAdminList");
+    if (!list) return [];
+    const selectedIds = new Set(Array.from(list.querySelectorAll("[data-exam-availability-id]:checked"))
+        .map(input => input.dataset.examAvailabilityId));
+    return secureExamsCache.filter(exam => selectedIds.has(exam.id));
+}
+function syncAvailabilitySelectionControls() {
+    const selected = getSelectedAvailabilityExams();
+    const hideButton = $("hideSelectedExamsButton");
+    const restoreButton = $("restoreSelectedExamsButton");
+    if (hideButton) hideButton.disabled = !selected.length || selected.some(exam => exam.status !== "published");
+    if (restoreButton) restoreButton.disabled = !selected.length || selected.some(exam => !isExamHiddenByAvailabilityControl(exam));
+}
+async function applyExamAvailability(action, examIds, sourceButton = null) {
+    const uniqueIds = [...new Set((examIds || []).filter(id => typeof id === "string" && id))];
+    if (!uniqueIds.length) return;
+    if (!(await requireAdminSession(dashboardMessage, $("examAdminList")))) return;
+    const hiding = action === "hide";
+    const verb = hiding ? "hide" : "restore";
+    const message = $("examAvailabilityMessage");
+    const confirmation = hiding
+        ? `Hide ${uniqueIds.length} examination(s) from students? New attempts will be blocked. Students with an examination already in progress can still resume and submit it. Existing results and history will be preserved.`
+        : `Restore ${uniqueIds.length} examination(s) for student access? Students in their target classes will be able to start new attempts again.`;
+    if (!window.confirm(confirmation)) return;
+    const hideButton = $("hideSelectedExamsButton");
+    const restoreButton = $("restoreSelectedExamsButton");
+    if (hideButton) hideButton.disabled = true;
+    if (restoreButton) restoreButton.disabled = true;
+    if (sourceButton) sourceButton.disabled = true;
+    if (message) message.textContent = `Applying ${verb} action to ${uniqueIds.length} examination(s)…`;
+    try {
+        const response = await adminSetExamAvailabilityCallable({ examIds: uniqueIds, action });
+        const changedCount = Number(response.data?.changedCount) || 0;
+        const auditId = String(response.data?.auditId || "");
+        if (message) {
+            message.textContent = `Successfully ${hiding ? "hidden" : "restored"} ${changedCount} examination(s). Existing student attempts and history were preserved. Audit ID: ${auditId || "not returned"}`;
+        }
+        await loadSecureExams();
+    } catch (error) {
+        console.error("Secure examination availability update failed:", error);
+        if (message) message.textContent = error?.message || "Could not update examination availability. No selected examination was changed.";
+    } finally {
+        if (sourceButton) sourceButton.disabled = false;
+        syncAvailabilitySelectionControls();
+    }
+}
+
 async function loadSecureExams() {
     const list = $("examAdminList"); if (!list) return; list.replaceChildren();
+    if (!(await requireAdminSession(dashboardMessage, list))) return;
     try {
         const snapshot = await getDocs(collection(db, "exams"));
         secureExamsCache = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-        if (!secureExamsCache.length) { list.textContent = "No secure examinations created yet."; return; }
+        if (!secureExamsCache.length) {
+            list.textContent = "No secure examinations created yet.";
+            syncAvailabilitySelectionControls();
+            return;
+        }
         secureExamsCache.sort((a,b) => (b.updatedAt?.toMillis?.() || 0) - (a.updatedAt?.toMillis?.() || 0)).forEach(exam => {
             const card = document.createElement("div"); card.className = "resource-card";
             const heading = document.createElement("strong"); heading.textContent = exam.title || "Untitled exam";
-            const detail = document.createElement("p"); detail.className = "resource-meta"; detail.textContent = `Class ${exam.targetClass} · ${exam.totalQuestions} questions · ${exam.durationMinutes} min · ${exam.status}`;
+            const hiddenByControl = isExamHiddenByAvailabilityControl(exam);
+            const availableToStudents = exam.status === "published";
+            const detail = document.createElement("p"); detail.className = "resource-meta";
+            detail.textContent = `Class ${exam.targetClass} · ${exam.totalQuestions} questions · ${exam.durationMinutes} min · ${exam.status}${hiddenByControl ? " · Hidden from students" : ""}`;
+
+            const selectionLabel = document.createElement("label"); selectionLabel.className = "resource-meta";
+            const selection = document.createElement("input"); selection.type = "checkbox";
+            selection.dataset.examAvailabilityId = exam.id;
+            selection.disabled = !availableToStudents && !hiddenByControl;
+            selection.addEventListener("change", syncAvailabilitySelectionControls);
+            selectionLabel.append(selection, document.createTextNode(" Select for bulk availability action"));
+
             const edit = document.createElement("button"); edit.type = "button"; edit.className = "secondary-button"; edit.textContent = "Load into Creator";
             edit.addEventListener("click", async () => {
                 edit.disabled = true;
@@ -1059,9 +1140,30 @@ async function loadSecureExams() {
                 finally { edit.disabled = false; }
             });
             const correctKey = document.createElement("button"); correctKey.type = "button"; correctKey.className = "secondary-button"; correctKey.textContent = "Correct Answer Key & Regrade All"; correctKey.addEventListener("click", (event) => openAnswerKeyCorrection(exam, event.currentTarget));
-            card.append(heading, detail, edit, correctKey); list.appendChild(card);
+
+            const availabilityButton = document.createElement("button");
+            availabilityButton.type = "button";
+            availabilityButton.className = "secondary-button";
+            if (availableToStudents) {
+                availabilityButton.textContent = "Hide from Students";
+                availabilityButton.addEventListener("click", () => applyExamAvailability("hide", [exam.id], availabilityButton));
+            } else if (hiddenByControl) {
+                availabilityButton.textContent = "Restore for Students";
+                availabilityButton.addEventListener("click", () => applyExamAvailability("restore", [exam.id], availabilityButton));
+            } else {
+                availabilityButton.textContent = "No Student Access";
+                availabilityButton.disabled = true;
+            }
+
+            card.append(heading, detail, selectionLabel, edit, correctKey, availabilityButton);
+            list.appendChild(card);
         });
-    } catch (error) { console.error(error); list.textContent = "Could not load secure exams."; }
+        syncAvailabilitySelectionControls();
+    } catch (error) {
+        console.error(error);
+        list.textContent = "Could not load secure exams.";
+        syncAvailabilitySelectionControls();
+    }
 }
 
 
@@ -1519,6 +1621,16 @@ async function loadSecureExamAttempts() {
         });
     } catch (error) { console.error(error); list.textContent = "Could not load secure exam reports."; }
 }
+
+$("hideSelectedExamsButton").addEventListener("click", () => {
+    const selected = getSelectedAvailabilityExams();
+    applyExamAvailability("hide", selected.map(exam => exam.id), $("hideSelectedExamsButton"));
+});
+$("restoreSelectedExamsButton").addEventListener("click", () => {
+    const selected = getSelectedAvailabilityExams();
+    applyExamAvailability("restore", selected.map(exam => exam.id), $("restoreSelectedExamsButton"));
+});
+$("refreshSecureExamsButton").addEventListener("click", loadSecureExams);
 
 $("cancelRegradeButton").addEventListener("click", () => $("regradeDialog").close());
 $("regradeDialog").addEventListener("close", () => { regradingAttempt = null; });
