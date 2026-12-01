@@ -1,8 +1,9 @@
 # PMC V13.4 Enhancement — Secure CBT Student Availability Controls
 
 **Development branch:** `feature/exam-availability-controls`  
+**Integration target:** `develop`  
 **Base:** V13.4 main commit `f355f72958a6c99acac2bad0e20bfe336b674fb2`  
-**Status:** Implementation on feature branch; preview and full Node test-suite verification pending.
+**Status:** Implementation and automated Cloud Functions tests complete; controlled live-Firebase verification remains pending.
 
 ## Purpose
 
@@ -45,11 +46,14 @@ The new Admin-only callable is `adminSetExamAvailability`.
 - The existing desktop/mobile answer-key correction modal styling is unchanged.
 - No Firestore rules or indexes are changed by this feature.
 
-## Verification recorded during implementation
+## Verification recorded
 
-- GitHub source comparison confirms this branch is based directly on the V13.4 `main` commit and contains only the feature implementation, tests, helper and documentation.
+- GitHub source comparison confirms this branch is based directly on the V13.4 `main` commit.
 - JavaScript syntax parsing passed for `functions/index.js`, the modified backend test file, the new source-contract test file, and the Admin page's module script.
-- A focused mocked-backend check passed individual hide/restore, audit creation, atomic bulk rejection, non-admin rejection and the 200-ID cap.
-- The full `npm test` suite and authenticated Firebase emulator/browser integration have not yet been run in the owner's Windows environment.
-- The new callable has not been deployed to live Firebase. The guarded deployment helper `PMC_DEPLOY_EXAM_AVAILABILITY_FUNCTION.bat` is provided for a later, explicitly approved deployment; it targets only this callable.
-- No Netlify production deployment, merge to `main`, live Firebase deployment, student-record change or exam availability change was performed during implementation.
+- Focused mocked-backend checks passed individual hide/restore, audit creation, atomic bulk rejection, non-admin rejection and the 200-ID cap.
+- GitHub Actions completed `npm ci` and the full `npm test` suite successfully with Node.js 22 for the PR #2 feature code (pull-request run `46559913331`).
+- The GitHub Actions test workflow is now present on both `develop` and the feature branch. It runs the Cloud Functions test suite on non-production branch pushes and PRs targeting `develop`.
+- Netlify Deploy Preview #2 was confirmed successful for the feature branch. The preview uses the production Firebase configuration.
+- The new callable has **not** been deployed to live Firebase. The guarded deployment helper `PMC_DEPLOY_EXAM_AVAILABILITY_FUNCTION.bat` targets only this callable and requires explicit typed confirmation.
+- Authenticated live-Firebase Hide/Restore verification with the owner's designated test student/class remains pending.
+- No production website deployment, merge to `main`, live Firebase deployment, student-record change or exam availability change has been performed for this feature.
