@@ -1,0 +1,9 @@
+/**
+ * Normalise a browser pathname to its page name.
+ * Supports both Netlify's extensionless routes and direct .html URLs.
+ */
+export function normalizePageRoute(pathname) {
+  const trimmedPath = String(pathname || "").replace(/\/+$/, "");
+  const lastSegment = trimmedPath.split("/").pop() || "index";
+  return lastSegment.replace(/\.html$/i, "").toLowerCase();
+}
