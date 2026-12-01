@@ -4,13 +4,14 @@
  * The page itself is never hidden: verification always has visible feedback.
  */
 import { auth, db, functions } from "./firebase-client.js";
+import { normalizePageRoute } from "./route-utils.mjs";
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
 import { doc, getDoc } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
 
 const getActiveExamSession = httpsCallable(functions, "getActiveExamSession");
-const currentPage = location.pathname.split("/").pop() || "index.html";
-const excluded = new Set(["exam-player.html", "student-login.html"]);
+const currentPage = normalizePageRoute(location.pathname);
+const excluded = new Set(["exam-player", "student-login"]);
 let checking = false;
 let requestSequence = 0;
 let overlay = null;
