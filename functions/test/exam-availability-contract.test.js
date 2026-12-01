@@ -41,11 +41,11 @@ test('Student exam discovery and Firestore authorization both require published 
 
 
 test('Availability deployment helper is branch-guarded and deploys only the new callable after explicit confirmation', () => {
-  const deployCommand = deployScript.split(/\\r?\\n/).find(line => line.includes('firebase.cmd deploy'));
+  const deployCommand = deployScript.split(/\r?\n/).find(line => line.includes('firebase.cmd deploy'));
   assert.ok(deployCommand, 'A Firebase deployment command must be present.');
   assert.match(deployCommand, /--only functions:adminSetExamAvailability/);
-  assert.doesNotMatch(deployCommand, /--only\\s+functions(?:\\s|$)/);
-  assert.match(deployScript, /feature\\/exam-availability-controls/);
+  assert.doesNotMatch(deployCommand, /--only\s+functions(?:\s|$)/);
+  assert.ok(deployScript.includes('feature/exam-availability-controls'));
   assert.match(deployScript, /git pull --ff-only origin %BRANCH%/);
   assert.match(deployScript, /npm.cmd test/);
   assert.match(deployScript, /DEPLOY-AVAILABILITY-FUNCTION/);
