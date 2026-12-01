@@ -467,7 +467,7 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
             <div><label for="examPositiveMarks">Marks for correct answer</label><input type="number" id="examPositiveMarks" min="0" max="100" step="0.25" value="4" required></div>
             <div><label for="examNegativeMarks">Negative marks for incorrect answer</label><input type="number" id="examNegativeMarks" min="0" max="100" step="0.25" value="1" required></div>
             <div><label for="examUnattemptedMarks">Marks for unattempted question</label><input type="number" id="examUnattemptedMarks" min="-100" max="100" step="0.25" value="0" required></div>
-            <div><label for="examStatus">Availability</label><select id="examStatus"><option value="draft">Draft</option><option value="scheduled">Scheduled</option><option value="published">Published</option><option value="inactive">Inactive</option></select></div>
+            <div><label for="examStatus">Student availability</label><select id="examStatus"><option value="publish-now">Publish immediately</option><option value="scheduled">Schedule for later</option><option value="inactive">Inactive (not visible)</option></select><p class="hint">Scheduled examinations appear as Upcoming. Students can start only during the configured time window. All times are interpreted in Indian Standard Time (IST).</p></div>
             <div><label for="examStart">Start date and time (optional)</label><input type="datetime-local" id="examStart"></div>
             <div><label for="examEnd">End date and time (optional)</label><input type="datetime-local" id="examEnd"></div>
             <div><label for="examAttemptsAllowed">Attempts allowed per student</label><select id="examAttemptsAllowed"><option value="1">1 attempt</option><option value="2">2 attempts</option><option value="3">3 attempts</option><option value="unlimited">Unlimited</option></select></div>
@@ -536,7 +536,7 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
         <details><summary>View configuration data</summary><pre id="examConfigJson"></pre></details>
         <div class="exam-preview-actions">
             <button type="button" id="saveExamDraftButton">Save Exam as Draft</button>
-            <button type="button" id="publishExamButton">Publish Examination</button>
+            <button type="button" id="publishExamButton">Publish / Schedule Examination</button>
             <button type="button" id="downloadExamConfig">Download Configuration JSON</button>
             <button type="button" class="secondary-button" id="editExamConfig">Back to Edit</button>
         </div>
@@ -895,7 +895,49 @@ $("adminLoginForm").addEventListener("submit", async (event) => {
 
 
 
-// EXAM CREATOR — configuration preview only; no Firestore writes in this stage.
+// EXAM CREATOR — configuration preview and secure Cloud Function persistence.
+// Scheduling fields are explicitly interpreted and displayed in Indian Standard Time.
+function istInputToIso(value) {
+    if (!value) return null;
+    const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(String(value));
+    if (!match) throw new Error("Enter a valid date and time in IST.");
+    const [, year, month, day, hour, minute] = match;
+    const utcMillis = Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute)) - (330 * 60 * 1000);
+    const date = new Date(utcMillis);
+    if (!Number.isFinite(date.getTime())) throw new Error("Enter a valid date and time in IST.");
+    return date.toISOString();
+}
+function dateToIstInput(value) {
+    if (!value) return "";
+    const date = value instanceof Date ? value : new Date(value);
+    if (!Number.isFinite(date.getTime())) return "";
+    const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+    }).formatToParts(date);
+    const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
+}
+function formatIstDateTime(value) {
+    if (!value) return "";
+    const date = value instanceof Date ? value : value?.toDate ? value.toDate() : new Date(value);
+    if (!Number.isFinite(date.getTime())) return "";
+    return new Intl.DateTimeFormat("en-IN", {
+        timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short"
+    }).format(date) + " IST";
+}
+function examAdminAvailabilityLabel(exam) {
+    if (isExamHiddenByAvailabilityControl(exam)) return "Hidden from students";
+    if (exam.status === "draft") return "Draft";
+    if (exam.status !== "published") return "Inactive";
+    const now = Date.now();
+    const start = exam.scheduledStart?.toDate ? exam.scheduledStart.toDate() : exam.scheduledStart ? new Date(exam.scheduledStart) : null;
+    const end = exam.scheduledEnd?.toDate ? exam.scheduledEnd.toDate() : exam.scheduledEnd ? new Date(exam.scheduledEnd) : null;
+    if (start && Number.isFinite(start.getTime()) && now < start.getTime()) return `Scheduled · opens ${formatIstDateTime(start)}`;
+    if (end && Number.isFinite(end.getTime()) && now >= end.getTime()) return `Closed · ended ${formatIstDateTime(end)}`;
+    return end && Number.isFinite(end.getTime()) ? `Available · closes ${formatIstDateTime(end)}` : "Available to students";
+}
+
 let latestExamConfiguration = null;
 const examForm = $("examCreatorForm");
 
@@ -919,8 +961,8 @@ function collectExamConfiguration() {
             unattempted: Number($("examUnattemptedMarks").value)
         },
         availability: $("examStatus").value,
-        scheduledStart: $("examStart").value || null,
-        scheduledEnd: $("examEnd").value || null,
+        scheduledStart: istInputToIso($("examStart").value),
+        scheduledEnd: istInputToIso($("examEnd").value),
         attemptsAllowed: $("examAttemptsAllowed").value === "unlimited" ? "unlimited" : Number($("examAttemptsAllowed").value),
         questionOrder: $("examShuffle").value,
         instructions: $("examInstructions").value.trim()
@@ -1017,25 +1059,56 @@ $("addExamQuestionButton").addEventListener("click", () => {
 
 syncExamQuestionTypeFields();
 
-async function saveSecureExam(status) {
+async function saveSecureExam(action) {
     const config = latestExamConfiguration || collectExamConfiguration();
     const message = $("examCreatorMessage");
     if (examDraftQuestions.length !== config.totalQuestions) { message.textContent = `Add exactly ${config.totalQuestions} questions before saving or publishing. Currently added: ${examDraftQuestions.length}.`; return; }
-    const button = status === "published" ? $("publishExamButton") : $("saveExamDraftButton"); button.disabled = true;
+    const isDraft = action === "draft";
+    const button = isDraft ? $("saveExamDraftButton") : $("publishExamButton");
+    button.disabled = true;
     try {
+        let status = "draft";
+        if (!isDraft) {
+            if (!["publish-now", "scheduled", "inactive"].includes(config.availability)) {
+                throw new Error("Choose Publish immediately, Schedule for later, or Inactive.");
+            }
+            if (config.scheduledStart && config.scheduledEnd && new Date(config.scheduledEnd) <= new Date(config.scheduledStart)) {
+                throw new Error("The closing time must be later than the opening time.");
+            }
+            if (config.availability === "scheduled") {
+                if (!config.scheduledStart) throw new Error("Choose an opening date and time before scheduling this examination.");
+                if (new Date(config.scheduledStart).getTime() <= Date.now()) {
+                    throw new Error("The scheduled opening time must be in the future. Choose Publish immediately for an examination that should open now.");
+                }
+                status = "published";
+            } else if (config.availability === "publish-now") {
+                if (config.scheduledStart && new Date(config.scheduledStart).getTime() > Date.now()) {
+                    throw new Error("The opening time is in the future. Choose Schedule for later.");
+                }
+                if (config.scheduledEnd && new Date(config.scheduledEnd).getTime() <= Date.now()) {
+                    throw new Error("The closing time must be in the future.");
+                }
+                status = "published";
+            } else {
+                status = "inactive";
+            }
+        }
         const payload = { ...config, schemaVersion: 2, examId: savedExamId, status, questions: examDraftQuestions,
-            scheduledStart: config.scheduledStart ? new Date(config.scheduledStart).toISOString() : null,
-            scheduledEnd: config.scheduledEnd ? new Date(config.scheduledEnd).toISOString() : null };
+            scheduledStart: config.scheduledStart || null,
+            scheduledEnd: config.scheduledEnd || null };
         const response = await adminSaveExamCallable(payload);
         savedExamId = response.data.examId;
-        message.textContent = status === "published" ? `Exam published securely. Exam ID: ${savedExamId}` : `Draft saved securely. Exam ID: ${savedExamId}`;
+        if (isDraft) message.textContent = `Draft saved securely. Exam ID: ${savedExamId}`;
+        else if (config.availability === "scheduled") message.textContent = `Examination scheduled. Students will see it as Upcoming until its opening time. Exam ID: ${savedExamId}`;
+        else if (config.availability === "inactive") message.textContent = `Examination saved as inactive and is not visible to students. Exam ID: ${savedExamId}`;
+        else message.textContent = `Examination published and available to students. Exam ID: ${savedExamId}`;
         await loadSecureExams();
     } catch (error) { console.error("Secure exam save error:", error); message.textContent = error?.message || "Could not save the exam. Check admin access and Cloud Functions deployment."; }
     finally { button.disabled = false; }
 }
 
 $("saveExamDraftButton").addEventListener("click", () => saveSecureExam("draft"));
-$("publishExamButton").addEventListener("click", () => saveSecureExam("published"));
+$("publishExamButton").addEventListener("click", () => saveSecureExam("apply"));
 
 function isExamHiddenByAvailabilityControl(exam) {
     return exam?.status === "inactive" && exam.studentHidden === true &&
@@ -1106,7 +1179,7 @@ async function loadSecureExams() {
             const hiddenByControl = isExamHiddenByAvailabilityControl(exam);
             const availableToStudents = exam.status === "published";
             const detail = document.createElement("p"); detail.className = "resource-meta";
-            detail.textContent = `Class ${exam.targetClass} · ${exam.totalQuestions} questions · ${exam.durationMinutes} min · ${exam.status}${hiddenByControl ? " · Hidden from students" : ""}`;
+            detail.textContent = `Class ${exam.targetClass} · ${exam.totalQuestions} questions · ${exam.durationMinutes} min · ${examAdminAvailabilityLabel(exam)}`;
 
             const selectionLabel = document.createElement("label"); selectionLabel.className = "resource-meta";
             const selection = document.createElement("input"); selection.type = "checkbox";
@@ -1115,7 +1188,9 @@ async function loadSecureExams() {
             selection.addEventListener("change", syncAvailabilitySelectionControls);
             selectionLabel.append(selection, document.createTextNode(" Select for bulk availability action"));
 
-            const edit = document.createElement("button"); edit.type = "button"; edit.className = "secondary-button"; edit.textContent = "Load into Creator";
+            const edit = document.createElement("button"); edit.type = "button"; edit.className = "secondary-button"; edit.textContent = hiddenByControl ? "Restore before editing" : "Load into Creator";
+            edit.disabled = hiddenByControl;
+            edit.title = hiddenByControl ? "Restore this examination before changing its schedule or settings." : "";
             edit.addEventListener("click", async () => {
                 edit.disabled = true;
                 try {
@@ -1129,9 +1204,10 @@ async function loadSecureExams() {
                     $("examPositiveMarks").value = fullExam.markingScheme?.correct ?? 4; $("examNegativeMarks").value = Math.abs(Number(fullExam.markingScheme?.incorrect ?? -1));
                     $("examUnattemptedMarks").value = fullExam.markingScheme?.unattempted ?? 0; $("examShuffle").value = fullExam.questionOrder || "fixed"; $("examInstructions").value = fullExam.instructions || "";
                     $("examAttemptsAllowed").value = String(fullExam.attemptsAllowed ?? 1);
-                    $("examStart").value = fullExam.scheduledStart ? new Date(fullExam.scheduledStart).toISOString().slice(0,16) : "";
-                    $("examEnd").value = fullExam.scheduledEnd ? new Date(fullExam.scheduledEnd).toISOString().slice(0,16) : "";
-                    $("examStatus").value = fullExam.status || "draft";
+                    $("examStart").value = dateToIstInput(fullExam.scheduledStart);
+                    $("examEnd").value = dateToIstInput(fullExam.scheduledEnd);
+                    const loadedStart = fullExam.scheduledStart ? new Date(fullExam.scheduledStart).getTime() : 0;
+                    $("examStatus").value = fullExam.status === "inactive" ? "inactive" : loadedStart > Date.now() ? "scheduled" : "publish-now";
                     examDraftQuestions = fullExam.questions || []; renderExamQuestionDrafts();
                     latestExamConfiguration = null;
                     $("examCreatorMessage").textContent = "Exam and private answer key loaded through the admin-only callable. You can edit and save this examination.";
