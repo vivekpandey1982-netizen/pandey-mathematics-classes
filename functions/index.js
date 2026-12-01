@@ -336,6 +336,89 @@ exports.adminGetExam = onCall({ region: REGION }, async (request) => {
   };
 });
 
+// Admin-only, atomic and audited student-availability control for one or more published Secure CBTs.
+// Hiding changes only availability metadata; exam questions, answer keys, sessions and attempts are preserved.
+exports.adminSetExamAvailability = onCall({ region: REGION }, async (request) => {
+  const adminUid = requireAdmin(request);
+  const examIdsInput = request.data?.examIds;
+  const action = String(request.data?.action || '').trim();
+  if (!Array.isArray(examIdsInput) || examIdsInput.length < 1 || examIdsInput.length > 200) {
+    throw new HttpsError('invalid-argument', 'Select between 1 and 200 examinations.');
+  }
+  if (examIdsInput.some((id) => typeof id !== 'string' || !id.trim() || id.trim().length > 128)) {
+    throw new HttpsError('invalid-argument', 'Every examination ID must be a valid string.');
+  }
+  const examIds = examIdsInput.map((id) => id.trim());
+  if (new Set(examIds).size !== examIds.length) {
+    throw new HttpsError('invalid-argument', 'An examination may be selected only once.');
+  }
+  if (!['hide', 'restore'].includes(action)) {
+    throw new HttpsError('invalid-argument', 'Choose either hide or restore.');
+  }
+  const suppliedReason = String(request.data?.reason || '').trim();
+  if (suppliedReason.length > 250) {
+    throw new HttpsError('invalid-argument', 'The reason must not exceed 250 characters.');
+  }
+  const reason = suppliedReason || (action === 'hide'
+    ? 'Hidden from student access by administrator'
+    : 'Restored for student access by administrator');
+  const refs = examIds.map((id) => db.doc(`exams/${id}`));
+  const auditRef = db.collection('examAvailabilityAuditLogs').doc();
+  const now = Timestamp.now();
+
+  return db.runTransaction(async (tx) => {
+    const snapshots = await Promise.all(refs.map((ref) => tx.get(ref)));
+    const changes = snapshots.map((snapshot, index) => {
+      if (!snapshot.exists) {
+        throw new HttpsError('not-found', `Examination ${examIds[index]} was not found. No examinations were changed.`);
+      }
+      const exam = snapshot.data();
+      if (action === 'hide') {
+        if (exam.status !== 'published' || exam.studentHidden === true) {
+          throw new HttpsError('failed-precondition',
+            `"${String(exam.title || examIds[index])}" is not currently available to students. No examinations were changed.`);
+        }
+        return {
+          ref: refs[index], examId: examIds[index], title: String(exam.title || 'Secure Examination'),
+          targetClass: String(exam.targetClass || ''), fromStatus: exam.status, toStatus: 'inactive',
+          update: {
+            status: 'inactive', active: false, studentHidden: true,
+            studentHiddenPreviousStatus: 'published', studentHiddenAt: now, studentHiddenBy: adminUid,
+            studentAvailabilityUpdatedAt: now, studentAvailabilityUpdatedBy: adminUid,
+            updatedAt: now
+          }
+        };
+      }
+
+      if (exam.status !== 'inactive' || exam.studentHidden !== true ||
+          exam.studentHiddenPreviousStatus !== 'published') {
+        throw new HttpsError('failed-precondition',
+          `"${String(exam.title || examIds[index])}" was not hidden by this availability control. No examinations were changed.`);
+      }
+      return {
+        ref: refs[index], examId: examIds[index], title: String(exam.title || 'Secure Examination'),
+        targetClass: String(exam.targetClass || ''), fromStatus: exam.status, toStatus: 'published',
+        update: {
+          status: 'published', active: true, studentHidden: false,
+          studentRestoredAt: now, studentRestoredBy: adminUid,
+          studentAvailabilityUpdatedAt: now, studentAvailabilityUpdatedBy: adminUid,
+          updatedAt: now
+        }
+      };
+    });
+
+    changes.forEach((change) => tx.update(change.ref, change.update));
+    tx.create(auditRef, {
+      action, reason, actorUid: adminUid, actorEmail: request.auth?.token?.email || null,
+      changedAt: now, examCount: changes.length,
+      exams: changes.map(({ examId, title, targetClass, fromStatus, toStatus }) => ({
+        examId, title, targetClass, fromStatus, toStatus
+      }))
+    });
+    return { auditId: auditRef.id, action, changedCount: changes.length };
+  });
+});
+
 // Student resume endpoint: finds the student's existing active session without creating a new attempt.
 exports.getActiveExamSession = onCall({ region: REGION }, async (request) => {
   const uid = requireAuth(request);
