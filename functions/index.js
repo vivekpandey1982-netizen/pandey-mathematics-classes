@@ -352,16 +352,19 @@ exports.adminSetExamAvailability = onCall({ region: REGION }, async (request) =>
   if (new Set(examIds).size !== examIds.length) {
     throw new HttpsError('invalid-argument', 'An examination may be selected only once.');
   }
-  if (!['hide', 'restore'].includes(action)) {
-    throw new HttpsError('invalid-argument', 'Choose either hide or restore.');
+  if (!['hide', 'restore', 'close', 'reopen'].includes(action)) {
+    throw new HttpsError('invalid-argument', 'Choose hide, restore, close or reopen.');
   }
   const suppliedReason = String(request.data?.reason || '').trim();
   if (suppliedReason.length > 250) {
     throw new HttpsError('invalid-argument', 'The reason must not exceed 250 characters.');
   }
-  const reason = suppliedReason || (action === 'hide'
-    ? 'Hidden from student access by administrator'
-    : 'Restored for student access by administrator');
+  const reason = suppliedReason || ({
+    hide: 'Hidden from student access by administrator',
+    restore: 'Restored for student access by administrator',
+    close: 'Closed to new attempts by administrator',
+    reopen: 'Reopened for new attempts by administrator'
+  }[action]);
   const refs = examIds.map((id) => db.doc(`exams/${id}`));
   const auditRef = db.collection('examAvailabilityAuditLogs').doc();
   const now = Timestamp.now();
@@ -387,6 +390,32 @@ exports.adminSetExamAvailability = onCall({ region: REGION }, async (request) =>
             studentAvailabilityUpdatedAt: now, studentAvailabilityUpdatedBy: adminUid,
             updatedAt: now
           }
+        };
+      }
+
+      if (action === 'close') {
+        if (exam.status !== 'published' || exam.studentHidden === true || exam.manuallyClosed === true) {
+          throw new HttpsError('failed-precondition',
+            '"' + String(exam.title || examIds[index]) + '" is not an open published examination. No examinations were changed.');
+        }
+        return {
+          ref: refs[index], examId: examIds[index], title: String(exam.title || 'Secure Examination'),
+          targetClass: String(exam.targetClass || ''), fromStatus: 'published', toStatus: 'closed',
+          update: { manuallyClosed: true, manuallyClosedAt: now, manuallyClosedBy: adminUid,
+            studentAvailabilityUpdatedAt: now, studentAvailabilityUpdatedBy: adminUid, updatedAt: now }
+        };
+      }
+
+      if (action === 'reopen') {
+        if (exam.status !== 'published' || exam.studentHidden === true || exam.manuallyClosed !== true) {
+          throw new HttpsError('failed-precondition',
+            '"' + String(exam.title || examIds[index]) + '" is not a manually closed published examination. No examinations were changed.');
+        }
+        return {
+          ref: refs[index], examId: examIds[index], title: String(exam.title || 'Secure Examination'),
+          targetClass: String(exam.targetClass || ''), fromStatus: 'closed', toStatus: 'published',
+          update: { manuallyClosed: false, manuallyReopenedAt: now, manuallyReopenedBy: adminUid,
+            studentAvailabilityUpdatedAt: now, studentAvailabilityUpdatedBy: adminUid, updatedAt: now }
         };
       }
 
@@ -523,6 +552,7 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
     }
 
     const participation = participationSnap.exists ? participationSnap.data() : { attemptCount: 0, activeSessionId: null };
+    if (exam.manuallyClosed === true) throw new HttpsError('failed-precondition', 'This examination has been closed by the institute.');
     if (exam.scheduledStart && now.toMillis() < exam.scheduledStart.toMillis()) throw new HttpsError('failed-precondition', 'This exam has not started yet.');
     if (exam.scheduledEnd && now.toMillis() >= exam.scheduledEnd.toMillis()) throw new HttpsError('failed-precondition', 'The exam availability window has ended.');
     if (exam.attemptsAllowed !== 'unlimited' && Number(participation.attemptCount || 0) >= Number(exam.attemptsAllowed || 1)) {

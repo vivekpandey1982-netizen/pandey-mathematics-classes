@@ -12,6 +12,7 @@ const adminUi = read('src/public/secure-exam-admin.html');
 const studentUi = read('src/public/secure-exam.html');
 const functions = read('functions/index.js');
 const routeGuard = read('src/public/js/student-active-exam-guard.js');
+const backendSource = read('functions/index.js');
 
 test('Admin distinguishes immediate publication from scheduled publication', () => {
   assert.match(adminUi, /value="publish-now">Publish immediately/);
@@ -69,4 +70,32 @@ test('Student navigation guard excludes extensionless and .html login routes', a
   for (const [pathname, expected] of routes) {
     assert.equal(normalizePageRoute(pathname), expected, pathname);
   }
+});
+
+
+test('Student exam availability refreshes when time passes or a hidden tab regains focus', () => {
+  assert.match(studentUi, /window\.setInterval\(/);
+  assert.match(studentUi, /document\.addEventListener\("visibilitychange"/);
+  assert.match(studentUi, /window\.addEventListener\("focus"/);
+});
+
+test('Student cards show submitted status and link to the latest result', () => {
+  assert.match(studentUi, /Attempt Submitted/);
+  assert.match(studentUi, /View Latest Result/);
+  assert.match(studentUi, /attemptsByExam/);
+  assert.match(studentUi, /formatDateTimeIST/);
+});
+
+test('Manual closure remains visible and blocks new attempts on the server', () => {
+  assert.match(studentUi, /exam\.manuallyClosed === true/);
+  assert.match(backendSource, /exam\.manuallyClosed === true/);
+  assert.match(backendSource, /Choose hide, restore, close or reopen/);
+  assert.match(adminUi, /Close Examination/);
+  assert.match(adminUi, /Reopen Examination/);
+});
+
+test('Exam creator includes a student-style preview which does not persist responses', () => {
+  assert.match(adminUi, /Preview as Student/);
+  assert.match(adminUi, /Student-style preview only/);
+  assert.match(adminUi, /studentExamPreviewDialog/);
 });

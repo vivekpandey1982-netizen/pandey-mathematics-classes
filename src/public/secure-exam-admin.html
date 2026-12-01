@@ -360,6 +360,14 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
         margin:0;
     }
 }
+.student-preview-dialog{width:min(860px,calc(100% - 28px));max-height:90vh;overflow:auto;border:0;border-radius:14px;padding:22px;box-shadow:0 22px 70px rgba(15,23,42,.3)}
+.student-preview-dialog::backdrop{background:rgba(15,23,42,.6)}
+.student-preview-dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--border);padding-bottom:12px;margin-bottom:16px}
+.student-preview-header p{color:var(--muted)}
+.student-preview-question{border:1px solid var(--border);border-radius:10px;padding:16px;margin:12px 0;background:#fff}
+.student-preview-question>p{line-height:1.6;white-space:pre-wrap}
+.student-preview-option{display:flex;align-items:flex-start;gap:9px;margin:9px 0;font-weight:normal}
+.student-preview-option input{width:auto;margin:3px 0 0}
 </style>
 </head>
 <body>
@@ -535,6 +543,7 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
         <div id="examConfigSummary"></div>
         <details><summary>View configuration data</summary><pre id="examConfigJson"></pre></details>
         <div class="exam-preview-actions">
+            <button type="button" id="previewExamAsStudentButton" class="secondary-button">Preview as Student</button>
             <button type="button" id="saveExamDraftButton">Save Exam as Draft</button>
             <button type="button" id="publishExamButton">Publish / Schedule Examination</button>
             <button type="button" id="downloadExamConfig">Download Configuration JSON</button>
@@ -929,6 +938,7 @@ function formatIstDateTime(value) {
 function examAdminAvailabilityLabel(exam) {
     if (isExamHiddenByAvailabilityControl(exam)) return "Hidden from students";
     if (exam.status === "draft") return "Draft";
+    if (exam.manuallyClosed === true) return "Closed · closed by administrator";
     if (exam.status !== "published") return "Inactive";
     const now = Date.now();
     const start = exam.scheduledStart?.toDate ? exam.scheduledStart.toDate() : exam.scheduledStart ? new Date(exam.scheduledStart) : null;
@@ -1013,6 +1023,45 @@ function syncExamQuestionTypeFields() {
 }
 $("examQuestionType").addEventListener("change",syncExamQuestionTypeFields);
 ["examCorrect0","examCorrect1","examCorrect2","examCorrect3","examMultipleMaxMarks","examMultipleMode"].forEach(id=>$(id).addEventListener("change",()=>{if($("examQuestionType").value==="multiple")renderMultipleRulesGrid();}));
+function openStudentStyleExamPreview() {
+    const config = latestExamConfiguration || collectExamConfiguration();
+    if (!examDraftQuestions.length) {
+        $("examCreatorMessage").textContent = "Add at least one question before opening the student preview.";
+        return;
+    }
+    const host = $("studentExamPreviewContent"); host.replaceChildren();
+    const header = document.createElement("div"); header.className = "student-preview-header";
+    const title = document.createElement("h2"); title.textContent = config.title || "Examination Preview";
+    const meta = document.createElement("p"); meta.textContent = "Class " + config.targetClass + " · " + config.subjects.join(", ") + " · " + config.durationMinutes + " minutes · " + examDraftQuestions.length + " questions";
+    const notice = document.createElement("p"); notice.className = "hint"; notice.textContent = "Student-style preview only. Responses are local and will not be saved or submitted.";
+    header.append(title, meta, notice); host.appendChild(header);
+    examDraftQuestions.forEach((question, index) => {
+        const row = document.createElement("article"); row.className = "student-preview-question";
+        const heading = document.createElement("strong"); heading.textContent = "Question " + (index + 1) + " · " + (question.subject || "Mathematics");
+        const prompt = document.createElement("p"); prompt.textContent = question.text || "Question text unavailable.";
+        row.append(heading, prompt);
+        const type = question.questionType || "single";
+        if (type === "numerical") {
+            const label = document.createElement("label"); label.textContent = "Your answer";
+            const input = document.createElement("input"); input.type = "number"; input.step = "any"; input.placeholder = "Enter numerical answer";
+            label.appendChild(input); row.appendChild(label);
+        } else {
+            const choiceType = type === "multiple" ? "checkbox" : "radio";
+            (question.options || []).forEach((optionText, optionIndex) => {
+                const label = document.createElement("label"); label.className = "student-preview-option";
+                const input = document.createElement("input"); input.type = choiceType; input.name = "preview-question-" + index;
+                const text = document.createElement("span"); text.textContent = String.fromCharCode(65 + optionIndex) + ". " + optionText;
+                label.append(input, text); row.appendChild(label);
+            });
+        }
+        host.appendChild(row);
+    });
+    $("studentExamPreviewDialog").showModal();
+    if (window.MathJax?.typesetPromise) window.MathJax.typesetPromise([host]).catch(error => console.error("Preview MathJax error:", error));
+}
+$("previewExamAsStudentButton").addEventListener("click", openStudentStyleExamPreview);
+$("closeStudentExamPreviewButton").addEventListener("click", () => $("studentExamPreviewDialog").close());
+
 function renderExamQuestionDrafts() {
     const list = $("examQuestionDraftList"); list.replaceChildren();
     examDraftQuestions.forEach((q, index) => {
@@ -1132,12 +1181,17 @@ async function applyExamAvailability(action, examIds, sourceButton = null) {
     const uniqueIds = [...new Set((examIds || []).filter(id => typeof id === "string" && id))];
     if (!uniqueIds.length) return;
     if (!(await requireAdminSession(dashboardMessage, $("examAdminList")))) return;
-    const hiding = action === "hide";
-    const verb = hiding ? "hide" : "restore";
     const message = $("examAvailabilityMessage");
-    const confirmation = hiding
-        ? `Hide ${uniqueIds.length} examination(s) from students? New attempts will be blocked. Students with an examination already in progress can still resume and submit it. Existing results and history will be preserved.`
-        : `Restore ${uniqueIds.length} examination(s) for student access? Students in their target classes will be able to start new attempts again.`;
+    const labels = { hide: "hide", restore: "restore", close: "close", reopen: "reopen" };
+    const verb = labels[action];
+    if (!verb) { if (message) message.textContent = "Unsupported examination availability action."; return; }
+    const confirmation = action === "hide"
+        ? "Hide " + uniqueIds.length + " examination(s) from students? New attempts will be blocked. Existing active students can still resume and submit. Results and history will be preserved."
+        : action === "restore"
+            ? "Restore " + uniqueIds.length + " hidden examination(s)? Existing schedules and manual-closed states will be preserved."
+            : action === "close"
+                ? "Close " + uniqueIds.length + " examination(s) to new attempts? Students will continue to see a Closed label. Existing active students can still resume and submit."
+                : "Reopen " + uniqueIds.length + " manually closed examination(s)? Their original schedule will still apply.";
     if (!window.confirm(confirmation)) return;
     const hideButton = $("hideSelectedExamsButton");
     const restoreButton = $("restoreSelectedExamsButton");
@@ -1150,7 +1204,7 @@ async function applyExamAvailability(action, examIds, sourceButton = null) {
         const changedCount = Number(response.data?.changedCount) || 0;
         const auditId = String(response.data?.auditId || "");
         if (message) {
-            message.textContent = `Successfully ${hiding ? "hidden" : "restored"} ${changedCount} examination(s). Existing student attempts and history were preserved. Audit ID: ${auditId || "not returned"}`;
+            message.textContent = "Successfully " + verb + "d " + changedCount + " examination(s). Existing student attempts and history were preserved. Audit ID: " + (auditId || "not returned");
         }
         await loadSecureExams();
     } catch (error) {
@@ -1231,7 +1285,14 @@ async function loadSecureExams() {
                 availabilityButton.disabled = true;
             }
 
-            card.append(heading, detail, selectionLabel, edit, correctKey, availabilityButton);
+            const closeButton = document.createElement("button");
+            closeButton.type = "button";
+            closeButton.className = "secondary-button";
+            closeButton.textContent = exam.manuallyClosed === true ? "Reopen Examination" : "Close Examination";
+            closeButton.disabled = !availableToStudents;
+            closeButton.addEventListener("click", () => applyExamAvailability(exam.manuallyClosed === true ? "reopen" : "close", [exam.id], closeButton));
+
+            card.append(heading, detail, selectionLabel, edit, correctKey, availabilityButton, closeButton);
             list.appendChild(card);
         });
         syncAvailabilitySelectionControls();
@@ -2519,5 +2580,12 @@ $("logoutButton").addEventListener("click", async () => {
     loginMessage.textContent = "You have logged out.";
 });
 </script>
+<dialog id="studentExamPreviewDialog" class="student-preview-dialog">
+    <div class="student-preview-dialog-head">
+        <h2>Student Examination Preview</h2>
+        <button type="button" class="secondary-button" id="closeStudentExamPreviewButton">Close Preview</button>
+    </div>
+    <div id="studentExamPreviewContent"></div>
+</dialog>
 </body>
 </html>
