@@ -8,8 +8,8 @@ on:
       - "functions/**"
       - ".github/workflows/cloud-functions-tests.yml"
   push:
-    branches:
-      - develop
+    branches-ignore:
+      - main
     paths:
       - "functions/**"
       - ".github/workflows/cloud-functions-tests.yml"
