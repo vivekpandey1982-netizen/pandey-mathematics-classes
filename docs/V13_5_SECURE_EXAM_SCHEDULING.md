@@ -74,11 +74,35 @@ Manual browser acceptance remains required: test both login URLs in a regular br
 9. Both `/student-login` and `/student-login.html` bypass the student navigation guard.
 10. Student learning routes remain protected by the active-exam navigation guard.
 
-## Current verification record
+## PR #3 implementation additions — 2 December 2026
 
-- Added backend regression tests for early start, open-window start, late start, and active-session resume after closing.
-- Added source-contract tests for Admin scheduling modes, student availability states, IST formatting, and server-side schedule gates.
-- Added route-normalisation regression tests for extensionless, `.html`, trailing-slash, exam-player, student-portal, and root paths.
-- GitHub Actions Node.js 22 test suite passed on PR #3 commit `94a4e3f6bab167620e76d6b2004bb4ca228e961d`.
-- Netlify Deploy Preview has not yet been confirmed for the current PR head.
-- Manual browser testing is still required for Admin creation, student display, mobile layout, Hide/Restore interaction, and the extensionless login URL before the batch is considered complete.
+### Student examination experience
+- Published examination cards recalculate Upcoming, Available, Closed, and Attempt Submitted states every 15 seconds while visible.
+- Returning to the tab or window focus recalculates the displayed state without a full page reload.
+- A student who has used the configured attempt limit sees Attempt Submitted, a disabled Start action, and a link to the latest result.
+- Submitted-result timestamps use the Indian date/time format and explicitly show IST.
+
+### Admin examination controls
+- Admin can preview the question paper in a student-style dialog before saving/publishing. Preview answers are local only and are not persisted.
+- Admin can manually Close an existing published examination. It remains visible with a Closed label, new attempts are blocked on the server, and existing active sessions retain the existing resume/submit path.
+- Admin can Reopen a manually closed examination. Its original scheduled window remains authoritative.
+- Close/Reopen actions use the existing audited availability callable and retain Hide/Restore as separate controls.
+
+### Student lifecycle policy and controls
+- Existing approved student profiles default to lifecycle status Active when the field is absent.
+- Admin can Deactivate, Reactivate, Archive, View History, and Request Permanent Delete.
+- Deactivation/archive/deletion request require a reason and are audited. A student with an in-progress Secure CBT cannot be deactivated or archived.
+- Inactive/archived/deletion-requested accounts are blocked by student login/page checks, Firestore rules, and student Cloud Function guards.
+- View History presents Secure CBT and practice quiz history.
+- A permanent-deletion request requires typing the exact student email and a second confirmation. This records a request and blocks access; it does not erase Firebase Auth or Firestore records. Actual erasure remains gated on PMC's separately approved academic, personal-data, and financial retention periods.
+- Bulk deactivation is deliberately deferred.
+
+### Test and release gates
+- Backend tests cover student lifecycle actions, reactivation, active-session protection, manual close/reopen, and single-MCQ negative marking.
+- Source-contract tests cover student UI refresh, submitted-attempt status, student-style preview, lifecycle access guards, audit controls, and function deployment scope.
+- Node.js 22 GitHub Actions test suite passed for PR #3 commit `3f47cb5e8c140ca20b9f84683928ed6457acf9fc` before the added negative-marking/reactivation tests in this update.
+- Netlify Deploy Preview #3 is ready at https://deploy-preview-3--pandeymathematicsclasses.netlify.app.
+- The current Netlify build command uses the production Firebase build profile. The preview may therefore point at the live PMC Firebase project; do not use lifecycle or close/reopen controls until the corresponding Cloud Functions and Firestore rules are deployed to a deliberately approved test environment.
+- The new `adminSetStudentLifecycle` callable, the updated `adminSetExamAvailability` close/reopen behaviour, and updated Firestore rules exist in PR #3 source only. No Firebase Functions or Firestore Rules deployment was performed as part of this work.
+- PR #3 remains open against `develop`. No merge, `develop` update, `main` update, or production website deployment was performed.
+- Manual browser acceptance remains required for Admin preview, automatic state refresh, submitted-status/result link, manual close/reopen, lifecycle actions, student-history dialog, mobile layout, and existing Hide/Restore behaviour.

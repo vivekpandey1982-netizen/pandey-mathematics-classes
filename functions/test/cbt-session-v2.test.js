@@ -19,6 +19,7 @@ class MockTimestamp {
 const store = new Map();
 let nextId = 1;
 const serverTimestamp = Object.freeze({ __mockServerTimestamp: true });
+const deleteField = Object.freeze({ __mockDeleteField: true });
 const clone = (value) => value === undefined ? undefined : structuredClone(value);
 
 class MockDocRef {
@@ -63,8 +64,14 @@ const mockDb = {
       if (write.type === 'create' && previous !== undefined) throw new Error(`Document already exists: ${write.ref.path}`);
       if (write.type === 'update' && previous === undefined) throw new Error(`Document missing: ${write.ref.path}`);
       if (write.type === 'set' && write.options.merge) store.set(write.ref.path, { ...(previous || {}), ...write.value });
-      else if (write.type === 'update') store.set(write.ref.path, { ...previous, ...write.value });
-      else store.set(write.ref.path, write.value);
+      else if (write.type === 'update') {
+        const next = { ...(previous || {}) };
+        for (const [key, value] of Object.entries(write.value)) {
+          if (value && value.__mockDeleteField === true) delete next[key];
+          else next[key] = value;
+        }
+        store.set(write.ref.path, next);
+      } else store.set(write.ref.path, write.value);
     }
     return result;
   }
@@ -75,7 +82,7 @@ Module._load = function(request, parent, isMain) {
   if (request === 'firebase-functions/v2/https') return { onCall: (_options, handler) => handler, HttpsError: MockHttpsError };
   if (request === 'firebase-admin/app') return { initializeApp() {} };
   if (request === 'firebase-admin/firestore') {
-    return { getFirestore: () => mockDb, Timestamp: MockTimestamp, FieldValue: { serverTimestamp: () => serverTimestamp } };
+    return { getFirestore: () => mockDb, Timestamp: MockTimestamp, FieldValue: { serverTimestamp: () => serverTimestamp, delete: () => deleteField } };
   }
   return originalLoad.call(this, request, parent, isMain);
 };
@@ -866,4 +873,49 @@ test('Admin manual close blocks new attempts and reopen restores scheduled avail
     examIds: ['manual-close-test'], action: 'reopen'
   }));
   assert.equal(store.get('exams/manual-close-test').manuallyClosed, false);
+});
+
+
+test('A single-correct MCQ incorrect answer receives the configured negative mark', async () => {
+  seedMixedSession();
+  const result = await functions.submitExam({
+    ...auth,
+    data: {
+      sessionId: 'session-phase3',
+      // Display order: multiple-correct, numerical, then single-correct.
+      answers: [-1, -1, 2],
+      responses: [
+        { type: 'multiple', selectedIndices: [0, 2] },
+        { type: 'numerical', value: '2.50' },
+        null
+      ],
+      visited: [true, true, true], marked: [false, false, false], tabSwitchCount: 0
+    }
+  });
+  assert.equal(result.score, 7);
+  assert.equal(result.maxScore, 12);
+  assert.equal(result.correctCount, 2);
+  assert.equal(result.incorrectCount, 1);
+  assert.equal(result.questionSnapshot[2].status, 'incorrect');
+  assert.equal(result.questionSnapshot[2].marksAwarded, -1);
+});
+
+test('Student reactivation restores access and clears a pending deletion request', async () => {
+  store.clear();
+  store.set('students/' + studentUid, {
+    ...student, email: 'student@pmc.test', lifecycleStatus: 'deletion_requested',
+    deletionRequestedAt: MockTimestamp.now(), deletionRequestedBy: admin.uid,
+    deletionRequestReason: 'Verified parent request'
+  });
+  const result = await functions.adminSetStudentLifecycle(adminRequest({
+    studentUid, action: 'reactivate', reason: 'Student rejoined the institute'
+  }));
+  const saved = store.get('students/' + studentUid);
+  assert.equal(result.lifecycleStatus, 'active');
+  assert.equal(saved.lifecycleStatus, 'active');
+  assert.equal('deletionRequestedAt' in saved, false);
+  assert.equal('deletionRequestedBy' in saved, false);
+  assert.equal('deletionRequestReason' in saved, false);
+  const access = await functions.getActiveExamSession(auth);
+  assert.equal(access.active, false);
 });
