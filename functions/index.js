@@ -24,13 +24,17 @@ function requireAdmin(request) {
   if (uid !== ADMIN_UID) throw new HttpsError('permission-denied', 'Administrator access required.');
   return uid;
 }
+function isStudentLifecycleActive(student) {
+  return !student?.lifecycleStatus || student.lifecycleStatus === 'active';
+}
 async function requireApprovedStudent(uid) {
-  const snap = await db.doc(`students/${uid}`).get();
-  if (!snap.exists || snap.data().status !== 'approved') {
-    throw new HttpsError('permission-denied', 'Your student account is not approved.');
+  const snap = await db.doc('students/' + uid).get();
+  if (!snap.exists || snap.data().status !== 'approved' || !isStudentLifecycleActive(snap.data())) {
+    throw new HttpsError('permission-denied', 'Your student account is not active. Please contact the institute.');
   }
   return snap.data();
 }
+
 function asDate(value, fieldName) {
   if (value == null || value === '') return null;
   const d = new Date(value);
@@ -448,6 +452,67 @@ exports.adminSetExamAvailability = onCall({ region: REGION }, async (request) =>
   });
 });
 
+
+// Admin-only, audited student lifecycle management. This never erases academic records.
+exports.adminSetStudentLifecycle = onCall({ region: REGION }, async (request) => {
+  const actorUid = requireAdmin(request);
+  const studentUid = String(request.data?.studentUid || '').trim();
+  const action = String(request.data?.action || '').trim();
+  const reason = String(request.data?.reason || '').trim();
+  const confirmEmail = String(request.data?.confirmEmail || '').trim().toLowerCase();
+  if (!studentUid || studentUid.length > 128) throw new HttpsError('invalid-argument', 'A valid student account is required.');
+  if (!['deactivate', 'reactivate', 'archive', 'request_permanent_delete'].includes(action)) {
+    throw new HttpsError('invalid-argument', 'Choose deactivate, reactivate, archive or request_permanent_delete.');
+  }
+  if (reason.length < 5 || reason.length > 500) throw new HttpsError('invalid-argument', 'Provide a reason between 5 and 500 characters.');
+  const studentRef = db.doc('students/' + studentUid);
+  const auditRef = db.collection('studentLifecycleAuditLogs').doc();
+  const now = Timestamp.now();
+  return db.runTransaction(async tx => {
+    const studentSnap = await tx.get(studentRef);
+    if (!studentSnap.exists) throw new HttpsError('not-found', 'Student profile not found.');
+    const student = studentSnap.data();
+    if (student.status !== 'approved') throw new HttpsError('failed-precondition', 'Only approved student profiles can use lifecycle actions.');
+    const current = student.lifecycleStatus || 'active';
+    if (action === 'deactivate' && current !== 'active') throw new HttpsError('failed-precondition', 'Only an active student can be deactivated.');
+    if (action === 'archive' && current !== 'inactive') throw new HttpsError('failed-precondition', 'Deactivate the student before archiving the profile.');
+    if (action === 'request_permanent_delete') {
+      if (!['inactive', 'archived'].includes(current)) throw new HttpsError('failed-precondition', 'Deactivate or archive the student before requesting permanent deletion.');
+      if (confirmEmail !== String(student.email || '').trim().toLowerCase()) throw new HttpsError('failed-precondition', 'The student email confirmation did not match.');
+    }
+    if (action === 'reactivate' && current === 'active') throw new HttpsError('failed-precondition', 'This student is already active.');
+    if (action !== 'reactivate') {
+      const sessions = await tx.get(db.collection('examSessions').where('studentUid', '==', studentUid));
+      if (sessions.docs.some(doc => doc.data()?.status === 'in_progress')) {
+        throw new HttpsError('failed-precondition', 'This student has an examination in progress. Let the student finish or submit it before changing account access.');
+      }
+    }
+    const nextLifecycle = ({ deactivate: 'inactive', reactivate: 'active', archive: 'archived', request_permanent_delete: 'deletion_requested' })[action];
+    const update = {
+      lifecycleStatus: nextLifecycle, lifecycleUpdatedAt: now, lifecycleUpdatedBy: actorUid,
+      lifecycleReason: reason, updatedAt: FieldValue.serverTimestamp()
+    };
+    if (action === 'request_permanent_delete') {
+      update.deletionRequestedAt = now; update.deletionRequestedBy = actorUid; update.deletionRequestReason = reason;
+    }
+    if (action === 'reactivate') {
+      update.deletionRequestedAt = FieldValue.delete(); update.deletionRequestedBy = FieldValue.delete(); update.deletionRequestReason = FieldValue.delete();
+    }
+    tx.update(studentRef, update);
+    tx.create(auditRef, {
+      action, studentUid, studentName: String(student.name || ''), studentEmail: String(student.email || ''),
+      reason, actorUid, actorEmail: request.auth?.token?.email || null, occurredAt: now
+    });
+    const messages = {
+      deactivate: 'Student deactivated. Login and learning access are blocked; academic history is preserved.',
+      reactivate: 'Student reactivated. Existing academic history is preserved.',
+      archive: 'Student archived. Login is blocked and academic history remains available to Admin.',
+      request_permanent_delete: 'Permanent-deletion request recorded. Access is blocked, but no records have been erased; retention review is required before final deletion.'
+    };
+    return { studentUid, lifecycleStatus: nextLifecycle, auditId: auditRef.id, message: messages[action] };
+  });
+});
+
 // Student resume endpoint: finds the student's existing active session without creating a new attempt.
 exports.getActiveExamSession = onCall({ region: REGION }, async (request) => {
   const uid = requireAuth(request);
@@ -507,7 +572,7 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
       tx.get(examRef), tx.get(db.doc(`students/${uid}`)), tx.get(participationRef),
       tx.get(keyRef), tx.get(lockRef), tx.get(allParticipationQuery)
     ]);
-    if (!examSnap.exists || !studentSnap.exists || studentSnap.data().status !== 'approved') {
+    if (!examSnap.exists || !studentSnap.exists || studentSnap.data().status !== 'approved' || !isStudentLifecycleActive(studentSnap.data())) {
       throw new HttpsError('permission-denied', 'Student or exam is unavailable.');
     }
     const exam = examSnap.data();
