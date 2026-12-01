@@ -11,6 +11,7 @@ const adminUi = read('src/public/secure-exam-admin.html');
 const studentUi = read('src/public/secure-exam.html');
 const functions = read('functions/index.js');
 const rules = read('firestore.rules');
+const deployScript = read('PMC_DEPLOY_EXAM_AVAILABILITY_FUNCTION.bat');
 
 test('Admin interface exposes individual and bulk hide/restore controls', () => {
   assert.match(adminUi, /adminSetExamAvailabilityCallable\s*=\s*httpsCallable\(functions,\s*"adminSetExamAvailability"\)/);
@@ -36,4 +37,16 @@ test('Student exam discovery and Firestore authorization both require published 
   assert.match(studentUi, /where\("status",\s*"==",\s*"published"\)/);
   assert.match(rules, /resource\.data\.status == "published"/);
   assert.match(rules, /resource\.data\.targetClass == studentClass\(\)/);
+});
+
+
+test('Availability deployment helper is branch-guarded and deploys only the new callable after explicit confirmation', () => {
+  const deployCommand = deployScript.split(/\\r?\\n/).find(line => line.includes('firebase.cmd deploy'));
+  assert.ok(deployCommand, 'A Firebase deployment command must be present.');
+  assert.match(deployCommand, /--only functions:adminSetExamAvailability/);
+  assert.doesNotMatch(deployCommand, /--only\\s+functions(?:\\s|$)/);
+  assert.match(deployScript, /feature\\/exam-availability-controls/);
+  assert.match(deployScript, /git pull --ff-only origin %BRANCH%/);
+  assert.match(deployScript, /npm.cmd test/);
+  assert.match(deployScript, /DEPLOY-AVAILABILITY-FUNCTION/);
 });
