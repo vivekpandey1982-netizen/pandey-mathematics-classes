@@ -801,3 +801,69 @@ test('A hidden examination cannot create a new student attempt', async () => {
   assert.equal(store.get('examSessions/session-phase3').status, 'submitted');
   assert.equal([...store.keys()].filter(path => path.startsWith('examSessions/')).length, 1);
 });
+
+
+test('Student lifecycle deactivation, archive and deletion request are audited without erasing history', async () => {
+  store.clear();
+  store.set(`students/${studentUid}`, { ...student, email: 'student@pmc.test' });
+
+  const deactivated = await functions.adminSetStudentLifecycle(adminRequest({
+    studentUid, action: 'deactivate', reason: 'Student left the institute'
+  }));
+  assert.equal(deactivated.lifecycleStatus, 'inactive');
+  assert.equal(store.get(`students/${studentUid}`).status, 'approved');
+  assert.equal(store.get(`students/${studentUid}`).lifecycleStatus, 'inactive');
+  assert.ok(store.has('studentLifecycleAuditLogs/' + deactivated.auditId));
+  await assert.rejects(functions.getActiveExamSession(auth), error => error.code === 'permission-denied');
+
+  const archived = await functions.adminSetStudentLifecycle(adminRequest({
+    studentUid, action: 'archive', reason: 'Course completed and record archived'
+  }));
+  assert.equal(archived.lifecycleStatus, 'archived');
+
+  const deletion = await functions.adminSetStudentLifecycle(adminRequest({
+    studentUid, action: 'request_permanent_delete',
+    reason: 'Verified request received from parent',
+    confirmEmail: 'student@pmc.test'
+  }));
+  assert.equal(deletion.lifecycleStatus, 'deletion_requested');
+  assert.equal(store.get(`students/${studentUid}`).lifecycleStatus, 'deletion_requested');
+  assert.equal(store.get(`students/${studentUid}`).email, 'student@pmc.test');
+  assert.equal([...store.keys()].filter(path => path.startsWith('examAttempts/')).length, 0);
+});
+
+test('Student lifecycle deactivation is blocked while a Secure CBT session is in progress', async () => {
+  seedMixedSession();
+  await assert.rejects(functions.adminSetStudentLifecycle(adminRequest({
+    studentUid, action: 'deactivate', reason: 'Requested account deactivation'
+  })), error => error.code === 'failed-precondition' && /examination in progress/i.test(error.message));
+  assert.equal(store.get(`students/${studentUid}`).lifecycleStatus, undefined);
+  assert.equal(store.get('examSessions/session-phase3').status, 'in_progress');
+});
+
+test('Admin manual close blocks new attempts and reopen restores scheduled availability', async () => {
+  store.clear();
+  store.set(`students/${studentUid}`, student);
+  store.set('exams/manual-close-test', {
+    title: 'Manual Close Test', targetClass: '10', status: 'published',
+    scheduledStart: null, scheduledEnd: null, manuallyClosed: false,
+    attemptsAllowed: 1, durationMinutes: 20, questionOrder: 'fixed',
+    markingScheme: { correct: 4, incorrect: -1, unattempted: 0 },
+    questions: [{ text: '2 + 2?', options: ['1', '2', '3', '4'], subject: 'Mathematics' }]
+  });
+  store.set('examAnswerKeys/manual-close-test', { questions: [{ correctIndex: 3, explanation: 'Four.' }] });
+
+  await functions.adminSetExamAvailability(adminRequest({
+    examIds: ['manual-close-test'], action: 'close'
+  }));
+  assert.equal(store.get('exams/manual-close-test').manuallyClosed, true);
+  await assert.rejects(
+    functions.startExam({ ...auth, data: { examId: 'manual-close-test' } }),
+    error => error.code === 'failed-precondition' && /closed by the institute/i.test(error.message)
+  );
+
+  await functions.adminSetExamAvailability(adminRequest({
+    examIds: ['manual-close-test'], action: 'reopen'
+  }));
+  assert.equal(store.get('exams/manual-close-test').manuallyClosed, false);
+});

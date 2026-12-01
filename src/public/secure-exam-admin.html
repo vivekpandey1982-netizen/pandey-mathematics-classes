@@ -1204,7 +1204,8 @@ async function applyExamAvailability(action, examIds, sourceButton = null) {
         const changedCount = Number(response.data?.changedCount) || 0;
         const auditId = String(response.data?.auditId || "");
         if (message) {
-            message.textContent = "Successfully " + verb + "d " + changedCount + " examination(s). Existing student attempts and history were preserved. Audit ID: " + (auditId || "not returned");
+            const completedVerb = ({ hide: "hidden", restore: "restored", close: "closed", reopen: "reopened" })[action];
+            message.textContent = "Successfully " + completedVerb + " " + changedCount + " examination(s). Existing student attempts and history were preserved. Audit ID: " + (auditId || "not returned");
         }
         await loadSecureExams();
     } catch (error) {
