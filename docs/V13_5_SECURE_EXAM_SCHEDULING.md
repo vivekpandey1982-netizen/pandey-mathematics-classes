@@ -38,6 +38,29 @@ The published exam card shows:
 
 The card state is a convenience for students and uses the device clock for display. The server clock remains authoritative: direct or modified client requests cannot bypass the `startExam` time-window checks.
 
+## Student navigation guard and route compatibility
+
+Netlify serves the student login page through both the extensionless `/student-login` route and the explicit `/student-login.html` file route. The Secure CBT navigation guard must treat these as the same page.
+
+- A shared `normalizePageRoute` helper removes a trailing slash, strips a terminal `.html` suffix case-insensitively, and normalises the page name.
+- The guard excludes the normalised `student-login` and `exam-player` page names. The guard remains active on student learning pages such as `student-portal`, `student-resources`, and `practice-dashboard`.
+- This prevents an already-authenticated browser session from running an active-exam check over the login page solely because the URL is extensionless.
+
+### Route regression coverage
+
+The route normaliser is tested against:
+
+| Path | Normalised page |
+|---|---|
+| `/student-login` | `student-login` |
+| `/student-login.html` | `student-login` |
+| `/student-login/` | `student-login` |
+| `/exam-player.html` | `exam-player` |
+| `/student-portal.html` | `student-portal` |
+| `/` | `index` |
+
+Manual browser acceptance remains required: test both login URLs in a regular browser with an existing authenticated session, and confirm that the student learning pages still perform the active-exam navigation check.
+
 ## Acceptance tests
 
 1. A new attempt is rejected before the scheduled opening time.
@@ -48,10 +71,14 @@ The card state is a convenience for students and uses the device clock for displ
 6. Students see Upcoming, Available, and Closed states with IST labels.
 7. Draft and inactive exams remain absent from student discovery.
 8. Hide/Restore continues to override student visibility without changing the stored schedule.
+9. Both `/student-login` and `/student-login.html` bypass the student navigation guard.
+10. Student learning routes remain protected by the active-exam navigation guard.
 
 ## Current verification record
 
 - Added backend regression tests for early start, open-window start, late start, and active-session resume after closing.
 - Added source-contract tests for Admin scheduling modes, student availability states, IST formatting, and server-side schedule gates.
-- GitHub Actions and the Netlify PR preview are the next verification gates.
-- Manual browser testing is still required for Admin creation, student display, mobile layout, and Hide/Restore interaction before the batch is considered complete.
+- Added route-normalisation regression tests for extensionless, `.html`, trailing-slash, exam-player, student-portal, and root paths.
+- GitHub Actions Node.js 22 test suite passed on PR #3 commit `94a4e3f6bab167620e76d6b2004bb4ca228e961d`.
+- Netlify Deploy Preview has not yet been confirmed for the current PR head.
+- Manual browser testing is still required for Admin creation, student display, mobile layout, Hide/Restore interaction, and the extensionless login URL before the batch is considered complete.
