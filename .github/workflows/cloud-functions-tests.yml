@@ -1,0 +1,41 @@
+name: PMC Cloud Functions Tests
+
+on:
+  pull_request:
+    branches:
+      - develop
+    paths:
+      - "functions/**"
+      - ".github/workflows/cloud-functions-tests.yml"
+  push:
+    branches:
+      - develop
+    paths:
+      - "functions/**"
+      - ".github/workflows/cloud-functions-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  functions-tests:
+    name: Node.js 22 test suite
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: functions
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Run Cloud Functions tests
+        run: npm test
