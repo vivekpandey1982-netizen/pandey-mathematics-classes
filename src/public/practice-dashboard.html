@@ -1074,7 +1074,7 @@ let currentStudentName = "";
 
             // ONLY APPROVED STUDENTS CAN CONTINUE.
 
-            if (student.status !== "approved") {
+            if (student.status !== "approved" || (student.lifecycleStatus && student.lifecycleStatus !== "active")) {
 
                 await signOut(auth);
 

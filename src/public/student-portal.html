@@ -17,6 +17,6 @@ import { doc, getDoc } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-
 
 
 const status=document.getElementById('status'),cards=document.getElementById('portalCards'),logout=document.getElementById('logout');
-onAuthStateChanged(auth,async user=>{if(!user){location.replace('student-login.html');return;}try{const snap=await getDoc(doc(db,'students',user.uid));if(!snap.exists()||snap.data().status!=='approved'){await signOut(auth);location.replace('student-login.html');return;}const data=snap.data();document.getElementById('greeting').textContent='Welcome, '+(data.name||'Student');status.textContent='Choose a learning activity.';cards.hidden=false;logout.hidden=false;}catch(e){console.error(e);status.textContent='Unable to verify your account. Please try again later.';}});
+onAuthStateChanged(auth,async user=>{if(!user){location.replace('student-login.html');return;}try{const snap=await getDoc(doc(db,'students',user.uid));if(!snap.exists()||snap.data().status!=='approved'||(snap.data().lifecycleStatus&&snap.data().lifecycleStatus!=='active')){await signOut(auth);location.replace('student-login.html');return;}const data=snap.data();document.getElementById('greeting').textContent='Welcome, '+(data.name||'Student');status.textContent='Choose a learning activity.';cards.hidden=false;logout.hidden=false;}catch(e){console.error(e);status.textContent='Unable to verify your account. Please try again later.';}});
 logout.addEventListener('click',async()=>{await signOut(auth);location.replace('student-login.html');});
 </script></body></html>
