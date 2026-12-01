@@ -3,11 +3,11 @@ setlocal
 cd /d "%~dp0"
 title PMC V13.3.2 - Functions Only Deployment
 echo ======================================================
-echo PMC V13.3.2 - SIX CLOUD FUNCTIONS ONLY
+echo PMC V13.3.2 - EIGHT CORE CLOUD FUNCTIONS ONLY
 echo Project: pandey-mathematics-classes
 echo Region: asia-south2
 echo ======================================================
-echo This script deploys ONLY the six core CBT functions listed below.
+echo This script deploys ONLY the eight core CBT and lifecycle functions listed below.
 echo The four Admin re-evaluation functions are deployed separately.
 echo It will NOT deploy Hosting, Firestore rules, or indexes.
 echo.
@@ -31,8 +31,8 @@ echo IMPORTANT: If Firebase proposes deleting any existing function, answer NO a
 echo No Hosting, Firestore rules, indexes, Auth users, or Firestore data are included.
 echo.
 pause
-call firebase.cmd deploy --only "functions:adminSaveExam,functions:adminGetExam,functions:getActiveExamSession,functions:startExam,functions:saveExamProgress,functions:submitExam" --project pandey-mathematics-classes --config firebase.production.template.json
+call firebase.cmd deploy --only "functions:adminSaveExam,functions:adminGetExam,functions:adminSetExamAvailability,functions:adminSetStudentLifecycle,functions:getActiveExamSession,functions:startExam,functions:saveExamProgress,functions:submitExam" --project pandey-mathematics-classes --config firebase.production.template.json
 if errorlevel 1 (echo Deployment failed or was incomplete. Save the output for diagnosis.& exit /b 1)
 echo.
-echo Core six-functions deployment command completed. Verify the six named functions in Firebase Console.
+echo Core eight-functions deployment command completed. Verify the six named functions in Firebase Console.
 pause

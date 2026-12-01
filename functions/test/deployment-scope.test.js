@@ -9,6 +9,8 @@ const repositoryRoot = path.resolve(__dirname, '../..');
 const expectedFunctions = [
   'adminSaveExam',
   'adminGetExam',
+  'adminSetExamAvailability',
+  'adminSetStudentLifecycle',
   'getActiveExamSession',
   'startExam',
   'saveExamProgress',

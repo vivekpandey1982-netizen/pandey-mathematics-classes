@@ -33,11 +33,11 @@ echo.
 echo [3/3] Deploying ONLY Cloud Functions to the approved project...
 echo If Firebase proposes deleting any existing function, answer NO and stop.
 echo.
-call firebase.cmd deploy --only "functions:adminSaveExam,functions:adminGetExam,functions:getActiveExamSession,functions:startExam,functions:saveExamProgress,functions:submitExam" --project pandey-mathematics-classes --config firebase.production.template.json
+call firebase.cmd deploy --only "functions:adminSaveExam,functions:adminGetExam,functions:adminSetExamAvailability,functions:adminSetStudentLifecycle,functions:getActiveExamSession,functions:startExam,functions:saveExamProgress,functions:submitExam" --project pandey-mathematics-classes --config firebase.production.template.json
 if errorlevel 1 goto :deploy_failed
 
 echo.
-echo Deployment command completed. Verify all six functions in Firebase Console.
+echo Deployment command completed. Verify all eight functions in Firebase Console.
 echo.
 pause
 exit /b 0

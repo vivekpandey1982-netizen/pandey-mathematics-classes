@@ -13,6 +13,12 @@ const studentUi = read('src/public/secure-exam.html');
 const functions = read('functions/index.js');
 const routeGuard = read('src/public/js/student-active-exam-guard.js');
 const backendSource = read('functions/index.js');
+const lifecycleAdmin = read('src/public/institute-admin.html');
+const studentLogin = read('src/public/student-login.html');
+const studentPortal = read('src/public/student-portal.html');
+const studentResources = read('src/public/student-resources.html');
+const practiceDashboard = read('src/public/practice-dashboard.html');
+const firestoreRules = read('firestore.rules');
 
 test('Admin distinguishes immediate publication from scheduled publication', () => {
   assert.match(adminUi, /value="publish-now">Publish immediately/);
@@ -98,4 +104,32 @@ test('Exam creator includes a student-style preview which does not persist respo
   assert.match(adminUi, /Preview as Student/);
   assert.match(adminUi, /Student-style preview only/);
   assert.match(adminUi, /studentExamPreviewDialog/);
+});
+
+
+test('Student lifecycle operations are Admin-only and audited', () => {
+  assert.match(lifecycleAdmin, /Deactivate/);
+  assert.match(lifecycleAdmin, /Reactivate/);
+  assert.match(lifecycleAdmin, /Archive/);
+  assert.match(lifecycleAdmin, /View History/);
+  assert.match(lifecycleAdmin, /Request Permanent Delete/);
+  assert.match(backendSource, /exports\.adminSetStudentLifecycle/);
+  assert.match(backendSource, /const actorUid = requireAdmin\(request\)/);
+  assert.match(backendSource, /studentLifecycleAuditLogs/);
+});
+
+test('Permanent-deletion request confirms identity and does not erase records', () => {
+  assert.match(lifecycleAdmin, /type the student's complete email address/);
+  assert.match(backendSource, /confirmEmail !== String\(student\.email/);
+  assert.match(backendSource, /no records have been erased/i);
+  assert.doesNotMatch(backendSource, /deleteUser\(/);
+});
+
+test('Inactive and archived students are denied access across student surfaces', () => {
+  assert.match(backendSource, /!isStudentLifecycleActive\(snap\.data\(\)\)/);
+  assert.match(firestoreRules, /lifecycleStatus == "active"/);
+  assert.match(studentLogin, /lifecycleStatus !== "active"/);
+  assert.match(studentPortal, /lifecycleStatus!=='active'/);
+  assert.match(studentResources, /lifecycleStatus !== "active"/);
+  assert.match(practiceDashboard, /lifecycleStatus !== "active"/);
 });
