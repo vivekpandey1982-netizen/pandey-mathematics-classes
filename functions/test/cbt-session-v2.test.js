@@ -571,3 +571,160 @@ test('All four re-evaluation callables reject non-admin callers', async () => {
     await assert.rejects(functions[name](request), error => error.code === 'permission-denied', name);
   }
 });
+
+
+test('Admin can hide and restore a published examination with an audit record for each action', async () => {
+  store.clear();
+  store.set('exams/availability-one', {
+    title: 'Class 11 Availability Test', targetClass: '11', status: 'published', active: true
+  });
+
+  const hidden = await functions.adminSetExamAvailability(adminRequest({
+    examIds: ['availability-one'], action: 'hide'
+  }));
+  assert.equal(hidden.action, 'hide');
+  assert.equal(hidden.changedCount, 1);
+  const hiddenExam = store.get('exams/availability-one');
+  assert.equal(hiddenExam.status, 'inactive');
+  assert.equal(hiddenExam.active, false);
+  assert.equal(hiddenExam.studentHidden, true);
+  assert.equal(hiddenExam.studentHiddenPreviousStatus, 'published');
+  const hideAudit = store.get('examAvailabilityAuditLogs/' + hidden.auditId);
+  assert.equal(hideAudit.action, 'hide');
+  assert.equal(hideAudit.actorUid, admin.uid);
+  assert.equal(hideAudit.examCount, 1);
+  assert.equal(hideAudit.exams[0].examId, 'availability-one');
+  assert.equal(hideAudit.exams[0].fromStatus, 'published');
+  assert.equal(hideAudit.exams[0].toStatus, 'inactive');
+
+  const restored = await functions.adminSetExamAvailability(adminRequest({
+    examIds: ['availability-one'], action: 'restore'
+  }));
+  assert.equal(restored.action, 'restore');
+  assert.equal(restored.changedCount, 1);
+  const restoredExam = store.get('exams/availability-one');
+  assert.equal(restoredExam.status, 'published');
+  assert.equal(restoredExam.active, true);
+  assert.equal(restoredExam.studentHidden, false);
+  assert.equal(restoredExam.studentHiddenPreviousStatus, 'published');
+  const restoreAudit = store.get('examAvailabilityAuditLogs/' + restored.auditId);
+  assert.equal(restoreAudit.action, 'restore');
+  assert.equal(restoreAudit.exams[0].fromStatus, 'inactive');
+  assert.equal(restoreAudit.exams[0].toStatus, 'published');
+});
+
+test('Admin bulk hide and restore applies to all selected examinations', async () => {
+  store.clear();
+  store.set('exams/availability-a', { title: 'Test A', targetClass: '10', status: 'published', active: true });
+  store.set('exams/availability-b', { title: 'Test B', targetClass: '11', status: 'published', active: true });
+
+  const hidden = await functions.adminSetExamAvailability(adminRequest({
+    examIds: ['availability-a', 'availability-b'], action: 'hide'
+  }));
+  assert.equal(hidden.changedCount, 2);
+  assert.equal(store.get('exams/availability-a').studentHidden, true);
+  assert.equal(store.get('exams/availability-b').studentHidden, true);
+  assert.equal(store.get('examAvailabilityAuditLogs/' + hidden.auditId).examCount, 2);
+
+  const restored = await functions.adminSetExamAvailability(adminRequest({
+    examIds: ['availability-a', 'availability-b'], action: 'restore'
+  }));
+  assert.equal(restored.changedCount, 2);
+  assert.equal(store.get('exams/availability-a').status, 'published');
+  assert.equal(store.get('exams/availability-b').status, 'published');
+});
+
+test('Bulk availability change is all-or-nothing when one selected exam is not eligible', async () => {
+  store.clear();
+  store.set('exams/availability-published', {
+    title: 'Published Test', targetClass: '10', status: 'published', active: true
+  });
+  store.set('exams/availability-draft', {
+    title: 'Draft Test', targetClass: '10', status: 'draft', active: false
+  });
+
+  await assert.rejects(
+    functions.adminSetExamAvailability(adminRequest({
+      examIds: ['availability-published', 'availability-draft'], action: 'hide'
+    })),
+    error => error.code === 'failed-precondition'
+  );
+  assert.equal(store.get('exams/availability-published').status, 'published');
+  assert.equal(store.get('exams/availability-published').studentHidden, undefined);
+  assert.equal(store.get('exams/availability-draft').status, 'draft');
+  assert.equal([...store.keys()].some(path => path.startsWith('examAvailabilityAuditLogs/')), false);
+});
+
+test('Availability control rejects invalid, duplicate, oversized and non-admin requests', async () => {
+  store.clear();
+  const studentRequest = { auth: { uid: studentUid }, data: { examIds: ['some-exam'], action: 'hide' } };
+  await assert.rejects(functions.adminSetExamAvailability(studentRequest),
+    error => error.code === 'permission-denied');
+  await assert.rejects(functions.adminSetExamAvailability(adminRequest({ examIds: [], action: 'hide' })),
+    error => error.code === 'invalid-argument');
+  await assert.rejects(functions.adminSetExamAvailability(adminRequest({ examIds: ['same', 'same'], action: 'hide' })),
+    error => error.code === 'invalid-argument');
+  await assert.rejects(functions.adminSetExamAvailability(adminRequest({
+    examIds: Array.from({ length: 201 }, (_, index) => 'exam-' + index), action: 'hide'
+  })), error => error.code === 'invalid-argument');
+  assert.equal([...store.keys()].some(path => path.startsWith('examAvailabilityAuditLogs/')), false);
+});
+
+test('An examination hidden by this control can be restored, but an unrelated inactive exam cannot', async () => {
+  store.clear();
+  store.set('exams/unrelated-inactive', { title: 'Old Draft', status: 'inactive', active: false });
+  await assert.rejects(
+    functions.adminSetExamAvailability(adminRequest({ examIds: ['unrelated-inactive'], action: 'restore' })),
+    error => error.code === 'failed-precondition'
+  );
+  assert.equal(store.get('exams/unrelated-inactive').status, 'inactive');
+});
+
+test('Hiding an examination blocks new starts but allows an already-started student to resume and submit', async () => {
+  seedMixedSession();
+  store.get('exams/exam-phase3').status = 'published';
+
+  await functions.adminSetExamAvailability(adminRequest({
+    examIds: ['exam-phase3'], action: 'hide'
+  }));
+
+  const resumed = await functions.getActiveExamSession(auth);
+  assert.equal(resumed.active, true);
+  assert.equal(resumed.examId, 'exam-phase3');
+  assert.equal(resumed.session.sessionId, 'session-phase3');
+
+  const submitted = await functions.submitExam({
+    ...auth,
+    data: {
+      sessionId: 'session-phase3', answers: [-1, -1, 3],
+      responses: [
+        { type: 'multiple', selectedIndices: [0, 2] },
+        { type: 'numerical', value: '2.51' },
+        null
+      ],
+      visited: [true, true, true], marked: [false, false, false], tabSwitchCount: 1
+    }
+  });
+  assert.equal(submitted.alreadySubmitted, false);
+  assert.equal(store.get('examSessions/session-phase3').status, 'submitted');
+  assert.equal(store.get('examAttempts/' + submitted.attemptId).examId, 'exam-phase3');
+});
+
+test('A hidden examination cannot create a new student attempt', async () => {
+  seedMixedSession();
+  store.get('exams/exam-phase3').status = 'published';
+  store.get('examSessions/session-phase3').status = 'submitted';
+  store.get('examParticipation/exam-phase3_' + studentUid).activeSessionId = null;
+  store.get('activeExamLocks/' + studentUid).activeSessionId = null;
+
+  await functions.adminSetExamAvailability(adminRequest({
+    examIds: ['exam-phase3'], action: 'hide'
+  }));
+
+  await assert.rejects(
+    functions.startExam({ ...auth, data: { examId: 'exam-phase3' } }),
+    error => error.code === 'permission-denied'
+  );
+  assert.equal(store.get('examSessions/session-phase3').status, 'submitted');
+  assert.equal([...store.keys()].filter(path => path.startsWith('examSessions/')).length, 1);
+});
