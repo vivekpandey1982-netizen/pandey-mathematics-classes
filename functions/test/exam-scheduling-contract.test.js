@@ -4,12 +4,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 
 const root = path.resolve(__dirname, '../..');
 const read = relativePath => fs.readFileSync(path.join(root, relativePath), 'utf8');
 const adminUi = read('src/public/secure-exam-admin.html');
 const studentUi = read('src/public/secure-exam.html');
 const functions = read('functions/index.js');
+const routeGuard = read('src/public/js/student-active-exam-guard.js');
 
 test('Admin distinguishes immediate publication from scheduled publication', () => {
   assert.match(adminUi, /value="publish-now">Publish immediately/);
@@ -44,4 +46,27 @@ test('Active session resume is checked before the new-attempt schedule window', 
   const scheduleGateIndex = functions.indexOf('if (exam.scheduledStart && now.toMillis()', startExamIndex);
   assert.ok(startExamIndex >= 0 && resumeBranchIndex > startExamIndex);
   assert.ok(scheduleGateIndex > resumeBranchIndex);
+});
+
+test('Student navigation guard excludes extensionless and .html login routes', async () => {
+  const { normalizePageRoute } = await import(
+    pathToFileURL(path.join(root, 'src/public/js/route-utils.mjs')).href
+  );
+
+  assert.match(routeGuard, /import \{ normalizePageRoute \} from "\.\/route-utils\.mjs";/);
+  assert.match(routeGuard, /const currentPage = normalizePageRoute\(location\.pathname\);/);
+  assert.match(routeGuard, /new Set\(\["exam-player", "student-login"\]\)/);
+
+  const routes = [
+    ['/student-login', 'student-login'],
+    ['/student-login.html', 'student-login'],
+    ['/student-login/', 'student-login'],
+    ['/exam-player.html', 'exam-player'],
+    ['/student-portal.html', 'student-portal'],
+    ['/', 'index']
+  ];
+
+  for (const [pathname, expected] of routes) {
+    assert.equal(normalizePageRoute(pathname), expected, pathname);
+  }
 });
