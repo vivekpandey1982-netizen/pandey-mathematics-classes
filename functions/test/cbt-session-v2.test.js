@@ -334,6 +334,79 @@ test('startExam permits single, multiple and numerical questions in production w
   }
 });
 
+function seedScheduledExam(examId, scheduledStart, scheduledEnd) {
+  store.clear();
+  store.set(`students/${studentUid}`, student);
+  store.set(`exams/${examId}`, {
+    schemaVersion: 2, title: 'Scheduled Window Test', targetClass: '10', durationMinutes: 20,
+    totalQuestions: 1, status: 'published', scheduledStart, scheduledEnd,
+    attemptsAllowed: 1, questionOrder: 'fixed',
+    markingScheme: { correct: 4, incorrect: -1, unattempted: 0 },
+    questions: [{ questionType: 'single', text: '1 + 1?', options: ['1', '2', '3', '4'], subject: 'Maths' }]
+  });
+  store.set(`examAnswerKeys/${examId}`, { questions: [{ correctIndex: 1, explanation: 'Two.' }] });
+}
+
+test('startExam blocks a new attempt before the scheduled opening time', async () => {
+  const examId = 'exam-schedule-before-open';
+  seedScheduledExam(examId,
+    MockTimestamp.fromMillis(Date.now() + 60000),
+    MockTimestamp.fromMillis(Date.now() + 120000));
+  await assert.rejects(
+    functions.startExam({ ...auth, data: { examId } }),
+    error => error.code === 'failed-precondition' && /not started yet/i.test(error.message)
+  );
+  assert.equal([...store.keys()].filter(path => path.startsWith('examSessions/')).length, 0);
+});
+
+test('startExam blocks a new attempt at or after the scheduled closing time', async () => {
+  const examId = 'exam-schedule-after-close';
+  seedScheduledExam(examId,
+    MockTimestamp.fromMillis(Date.now() - 120000),
+    MockTimestamp.fromMillis(Date.now() - 60000));
+  await assert.rejects(
+    functions.startExam({ ...auth, data: { examId } }),
+    error => error.code === 'failed-precondition' && /availability window has ended/i.test(error.message)
+  );
+  assert.equal([...store.keys()].filter(path => path.startsWith('examSessions/')).length, 0);
+});
+
+test('startExam allows a new attempt inside the scheduled opening and closing window', async () => {
+  const examId = 'exam-schedule-open-window';
+  seedScheduledExam(examId,
+    MockTimestamp.fromMillis(Date.now() - 60000),
+    MockTimestamp.fromMillis(Date.now() + 60000));
+  const result = await functions.startExam({ ...auth, data: { examId } });
+  assert.equal(result.resumed, false);
+  assert.equal(result.questions.length, 1);
+  assert.ok(store.has(`examSessions/${result.sessionId}`));
+});
+
+test('an active examination can still be resumed after its scheduled window closes', async () => {
+  const examId = 'exam-schedule-resume-after-close';
+  seedScheduledExam(examId,
+    MockTimestamp.fromMillis(Date.now() - 120000),
+    MockTimestamp.fromMillis(Date.now() - 60000));
+  const sessionId = 'session-scheduled-resume';
+  store.set(`examSessions/${sessionId}`, {
+    examId, examTitle: 'Scheduled Window Test', studentUid, studentName: student.name, studentClass: student.class,
+    status: 'in_progress', schemaVersion: 2, questionCount: 1, questionOrder: [0], questionTypes: ['single'],
+    answers: [-1], responses: [null], visited: [true], marked: [false], currentQuestionIndex: 0,
+    progressRevision: 1, tabSwitchCount: 0,
+    startedAt: MockTimestamp.fromMillis(Date.now() - 120000),
+    deadline: MockTimestamp.fromMillis(Date.now() + 600000),
+    durationMinutes: 20, markingScheme: { correct: 4, incorrect: -1, unattempted: 0 }
+  });
+  store.set(`examParticipation/${examId}_${studentUid}`, { studentUid, activeSessionId: sessionId });
+  store.set(`activeExamLocks/${studentUid}`, { studentUid, examId, activeSessionId: sessionId });
+
+  const result = await functions.startExam({ ...auth, data: { examId } });
+  assert.equal(result.resumed, true);
+  assert.equal(result.sessionId, sessionId);
+  assert.deepEqual(result.answers, [-1]);
+  assert.deepEqual(result.responses, [null]);
+});
+
 test('startExam permits typed-question launch only inside the Firebase Emulator test environment', async () => {
   store.clear();
   store.set(`students/${studentUid}`, student);
