@@ -14,6 +14,8 @@ const instituteAdmin = read('src/public/institute-admin.html');
 const practiceAdmin = read('src/public/practice-admin.html');
 const secureExamAdmin = read('src/public/secure-exam-admin.html');
 const studentPortal = read('src/public/student-portal.html');
+const practiceDashboard = read('src/public/practice-dashboard.html');
+const studentResources = read('src/public/student-resources.html');
 
 test('Admin Portal keeps the three established workspace destinations', () => {
   assert.match(portal, /href="institute-admin\.html"/);
@@ -70,11 +72,39 @@ test('Student Portal retains its three existing learning destinations', () => {
   assert.match(studentPortal, /href="secure-exam\.html"/);
 });
 
+test('Practice Quiz Dashboard is quiz-only and does not depend on resource loading', () => {
+  assert.match(practiceDashboard, /Mathematics Practice Quizzes/);
+  assert.match(practiceDashboard, /loadAvailableQuizzes\(studentClass\)/);
+  assert.match(practiceDashboard, /loadQuizHistory\(\)/);
+  assert.doesNotMatch(practiceDashboard, /My Learning Campus|Common Learning Resources|classCategoryGrid|commonCategoryGrid/);
+  assert.doesNotMatch(practiceDashboard, /loadClassResources|loadCommonResources|displayCategories/);
+  assert.doesNotMatch(practiceDashboard, /collection\(db,\s*["']resources["']\)/);
+
+  const dashboardVisibleAt = practiceDashboard.indexOf('learningArea.hidden = false;');
+  const quizLoadAt = practiceDashboard.indexOf('await Promise.all([\n                loadAvailableQuizzes(studentClass),');
+  assert.ok(dashboardVisibleAt >= 0, 'quiz dashboard should be revealed after account verification');
+  assert.ok(quizLoadAt > dashboardVisibleAt, 'quiz dashboard should be shown before asynchronous quiz/history loading');
+});
+
+test('Immediate quiz results show the student answer and the correct answer', () => {
+  assert.match(practiceDashboard, /Your Answer:/);
+  assert.match(practiceDashboard, /Correct Answer:/);
+});
+
+test('Practice Quiz and Student Resources pages both return to Student Portal', () => {
+  for (const source of [practiceDashboard, studentResources]) {
+    assert.match(source, /href="student-portal\.html"/);
+  }
+});
+
 test('Admin workspace scripts parse and all static element selectors resolve', () => {
   for (const [fileName, source] of [
     ['institute-admin.html', instituteAdmin],
     ['practice-admin.html', practiceAdmin],
-    ['secure-exam-admin.html', secureExamAdmin]
+    ['secure-exam-admin.html', secureExamAdmin],
+    ['practice-dashboard.html', practiceDashboard],
+    ['student-resources.html', studentResources],
+    ['student-portal.html', studentPortal]
   ]) {
     const moduleScripts = [...source.matchAll(/<script type="module">([\s\S]*?)<\/script>/g)];
     assert.equal(moduleScripts.length, 1, fileName + ' should have one module script');
@@ -83,7 +113,9 @@ test('Admin workspace scripts parse and all static element selectors resolve', (
     assert.doesNotThrow(() => new vm.Script(scriptBody, { filename: fileName }), fileName + ' module script syntax');
 
     const ids = new Set([...source.matchAll(/\bid=["']([^"']+)["']/g)].map(match => match[1]));
-    const selectors = [...source.matchAll(/\$\(["']([^"']+)["']\)/g)].map(match => match[1]);
+    const dollarSelectors = [...source.matchAll(/\$\(["']([^"']+)["']\)/g)].map(match => match[1]);
+    const documentSelectors = [...source.matchAll(/document\.getElementById\(["']([^"']+)["']\)/g)].map(match => match[1]);
+    const selectors = [...dollarSelectors, ...documentSelectors];
     const missing = [...new Set(selectors.filter(id => !ids.has(id)))];
     assert.deepEqual(missing, [], fileName + ' should not contain selectors for removed elements');
   }
