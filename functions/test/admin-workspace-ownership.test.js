@@ -79,6 +79,7 @@ test('Practice Quiz Dashboard is quiz-only and does not depend on resource loadi
   assert.doesNotMatch(practiceDashboard, /My Learning Campus|Common Learning Resources|classCategoryGrid|commonCategoryGrid/);
   assert.doesNotMatch(practiceDashboard, /loadClassResources|loadCommonResources|displayCategories/);
   assert.doesNotMatch(practiceDashboard, /collection\(db,\s*["']resources["']\)/);
+  assert.doesNotMatch(practiceDashboard, /Loading your learning campus/);
 
   const dashboardVisibleAt = practiceDashboard.indexOf('learningArea.hidden = false;');
   const quizLoadAt = practiceDashboard.indexOf('await Promise.all([\n                loadAvailableQuizzes(studentClass),');
