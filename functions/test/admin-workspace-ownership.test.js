@@ -76,14 +76,14 @@ test('Admin workspace scripts parse and all static element selectors resolve', (
     ['practice-admin.html', practiceAdmin],
     ['secure-exam-admin.html', secureExamAdmin]
   ]) {
-    const moduleScripts = [...source.matchAll(/<script type="module">([\\s\\S]*?)<\\/script>/g)];
+    const moduleScripts = [...source.matchAll(/<script type="module">([\s\S]*?)<\/script>/g)];
     assert.equal(moduleScripts.length, 1, fileName + ' should have one module script');
 
-    const scriptBody = moduleScripts[0][1].replace(/^\\s*import\\s+.*?;\\s*$/gm, '');
+    const scriptBody = moduleScripts[0][1].replace(/^\s*import\s+.*?;\s*$/gm, '');
     assert.doesNotThrow(() => new vm.Script(scriptBody, { filename: fileName }), fileName + ' module script syntax');
 
-    const ids = new Set([...source.matchAll(/\\bid=["']([^"']+)["']/g)].map(match => match[1]));
-    const selectors = [...source.matchAll(/\\$\\(["']([^"']+)["']\\)/g)].map(match => match[1]);
+    const ids = new Set([...source.matchAll(/\bid=["']([^"']+)["']/g)].map(match => match[1]));
+    const selectors = [...source.matchAll(/\$\(["']([^"']+)["']\)/g)].map(match => match[1]);
     const missing = [...new Set(selectors.filter(id => !ids.has(id)))];
     assert.deepEqual(missing, [], fileName + ' should not contain selectors for removed elements');
   }
