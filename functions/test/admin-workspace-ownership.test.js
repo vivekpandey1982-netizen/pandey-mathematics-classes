@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '../..');
 const read = relativePath => fs.readFileSync(path.join(root, relativePath), 'utf8');
@@ -67,4 +68,23 @@ test('Student Portal retains its three existing learning destinations', () => {
   assert.match(studentPortal, /href="student-resources\.html"/);
   assert.match(studentPortal, /href="practice-dashboard\.html"/);
   assert.match(studentPortal, /href="secure-exam\.html"/);
+});
+
+test('Admin workspace scripts parse and all static element selectors resolve', () => {
+  for (const [fileName, source] of [
+    ['institute-admin.html', instituteAdmin],
+    ['practice-admin.html', practiceAdmin],
+    ['secure-exam-admin.html', secureExamAdmin]
+  ]) {
+    const moduleScripts = [...source.matchAll(/<script type="module">([\\s\\S]*?)<\\/script>/g)];
+    assert.equal(moduleScripts.length, 1, fileName + ' should have one module script');
+
+    const scriptBody = moduleScripts[0][1].replace(/^\\s*import\\s+.*?;\\s*$/gm, '');
+    assert.doesNotThrow(() => new vm.Script(scriptBody, { filename: fileName }), fileName + ' module script syntax');
+
+    const ids = new Set([...source.matchAll(/\\bid=["']([^"']+)["']/g)].map(match => match[1]));
+    const selectors = [...source.matchAll(/\\$\\(["']([^"']+)["']\\)/g)].map(match => match[1]);
+    const missing = [...new Set(selectors.filter(id => !ids.has(id)))];
+    assert.deepEqual(missing, [], fileName + ' should not contain selectors for removed elements');
+  }
 });
