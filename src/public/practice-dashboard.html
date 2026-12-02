@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <title>Student Dashboard | Pandey Mathematics Classes</title>
+    <title>Practice Quizzes | Pandey Mathematics Classes</title>
     <script>window.MathJax = { tex: { inlineMath: [["\\(", "\\)"], ["$", "$"]], displayMath: [["\\[", "\\]"]] }, options: { skipHtmlTags: ["script", "noscript", "style", "textarea", "pre", "code"] } };</script>
     <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
 
@@ -79,6 +79,20 @@
         .logout-button {
             background: white;
             color: var(--navy);
+        }
+
+        .portal-link {
+            display: inline-block;
+            padding: 11px 18px;
+            border-radius: 8px;
+            background: white;
+            color: var(--navy);
+            text-decoration: none;
+            font-weight: bold;
+        }
+
+        .portal-link:hover {
+            opacity: 0.88;
         }
 
         .welcome {
@@ -305,9 +319,10 @@
             <div>
                 <h1>Pandey Mathematics Classes</h1>
                 <p>From Basics to Brilliance</p>
-                <p>Digital Learning Campus</p>
+                <p>Practice Quiz Centre</p>
             </div>
 
+            <a class="portal-link" href="student-portal.html">Student Portal</a>
             <button id="logoutButton" class="logout-button" hidden>
                 Logout
             </button>
@@ -332,28 +347,10 @@
 
     <main id="learningArea" hidden>
 
-        <!-- CLASS RESOURCES -->
-
-        <section class="section">
-
-            <h2>My Learning Campus</h2>
-
-            <p class="section-intro">
-                Explore your learning materials, practise mathematics
-                and strengthen your concepts. Select any available
-                resource to begin learning.
-            </p>
-
-            <div id="classCategoryGrid" class="category-grid"></div>
-
-        </section>
-
-
-
         <!-- QUIZ AREA -->
         <section class="section" id="quizSection">
             <h2>Mathematics Practice Quizzes</h2>
-            <p class="section-intro">Attempt quizzes for your class. You may try a quiz more than once; each attempt is recorded.</p>
+            <p class="section-intro">Choose a quiz for your class, practise at your own pace, and review your score and solutions after submission. Every attempt is recorded in your learning history.</p>
             <div id="availableQuizList"><p class="empty-message">Loading quizzes...</p></div>
             <div id="activeQuizArea" hidden></div>
             <p id="quizMessage" class="section-intro" role="status"></p>
@@ -369,21 +366,6 @@
                     </div>
                 </details>
             </div>
-        </section>
-
-        <!-- COMMON RESOURCES -->
-
-        <section class="section">
-
-            <h2>Common Learning Resources</h2>
-
-            <p class="section-intro">
-                Learning materials and activities shared with students
-                of all classes.
-            </p>
-
-            <div id="commonCategoryGrid" class="category-grid"></div>
-
         </section>
 
     </main>
@@ -402,7 +384,7 @@
 
 <script type="module">
 import "./js/student-active-exam-guard.js";
-import { app, auth, db, functions } from "./js/firebase-client.js";
+import { auth, db } from "./js/firebase-client.js";
 import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
 import { addDoc, collection, doc, getDoc, getDocs, query, serverTimestamp, where } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
 
@@ -440,266 +422,6 @@ import { addDoc, collection, doc, getDoc, getDocs, query, serverTimestamp, where
 
     // Keep these names consistent with the Admin Dashboard.
 
-    const categories = [
-
-        "Class Notes",
-
-        "Practice Worksheets",
-
-        "Tests and Assignments",
-
-        "Previous Year Papers",
-
-        "Video Lectures",
-
-        "Formula and Revision Bank",
-
-        "Olympiad and Advanced Mathematics",
-
-        "Problem Lab",
-
-        "Exam Strategy and Preparation",
-
-        "Mathematics in Real Life",
-
-        "Mathematical History",
-
-        "Interactive Mathematics",
-
-        "Mathematics Dictionary",
-
-        "Other Resources"
-
-    ];
-
-
-    // LOAD CLASS-SPECIFIC RESOURCES
-
-    async function loadClassResources(studentClass) {
-
-        const resourcesRef = collection(db, "resources");
-
-        const classQuery = query(
-            resourcesRef,
-            where("targetClass", "==", studentClass)
-        );
-
-        const snapshot = await getDocs(classQuery);
-
-        return snapshot.docs.map(resourceDoc => ({
-            id: resourceDoc.id,
-            ...resourceDoc.data()
-        }));
-
-    }
-
-
-    // LOAD COMMON RESOURCES
-
-    async function loadCommonResources() {
-
-        const resourcesRef = collection(db, "resources");
-
-        const commonQuery = query(
-            resourcesRef,
-            where("targetClass", "==", "all")
-        );
-
-        const snapshot = await getDocs(commonQuery);
-
-        return snapshot.docs.map(resourceDoc => ({
-            id: resourceDoc.id,
-            ...resourceDoc.data()
-        }));
-
-    }
-
-
-    // CREATE RESOURCE CARD
-
-    function createResourceCard(resource) {
-
-        const item = document.createElement("div");
-
-        item.className = "resource";
-
-
-        // RESOURCE TITLE AND LINK
-
-        const link = document.createElement("a");
-
-        link.textContent =
-            resource.title || "Untitled Resource";
-
-
-        // Allow only normal web links.
-
-        try {
-
-            const resourceURL = new URL(resource.url);
-
-            if (
-                resourceURL.protocol === "https:" ||
-                resourceURL.protocol === "http:"
-            ) {
-
-                link.href = resourceURL.href;
-                link.target = "_blank";
-                link.rel = "noopener noreferrer";
-
-            } else {
-
-                link.textContent += " (Invalid resource link)";
-
-            }
-
-        } catch {
-
-            link.textContent += " (Invalid resource link)";
-
-        }
-
-
-        // RESOURCE FORMAT
-
-        const format = document.createElement("span");
-
-        format.className = "format-label";
-
-        format.textContent =
-            resource.type || "Resource";
-
-
-        const titleRow = document.createElement("div");
-
-        titleRow.append(link, format);
-
-        item.appendChild(titleRow);
-
-
-        // CHAPTER AND DIFFICULTY
-
-        const metadata = [];
-
-        if (resource.chapter) {
-
-            metadata.push("Chapter: " + resource.chapter);
-
-        }
-
-        if (resource.difficulty) {
-
-            metadata.push("Level: " + resource.difficulty);
-
-        }
-
-
-        if (metadata.length > 0) {
-
-            const meta = document.createElement("div");
-
-            meta.className = "resource-meta";
-
-            meta.textContent = metadata.join(" | ");
-
-            item.appendChild(meta);
-
-        }
-
-
-        // DESCRIPTION
-
-        if (resource.description) {
-
-            const description = document.createElement("p");
-
-            description.className = "resource-description";
-
-            description.textContent = resource.description;
-
-            item.appendChild(description);
-
-        }
-
-
-        return item;
-
-    }
-
-
-    // DISPLAY ALL CATEGORIES
-
-    function displayCategories(containerId, resources) {
-
-        const container =
-            document.getElementById(containerId);
-
-        container.replaceChildren();
-
-
-        // Create one card for every category.
-
-        categories.forEach(categoryName => {
-
-            const card = document.createElement("div");
-
-            card.className = "category-card";
-
-
-            const heading = document.createElement("h3");
-
-            heading.textContent = categoryName;
-
-            card.appendChild(heading);
-
-
-            // Find resources belonging to this category.
-
-            // Old resources without a category go to Other Resources.
-
-            const categoryResources = resources.filter(resource => {
-
-                const resourceCategory =
-                    resource.category || "Other Resources";
-
-                return resourceCategory === categoryName;
-
-            });
-
-
-            if (categoryResources.length === 0) {
-
-                const emptyMessage =
-                    document.createElement("p");
-
-                emptyMessage.className = "empty-message";
-
-                emptyMessage.textContent =
-                    "New resources coming soon.";
-
-                card.appendChild(emptyMessage);
-
-            } else {
-
-                categoryResources.forEach(resource => {
-
-                    card.appendChild(
-                        createResourceCard(resource)
-                    );
-
-                });
-
-            }
-
-
-            container.appendChild(card);
-
-        });
-
-    }
-
-
-    
 // QUIZ ENGINE
 let currentStudent = null;
 let currentStudentClass = "";
@@ -996,10 +718,15 @@ function startQuiz(quizId, quiz) {
                 const status = document.createElement("p");
                 status.className = "quiz-review-status";
                 status.textContent = `${index + 1}. ${answers[index] === correct ? "Correct" : "Incorrect"}`;
+                const selectedLine = document.createElement("p");
+                selectedLine.className = "quiz-review-answer";
+                const selectedIndex = answers[index];
+                selectedLine.textContent = `Your Answer: ${["A", "B", "C", "D"][selectedIndex]}. ${question.options[selectedIndex]}`;
+
                 const answerLine = document.createElement("p");
                 answerLine.className = "quiz-review-answer";
                 answerLine.textContent = `Correct Answer: ${["A", "B", "C", "D"][correct]}. ${question.options[correct]}`;
-                review.append(status, answerLine);
+                review.append(status, selectedLine, answerLine);
                 if (question.explanation && question.explanation.trim()) {
                     const explanation = document.createElement("p");
                     explanation.className = "quiz-review-explanation";
@@ -1107,48 +834,21 @@ let currentStudentName = "";
                 "! Loading your learning campus...";
 
 
-            // FETCH CLASS AND COMMON RESOURCES.
-
-            // These separate queries preserve compatibility
-            // with the existing Firestore security rules.
-
-            await loadAvailableQuizzes(studentClass);
-            await loadQuizHistory();
-
-            const [
-                classResources,
-                commonResources
-            ] = await Promise.all([
-
-                loadClassResources(studentClass),
-
-                loadCommonResources()
-
-            ]);
-
-
-            // DISPLAY ALL CATEGORIES.
-
-            displayCategories(
-                "classCategoryGrid",
-                classResources
-            );
-
-
-            displayCategories(
-                "commonCategoryGrid",
-                commonResources
-            );
-
-
-            // SHOW DASHBOARD.
-
+            // SHOW THE QUIZ DASHBOARD IMMEDIATELY AFTER ACCOUNT VERIFICATION.
+            // Quiz loading and history each handle their own errors, so a missing
+            // resource query cannot prevent students from reaching their quizzes.
             learningArea.hidden = false;
-
             logoutButton.hidden = false;
 
-
             welcomeMessage.textContent =
+                "Welcome, " + student.name + "!";
+
+            await Promise.all([
+                loadAvailableQuizzes(studentClass),
+                loadQuizHistory()
+            ]);
+
+welcomeMessage.textContent =
                 "Welcome, " + student.name + "!";
 
 
