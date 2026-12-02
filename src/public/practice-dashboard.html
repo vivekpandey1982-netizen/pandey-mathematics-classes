@@ -828,18 +828,10 @@ let currentStudentName = "";
             classHeading.textContent =
                 "Your Class: " + studentClass;
 
-
-            welcomeMessage.textContent =
-                "Welcome, " + student.name +
-                "! Loading your learning campus...";
-
-
-            // SHOW THE QUIZ DASHBOARD IMMEDIATELY AFTER ACCOUNT VERIFICATION.
-            // Quiz loading and history each handle their own errors, so a missing
-            // resource query cannot prevent students from reaching their quizzes.
+            // Show the quiz area as soon as account access is verified.
+            // Quiz availability and attempt history each handle their own errors.
             learningArea.hidden = false;
             logoutButton.hidden = false;
-
             welcomeMessage.textContent =
                 "Welcome, " + student.name + "!";
 
@@ -848,8 +840,6 @@ let currentStudentName = "";
                 loadQuizHistory()
             ]);
 
-welcomeMessage.textContent =
-                "Welcome, " + student.name + "!";
 
 
         } catch (error) {
