@@ -202,53 +202,55 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
       ...(d.examId ? {} : { createdAt: FieldValue.serverTimestamp() })
     };
 
-    const existingExamSnap = await examRef.get();
-    if (existingExamSnap.exists) {
-      const existing = existingExamSnap.data();
-      const wasPublished = Boolean(existing.publishedAt) || existing.status === 'published';
-      if (wasPublished) {
-        const sameDate = (a, b) => (a?.toMillis?.() ?? null) === (b?.toMillis?.() ?? null);
-        const existingKeySnap = await db.doc(`examAnswerKeys/${examRef.id}`).get();
-        const immutableUnchanged =
-          existing.schemaVersion === 2 &&
-          existing.title === publicData.title &&
-          existing.targetClass === publicData.targetClass &&
-          (existing.assignmentMode || 'class') === publicData.assignmentMode &&
-          JSON.stringify(existing.assignedStudentUids || []) === JSON.stringify(publicData.assignedStudentUids) &&
-          existing.examType === publicData.examType &&
-          existing.questionFormat === publicData.questionFormat &&
-          JSON.stringify(existing.subjects || []) === JSON.stringify(publicData.subjects) &&
-          existing.durationMinutes === publicData.durationMinutes &&
-          existing.totalQuestions === publicData.totalQuestions &&
-          JSON.stringify(existing.markingScheme || {}) === JSON.stringify(publicData.markingScheme) &&
-          existing.attemptsAllowed === publicData.attemptsAllowed &&
-          existing.questionOrder === publicData.questionOrder &&
-          existing.instructions === publicData.instructions &&
-          sameDate(existing.scheduledStart, publicData.scheduledStart) &&
-          sameDate(existing.scheduledEnd, publicData.scheduledEnd) &&
-          JSON.stringify(existing.questions || []) === JSON.stringify(publicData.questions) &&
-          JSON.stringify(existingKeySnap.data()?.questions || []) === JSON.stringify(prepared.privateQuestions);
-        if (!immutableUnchanged) {
-          throw new HttpsError('failed-precondition', 'A published examination is locked. Create a new examination to change its questions, answers, timing or marking scheme.');
+    const keyRef = db.doc(`examAnswerKeys/${examRef.id}`);
+    await db.runTransaction(async tx => {
+      const attemptsQuery = db.collection('examAttempts').where('examId', '==', examRef.id);
+      const sessionsQuery = db.collection('examSessions').where('examId', '==', examRef.id);
+      const [existingSnap, existingKeySnap, attemptsSnap, sessionsSnap] = await Promise.all([
+        tx.get(examRef), tx.get(keyRef), tx.get(attemptsQuery), tx.get(sessionsQuery)
+      ]);
+      if (existingSnap.exists) {
+        const existing = existingSnap.data();
+        const wasPublished = Boolean(existing.publishedAt) || existing.status === 'published';
+        const hasStarted = Boolean(existing.firstAttemptStartedAt)
+          || !attemptsSnap.empty || !sessionsSnap.empty;
+        if (wasPublished && hasStarted) {
+          const sameDate = (a, b) => (a?.toMillis?.() ?? null) === (b?.toMillis?.() ?? null);
+          const immutableUnchanged =
+            existing.schemaVersion === 2 &&
+            existing.title === publicData.title &&
+            existing.targetClass === publicData.targetClass &&
+            (existing.assignmentMode || 'class') === publicData.assignmentMode &&
+            JSON.stringify(existing.assignedStudentUids || []) === JSON.stringify(publicData.assignedStudentUids) &&
+            existing.examType === publicData.examType &&
+            existing.questionFormat === publicData.questionFormat &&
+            JSON.stringify(existing.subjects || []) === JSON.stringify(publicData.subjects) &&
+            existing.durationMinutes === publicData.durationMinutes &&
+            existing.totalQuestions === publicData.totalQuestions &&
+            JSON.stringify(existing.markingScheme || {}) === JSON.stringify(publicData.markingScheme) &&
+            existing.attemptsAllowed === publicData.attemptsAllowed &&
+            existing.questionOrder === publicData.questionOrder &&
+            existing.instructions === publicData.instructions &&
+            sameDate(existing.scheduledStart, publicData.scheduledStart) &&
+            sameDate(existing.scheduledEnd, publicData.scheduledEnd) &&
+            JSON.stringify(existing.questions || []) === JSON.stringify(publicData.questions) &&
+            JSON.stringify(existingKeySnap.data()?.questions || []) === JSON.stringify(prepared.privateQuestions);
+          if (!immutableUnchanged) {
+            throw new HttpsError('failed-precondition', 'A student has already started or attempted this examination. Its paper, timing, assignment and marking scheme are locked.');
+          }
         }
+        if (existing.publishedAt) publicData.publishedAt = existing.publishedAt;
       }
-    }
-
-    if (status === 'published' && !d.examId) publicData.publishedAt = FieldValue.serverTimestamp();
-    if (status === 'published' && d.examId) {
-      const oldExam = existingExamSnap.exists ? existingExamSnap.data() : {};
-      if (!oldExam.publishedAt) publicData.publishedAt = FieldValue.serverTimestamp();
-    }
-
-    const batch = db.batch();
-    batch.set(examRef, publicData, { merge: true });
-    batch.set(db.doc(`examAnswerKeys/${examRef.id}`), {
-      examId: examRef.id,
-      schemaVersion: 2,
-      questions: prepared.privateQuestions,
-      updatedAt: FieldValue.serverTimestamp()
+      if (status === 'published' && !publicData.publishedAt) {
+        publicData.publishedAt = FieldValue.serverTimestamp();
+      }
+      tx.set(examRef, publicData, { merge: true });
+      tx.set(keyRef, {
+        examId: examRef.id, schemaVersion: 2,
+        questions: prepared.privateQuestions,
+        updatedAt: FieldValue.serverTimestamp()
+      }, { merge: true });
     });
-    await batch.commit();
     return { examId: examRef.id, status, schemaVersion: 2, questionFormat: prepared.questionFormat };
   }
 
@@ -708,6 +710,7 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
     const deadlineMillis = exam.scheduledEnd ? Math.min(now.toMillis() + durationMs, exam.scheduledEnd.toMillis()) : now.toMillis() + durationMs;
     const deadline = Timestamp.fromMillis(deadlineMillis);
     const questions = order.map(i => exam.questions[i]);
+    tx.update(examRef, { firstAttemptStartedAt: exam.firstAttemptStartedAt || FieldValue.serverTimestamp() });
     tx.create(sessionRef, {
       examId, examTitle: exam.title, studentUid: uid, studentName: studentRecord.name || 'Student',
       studentClass: String(studentRecord.class), status: 'in_progress', answers: Array(questions.length).fill(-1),
