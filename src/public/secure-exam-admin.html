@@ -538,7 +538,7 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
         </div>
         <label for="examQuestionExplanation">Explanation (optional)</label>
         <textarea id="examQuestionExplanation" placeholder="Explanation shown after submission"></textarea>
-        <button type="button" id="addExamQuestionButton">Add Question</button>
+        <div class="form-actions" style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" id="addExamQuestionButton">Add Question</button><button type="button" id="cancelEditExamQuestionButton" class="secondary-button" hidden>Cancel Edit</button></div>
         <p id="examQuestionDraftMessage" class="message" role="status">0 questions added.</p>
         <div id="examQuestionDraftList"></div>
     </div>
@@ -690,6 +690,7 @@ let secureExamAttemptsCache = [];
 let examRosterCache = [];
 let selectedExamStudentUids = new Set();
 let examDraftQuestions = [];
+let editingQuestionIndex = null;
 let savedExamId = null;
 let regradingAttempt = null;
 let answerKeyCorrectionExam = null;
@@ -966,6 +967,52 @@ function openStudentStyleExamPreview() {
 $("previewExamAsStudentButton").addEventListener("click", openStudentStyleExamPreview);
 $("closeStudentExamPreviewButton").addEventListener("click", () => $("studentExamPreviewDialog").close());
 
+function clearExamQuestionEditor() {
+    editingQuestionIndex = null;
+    $("examQuestionType").value = "single";
+    $("examQuestionSubject").value = "Mathematics";
+    $("examQuestionText").value = "";
+    [0,1,2,3].forEach(i => { $("examOption"+i).value = ""; $("examCorrect"+i).checked = false; });
+    $("examCorrectOption").value = "0";
+    $("examMultipleMaxMarks").value = "4";
+    $("examMultipleMode").value = "custom";
+    $("examAllowNegativeScore").checked = true;
+    $("examNumericalAnswer").value = "";
+    $("examNumericalTolerance").value = "0";
+    $("examNumericalCorrectMarks").value = "4";
+    $("examNumericalIncorrectMarks").value = "0";
+    $("examQuestionExplanation").value = "";
+    $("addExamQuestionButton").textContent = "Add Question";
+    $("cancelEditExamQuestionButton").hidden = true;
+    syncExamQuestionTypeFields();
+}
+function loadQuestionIntoEditor(question, index) {
+    editingQuestionIndex = index;
+    $("examQuestionType").value = question.questionType || "single";
+    $("examQuestionSubject").value = question.subject || "Mathematics";
+    $("examQuestionText").value = question.text || "";
+    [0,1,2,3].forEach(i => { $("examOption"+i).value = question.options?.[i] || ""; });
+    $("examQuestionExplanation").value = question.explanation || "";
+    if ((question.questionType || "single") === "single") {
+        $("examCorrectOption").value = String(question.correctIndex ?? 0);
+    } else if (question.questionType === "multiple") {
+        [0,1,2,3].forEach(i => { $("examCorrect"+i).checked = (question.correctIndices || []).includes(i); });
+        $("examMultipleMaxMarks").value = String(question.maxMarks ?? 4);
+        $("examMultipleMode").value = question.markingRules?.mode || "custom";
+        $("examAllowNegativeScore").checked = question.markingRules?.allowNegativeScore !== false;
+    } else if (question.questionType === "numerical") {
+        $("examNumericalAnswer").value = question.correctAnswer ?? "";
+        $("examNumericalTolerance").value = String(question.tolerance ?? "0");
+        $("examNumericalCorrectMarks").value = String(question.numericalMarking?.correct ?? 4);
+        $("examNumericalIncorrectMarks").value = String(question.numericalMarking?.incorrect ?? 0);
+    }
+    syncExamQuestionTypeFields();
+    if (question.questionType === "multiple") renderMultipleRulesGrid(question.markingRules?.rules || null);
+    $("addExamQuestionButton").textContent = "Save Question Changes";
+    $("cancelEditExamQuestionButton").hidden = false;
+    $("examQuestionDraftMessage").textContent = `Editing Question ${index + 1}. Save your changes when ready.`;
+    $("examQuestionText").focus();
+}
 function renderExamQuestionDrafts() {
     const list = $("examQuestionDraftList"); list.replaceChildren();
     examDraftQuestions.forEach((q, index) => {
@@ -976,9 +1023,25 @@ function renderExamQuestionDrafts() {
         if(q.questionType==="multiple") detailText += ` · Correct: ${q.correctIndices.map(i=>["A","B","C","D"][i]).join(", ")} · ${q.markingRules.mode} · ${q.maxMarks} max marks`;
         if(q.questionType==="numerical") detailText += ` · Answer: ${q.correctAnswer} ± ${q.tolerance} · ${q.numericalMarking.correct} marks`;
         const detail = document.createElement("p"); detail.textContent = detailText;
+        const actions = document.createElement("div"); actions.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;margin-top:8px";
+        const edit = document.createElement("button"); edit.type = "button"; edit.className = "secondary-button"; edit.textContent = "Edit";
+        edit.addEventListener("click", () => loadQuestionIntoEditor(q, index));
+        const duplicate = document.createElement("button"); duplicate.type = "button"; duplicate.className = "secondary-button"; duplicate.textContent = "Duplicate";
+        duplicate.addEventListener("click", () => { examDraftQuestions.splice(index + 1, 0, JSON.parse(JSON.stringify(q))); renderExamQuestionDrafts(); });
+        const up = document.createElement("button"); up.type = "button"; up.className = "secondary-button"; up.textContent = "Move Up"; up.disabled = index === 0;
+        up.addEventListener("click", () => { [examDraftQuestions[index-1], examDraftQuestions[index]] = [examDraftQuestions[index], examDraftQuestions[index-1]]; renderExamQuestionDrafts(); });
+        const down = document.createElement("button"); down.type = "button"; down.className = "secondary-button"; down.textContent = "Move Down"; down.disabled = index === examDraftQuestions.length - 1;
+        down.addEventListener("click", () => { [examDraftQuestions[index+1], examDraftQuestions[index]] = [examDraftQuestions[index], examDraftQuestions[index+1]]; renderExamQuestionDrafts(); });
         const remove = document.createElement("button"); remove.type = "button"; remove.className = "delete-button"; remove.textContent = "Remove";
-        remove.addEventListener("click", () => { examDraftQuestions.splice(index, 1); renderExamQuestionDrafts(); });
-        card.append(title, detail, remove); list.appendChild(card);
+        remove.addEventListener("click", () => {
+            if (!window.confirm(`Remove Question ${index + 1}?`)) return;
+            examDraftQuestions.splice(index, 1);
+            if (editingQuestionIndex === index) clearExamQuestionEditor();
+            else if (editingQuestionIndex !== null && editingQuestionIndex > index) editingQuestionIndex -= 1;
+            renderExamQuestionDrafts();
+        });
+        actions.append(edit, duplicate, up, down, remove);
+        card.append(title, detail, actions); list.appendChild(card);
     });
     $("examQuestionDraftMessage").textContent = `${examDraftQuestions.length} question(s) added.`;
 }
@@ -1003,12 +1066,13 @@ $("addExamQuestionButton").addEventListener("click", () => {
             if(!Number.isFinite(numericalMarking.correct)||numericalMarking.correct<=0||!Number.isFinite(numericalMarking.incorrect)||numericalMarking.incorrect>0) throw new Error("Enter valid numerical marking values.");
             question={...question,correctAnswer,tolerance,numericalMarking};
         }
-        examDraftQuestions.push(question);
-        $("examQuestionText").value="";[0,1,2,3].forEach(i=>{$("examOption"+i).value="";$("examCorrect"+i).checked=false;});
-        $("examQuestionExplanation").value="";$("examNumericalAnswer").value="";$("examNumericalTolerance").value="0";
+        if (editingQuestionIndex === null) examDraftQuestions.push(question);
+        else examDraftQuestions[editingQuestionIndex] = question;
+        clearExamQuestionEditor();
         renderExamQuestionDrafts();
     } catch(error) { $("examQuestionDraftMessage").textContent=error.message||"Question is incomplete."; }
 });
+$("cancelEditExamQuestionButton").addEventListener("click", clearExamQuestionEditor);
 
 syncExamQuestionTypeFields();
 
