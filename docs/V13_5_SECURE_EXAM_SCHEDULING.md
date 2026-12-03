@@ -10,7 +10,7 @@ Complete the scheduling flow already represented by the `scheduledStart` and `sc
 
 ## Existing architecture retained
 
-- Scheduled examinations are stored with `status: "published"`, together with `scheduledStart` and `scheduledEnd` timestamps. This is intentional: student discovery and the existing Firestore read rule allow published exams.
+- Scheduled examinations are stored with `status: "published"`, together with `scheduledStart` and `scheduledEnd` timestamps. Student discovery is performed by a trusted callable that filters by class and assignment; Firestore rules separately enforce direct-read eligibility.
 - The Admin-only `adminSaveExam` callable remains the only exam publishing path. No client-side Firestore writes are introduced.
 - `startExam` uses server time to block a new attempt before `scheduledStart` and at/after `scheduledEnd`.
 - Existing active-session lookup occurs before the new-attempt time-window checks. A student who already started an exam can resume it after the examination window closes and can finish under the original session deadline.
@@ -107,7 +107,7 @@ Manual browser acceptance remains required: test both login URLs in a regular br
 - Node.js 22 GitHub Actions test suite passed for PR #3 commit `3f47cb5e8c140ca20b9f84683928ed6457acf9fc` before the added negative-marking/reactivation tests in this update.
 - Netlify Deploy Preview #3 is ready at https://deploy-preview-3--pandeymathematicsclasses.netlify.app.
 - The current Netlify build command uses the production Firebase build profile. The preview may therefore point at the live PMC Firebase project; do not use lifecycle or close/reopen controls until the corresponding Cloud Functions and Firestore rules are deployed to a deliberately approved test environment.
-- The new `adminSetStudentLifecycle` callable, the updated `adminSetExamAvailability` close/reopen behaviour, and updated Firestore rules exist in PR #3 source only. No Firebase Functions or Firestore Rules deployment was performed as part of this work.
+- The `adminSetStudentLifecycle`, `adminSetExamAvailability`, `adminListExamStudents`, and `getAvailableSecureExams` callables, plus the updated Firestore rules, exist in PR #3 source only. No Firebase Functions or Firestore Rules deployment was performed as part of this work.
 - PR #3 remains open against `develop`. No merge, `develop` update, `main` update, or production website deployment was performed.
 - Manual browser acceptance remains required for Admin preview, automatic state refresh, submitted-status/result link, manual close/reopen, lifecycle actions, student-history dialog, mobile layout, and existing Hide/Restore behaviour.
 
