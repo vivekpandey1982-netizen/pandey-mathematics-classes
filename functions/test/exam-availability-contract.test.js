@@ -34,9 +34,10 @@ test('Availability callable is administrator-only, transactional, capped and aud
 });
 
 test('Student exam discovery and Firestore authorization both require published exams', () => {
-  assert.match(studentUi, /where\("status",\s*"==",\s*"published"\)/);
+  assert.match(studentUi, /getAvailableSecureExams/);
   assert.match(rules, /resource\.data\.status == "published"/);
   assert.match(rules, /resource\.data\.targetClass == studentClass\(\)/);
+  assert.match(rules, /request\.auth\.uid in resource\.data\.assignedStudentUids/);
 });
 
 

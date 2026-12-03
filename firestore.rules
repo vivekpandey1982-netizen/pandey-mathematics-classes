@@ -11,7 +11,9 @@ service cloud.firestore {
     function isApprovedStudent() {
       return signedIn()
         && studentDocExists(request.auth.uid)
-        && get(/databases/$(database)/documents/students/$(request.auth.uid)).data.status == "approved";
+        && get(/databases/$(database)/documents/students/$(request.auth.uid)).data.status == "approved"
+        && (!('lifecycleStatus' in get(/databases/$(database)/documents/students/$(request.auth.uid)).data)
+          || get(/databases/$(database)/documents/students/$(request.auth.uid)).data.lifecycleStatus == "active");
     }
     function studentClass() {
       return get(/databases/$(database)/documents/students/$(request.auth.uid)).data.class;
@@ -29,6 +31,11 @@ service cloud.firestore {
         && request.resource.data.class is string
         && request.resource.data.createdAt == request.time;
       allow update, delete: if isAdmin();
+    }
+
+    match /studentLifecycleAuditLogs/{auditId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
     }
 
     match /resources/{resourceId} {
@@ -76,7 +83,12 @@ service cloud.firestore {
       // directly and accidentally desynchronize public questions and keys.
       allow read: if isAdmin() || (isApprovedStudent()
         && resource.data.status == "published"
-        && resource.data.targetClass == studentClass());
+        && resource.data.targetClass == studentClass()
+        && ( !('assignmentMode' in resource.data)
+          || resource.data.assignmentMode == "class"
+          || (resource.data.assignmentMode == "selected"
+            && resource.data.assignedStudentUids is list
+            && request.auth.uid in resource.data.assignedStudentUids)));
       allow create, update, delete: if false;
     }
 

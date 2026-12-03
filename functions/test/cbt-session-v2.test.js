@@ -19,6 +19,7 @@ class MockTimestamp {
 const store = new Map();
 let nextId = 1;
 const serverTimestamp = Object.freeze({ __mockServerTimestamp: true });
+const deleteField = Object.freeze({ __mockDeleteField: true });
 const clone = (value) => value === undefined ? undefined : structuredClone(value);
 
 class MockDocRef {
@@ -63,8 +64,14 @@ const mockDb = {
       if (write.type === 'create' && previous !== undefined) throw new Error(`Document already exists: ${write.ref.path}`);
       if (write.type === 'update' && previous === undefined) throw new Error(`Document missing: ${write.ref.path}`);
       if (write.type === 'set' && write.options.merge) store.set(write.ref.path, { ...(previous || {}), ...write.value });
-      else if (write.type === 'update') store.set(write.ref.path, { ...previous, ...write.value });
-      else store.set(write.ref.path, write.value);
+      else if (write.type === 'update') {
+        const next = { ...(previous || {}) };
+        for (const [key, value] of Object.entries(write.value)) {
+          if (value && value.__mockDeleteField === true) delete next[key];
+          else next[key] = value;
+        }
+        store.set(write.ref.path, next);
+      } else store.set(write.ref.path, write.value);
     }
     return result;
   }
@@ -75,7 +82,7 @@ Module._load = function(request, parent, isMain) {
   if (request === 'firebase-functions/v2/https') return { onCall: (_options, handler) => handler, HttpsError: MockHttpsError };
   if (request === 'firebase-admin/app') return { initializeApp() {} };
   if (request === 'firebase-admin/firestore') {
-    return { getFirestore: () => mockDb, Timestamp: MockTimestamp, FieldValue: { serverTimestamp: () => serverTimestamp } };
+    return { getFirestore: () => mockDb, Timestamp: MockTimestamp, FieldValue: { serverTimestamp: () => serverTimestamp, delete: () => deleteField } };
   }
   return originalLoad.call(this, request, parent, isMain);
 };
@@ -332,6 +339,79 @@ test('startExam permits single, multiple and numerical questions in production w
   } finally {
     if (previousEmulator === undefined) delete process.env.FUNCTIONS_EMULATOR; else process.env.FUNCTIONS_EMULATOR = previousEmulator;
   }
+});
+
+function seedScheduledExam(examId, scheduledStart, scheduledEnd) {
+  store.clear();
+  store.set(`students/${studentUid}`, student);
+  store.set(`exams/${examId}`, {
+    schemaVersion: 2, title: 'Scheduled Window Test', targetClass: '10', durationMinutes: 20,
+    totalQuestions: 1, status: 'published', scheduledStart, scheduledEnd,
+    attemptsAllowed: 1, questionOrder: 'fixed',
+    markingScheme: { correct: 4, incorrect: -1, unattempted: 0 },
+    questions: [{ questionType: 'single', text: '1 + 1?', options: ['1', '2', '3', '4'], subject: 'Maths' }]
+  });
+  store.set(`examAnswerKeys/${examId}`, { questions: [{ correctIndex: 1, explanation: 'Two.' }] });
+}
+
+test('startExam blocks a new attempt before the scheduled opening time', async () => {
+  const examId = 'exam-schedule-before-open';
+  seedScheduledExam(examId,
+    MockTimestamp.fromMillis(Date.now() + 60000),
+    MockTimestamp.fromMillis(Date.now() + 120000));
+  await assert.rejects(
+    functions.startExam({ ...auth, data: { examId } }),
+    error => error.code === 'failed-precondition' && /not started yet/i.test(error.message)
+  );
+  assert.equal([...store.keys()].filter(path => path.startsWith('examSessions/')).length, 0);
+});
+
+test('startExam blocks a new attempt at or after the scheduled closing time', async () => {
+  const examId = 'exam-schedule-after-close';
+  seedScheduledExam(examId,
+    MockTimestamp.fromMillis(Date.now() - 120000),
+    MockTimestamp.fromMillis(Date.now() - 60000));
+  await assert.rejects(
+    functions.startExam({ ...auth, data: { examId } }),
+    error => error.code === 'failed-precondition' && /availability window has ended/i.test(error.message)
+  );
+  assert.equal([...store.keys()].filter(path => path.startsWith('examSessions/')).length, 0);
+});
+
+test('startExam allows a new attempt inside the scheduled opening and closing window', async () => {
+  const examId = 'exam-schedule-open-window';
+  seedScheduledExam(examId,
+    MockTimestamp.fromMillis(Date.now() - 60000),
+    MockTimestamp.fromMillis(Date.now() + 60000));
+  const result = await functions.startExam({ ...auth, data: { examId } });
+  assert.equal(result.resumed, false);
+  assert.equal(result.questions.length, 1);
+  assert.ok(store.has(`examSessions/${result.sessionId}`));
+});
+
+test('an active examination can still be resumed after its scheduled window closes', async () => {
+  const examId = 'exam-schedule-resume-after-close';
+  seedScheduledExam(examId,
+    MockTimestamp.fromMillis(Date.now() - 120000),
+    MockTimestamp.fromMillis(Date.now() - 60000));
+  const sessionId = 'session-scheduled-resume';
+  store.set(`examSessions/${sessionId}`, {
+    examId, examTitle: 'Scheduled Window Test', studentUid, studentName: student.name, studentClass: student.class,
+    status: 'in_progress', schemaVersion: 2, questionCount: 1, questionOrder: [0], questionTypes: ['single'],
+    answers: [-1], responses: [null], visited: [true], marked: [false], currentQuestionIndex: 0,
+    progressRevision: 1, tabSwitchCount: 0,
+    startedAt: MockTimestamp.fromMillis(Date.now() - 120000),
+    deadline: MockTimestamp.fromMillis(Date.now() + 600000),
+    durationMinutes: 20, markingScheme: { correct: 4, incorrect: -1, unattempted: 0 }
+  });
+  store.set(`examParticipation/${examId}_${studentUid}`, { studentUid, activeSessionId: sessionId });
+  store.set(`activeExamLocks/${studentUid}`, { studentUid, examId, activeSessionId: sessionId });
+
+  const result = await functions.startExam({ ...auth, data: { examId } });
+  assert.equal(result.resumed, true);
+  assert.equal(result.sessionId, sessionId);
+  assert.deepEqual(result.answers, [-1]);
+  assert.deepEqual(result.responses, [null]);
 });
 
 test('startExam permits typed-question launch only inside the Firebase Emulator test environment', async () => {
@@ -727,4 +807,115 @@ test('A hidden examination cannot create a new student attempt', async () => {
   );
   assert.equal(store.get('examSessions/session-phase3').status, 'submitted');
   assert.equal([...store.keys()].filter(path => path.startsWith('examSessions/')).length, 1);
+});
+
+
+test('Student lifecycle deactivation, archive and deletion request are audited without erasing history', async () => {
+  store.clear();
+  store.set(`students/${studentUid}`, { ...student, email: 'student@pmc.test' });
+
+  const deactivated = await functions.adminSetStudentLifecycle(adminRequest({
+    studentUid, action: 'deactivate', reason: 'Student left the institute'
+  }));
+  assert.equal(deactivated.lifecycleStatus, 'inactive');
+  assert.equal(store.get(`students/${studentUid}`).status, 'approved');
+  assert.equal(store.get(`students/${studentUid}`).lifecycleStatus, 'inactive');
+  assert.ok(store.has('studentLifecycleAuditLogs/' + deactivated.auditId));
+  await assert.rejects(functions.getActiveExamSession(auth), error => error.code === 'permission-denied');
+
+  const archived = await functions.adminSetStudentLifecycle(adminRequest({
+    studentUid, action: 'archive', reason: 'Course completed and record archived'
+  }));
+  assert.equal(archived.lifecycleStatus, 'archived');
+
+  const deletion = await functions.adminSetStudentLifecycle(adminRequest({
+    studentUid, action: 'request_permanent_delete',
+    reason: 'Verified request received from parent',
+    confirmEmail: 'student@pmc.test'
+  }));
+  assert.equal(deletion.lifecycleStatus, 'deletion_requested');
+  assert.equal(store.get(`students/${studentUid}`).lifecycleStatus, 'deletion_requested');
+  assert.equal(store.get(`students/${studentUid}`).email, 'student@pmc.test');
+  assert.equal([...store.keys()].filter(path => path.startsWith('examAttempts/')).length, 0);
+});
+
+test('Student lifecycle deactivation is blocked while a Secure CBT session is in progress', async () => {
+  seedMixedSession();
+  await assert.rejects(functions.adminSetStudentLifecycle(adminRequest({
+    studentUid, action: 'deactivate', reason: 'Requested account deactivation'
+  })), error => error.code === 'failed-precondition' && /examination in progress/i.test(error.message));
+  assert.equal(store.get(`students/${studentUid}`).lifecycleStatus, undefined);
+  assert.equal(store.get('examSessions/session-phase3').status, 'in_progress');
+});
+
+test('Admin manual close blocks new attempts and reopen restores scheduled availability', async () => {
+  store.clear();
+  store.set(`students/${studentUid}`, student);
+  store.set('exams/manual-close-test', {
+    title: 'Manual Close Test', targetClass: '10', status: 'published',
+    scheduledStart: null, scheduledEnd: null, manuallyClosed: false,
+    attemptsAllowed: 1, durationMinutes: 20, questionOrder: 'fixed',
+    markingScheme: { correct: 4, incorrect: -1, unattempted: 0 },
+    questions: [{ text: '2 + 2?', options: ['1', '2', '3', '4'], subject: 'Mathematics' }]
+  });
+  store.set('examAnswerKeys/manual-close-test', { questions: [{ correctIndex: 3, explanation: 'Four.' }] });
+
+  await functions.adminSetExamAvailability(adminRequest({
+    examIds: ['manual-close-test'], action: 'close'
+  }));
+  assert.equal(store.get('exams/manual-close-test').manuallyClosed, true);
+  await assert.rejects(
+    functions.startExam({ ...auth, data: { examId: 'manual-close-test' } }),
+    error => error.code === 'failed-precondition' && /closed by the institute/i.test(error.message)
+  );
+
+  await functions.adminSetExamAvailability(adminRequest({
+    examIds: ['manual-close-test'], action: 'reopen'
+  }));
+  assert.equal(store.get('exams/manual-close-test').manuallyClosed, false);
+});
+
+
+test('A single-correct MCQ incorrect answer receives the configured negative mark', async () => {
+  seedMixedSession();
+  const result = await functions.submitExam({
+    ...auth,
+    data: {
+      sessionId: 'session-phase3',
+      // Display order: multiple-correct, numerical, then single-correct.
+      answers: [-1, -1, 2],
+      responses: [
+        { type: 'multiple', selectedIndices: [0, 2] },
+        { type: 'numerical', value: '2.50' },
+        null
+      ],
+      visited: [true, true, true], marked: [false, false, false], tabSwitchCount: 0
+    }
+  });
+  assert.equal(result.score, 7);
+  assert.equal(result.maxScore, 12);
+  assert.equal(result.correctCount, 2);
+  assert.equal(result.incorrectCount, 1);
+  assert.equal(result.questionSnapshot[2].status, 'incorrect');
+  assert.equal(result.questionSnapshot[2].marksAwarded, -1);
+});
+
+test('Student reactivation restores access and clears a pending deletion request', async () => {
+  store.clear();
+  store.set('students/' + studentUid, {
+    ...student, email: 'student@pmc.test', lifecycleStatus: 'deletion_requested',
+    deletionRequestedAt: MockTimestamp.now(), deletionRequestedBy: admin.uid,
+    deletionRequestReason: 'Verified parent request'
+  });
+  const result = await functions.adminSetStudentLifecycle(adminRequest({
+    studentUid, action: 'reactivate', reason: 'Student rejoined the institute'
+  }));
+  const saved = store.get('students/' + studentUid);
+  assert.equal(result.lifecycleStatus, 'active');
+  assert.equal(saved.lifecycleStatus, 'active');
+  assert.equal('deletionRequestedAt' in saved, false);
+  assert.equal('deletionRequestedBy' in saved, false);
+  assert.equal('deletionRequestReason' in saved, false);
+  const access = await functions.getActiveExamSession(auth);
+  assert.equal(access.active, false);
 });

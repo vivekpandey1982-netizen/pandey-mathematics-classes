@@ -125,13 +125,23 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
     .form-grid { grid-template-columns: 1fr; }
     .full-width { grid-column: auto; }
 }
+.student-lifecycle-controls{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.student-lifecycle-controls button{margin:0}
+.student-lifecycle-state{font-weight:700}
+.student-history-dialog{width:min(760px,calc(100% - 28px));max-height:88vh;overflow:auto;border:0;border-radius:14px;padding:22px;box-shadow:0 22px 70px rgba(15,23,42,.3)}
+.student-history-dialog::backdrop{background:rgba(15,23,42,.58)}
+.student-history-dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.student-history-entry{padding:12px 0;border-top:1px solid var(--border)}
+.student-history-entry p{margin:4px 0}
+.portal-home-link{display:inline-block;margin-top:12px;padding:8px 12px;border:1px solid rgba(255,255,255,.6);border-radius:7px;color:#fff;text-decoration:none;font-size:14px;font-weight:700}.portal-home-link:hover{background:rgba(255,255,255,.12)}
 </style>
 </head>
 <body>
 <div class="page">
 <header>
     <h1>Pandey Mathematics Classes</h1>
-    <p>Administrator Workspace · Student Learning Portal</p>
+    <p>Student &amp; Resource Administration</p>
+    <a class="portal-home-link" href="admin-portal.html">Back to Admin Portal</a>
 </header>
 
 <section class="panel" id="loginSection">
@@ -162,6 +172,9 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
     </div>
     <p id="dashboardMessage" class="message" role="status"></p>
     <div id="studentList"></div>
+    <h3>Archived / Deletion Requested</h3>
+    <p class="hint">Archived and deletion-requested profiles remain available for authorised academic-history review.</p>
+    <div id="archivedStudentList"></div>
     <hr>
     <h2>Manage Learning Resources</h2>
     <p class="hint">Add learning material and organise it by class, category and chapter.</p>
@@ -254,10 +267,18 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
 </main>
 </div>
 
+<dialog id="studentHistoryDialog" class="student-history-dialog">
+    <div class="student-history-dialog-head">
+        <div><h2 id="studentHistoryTitle">Student History</h2><p id="studentHistoryMessage" class="hint"></p></div>
+        <button type="button" class="secondary-button" id="closeStudentHistoryButton">Close</button>
+    </div>
+    <div id="studentHistoryContent"></div>
+</dialog>
 <script type="module">
 import { app, auth, db, functions } from "./js/firebase-client.js";
 import { signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
-import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, serverTimestamp, updateDoc } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
+import { httpsCallable } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
+import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, updateDoc, where } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
 
 
 
@@ -276,6 +297,8 @@ const dashboardSection = $("dashboardSection");
 const loginMessage = $("loginMessage");
 const dashboardMessage = $("dashboardMessage");
 const studentList = $("studentList");
+const archivedStudentList = $("archivedStudentList");
+const studentLifecycleCallable = httpsCallable(functions, "adminSetStudentLifecycle");
 const resourceList = $("resourceList");
 const resourceMessage = $("resourceMessage");
 const resourceForm = $("resourceForm");
@@ -311,121 +334,150 @@ $("adminLoginForm").addEventListener("submit", async (event) => {
 });
 
 // LOAD STUDENTS
-async function loadStudents() {
-    studentList.replaceChildren();
-    dashboardMessage.textContent = "Loading students...";
-
-    try {
-        const snapshot = await getDocs(collection(db, "students"));
-
-        if (snapshot.empty) {
-            dashboardMessage.textContent = "No students registered yet.";
-            return;
+function lifecycleLabel(value) {
+    return ({ active: "Active", inactive: "Deactivated", archived: "Archived", deletion_requested: "Permanent deletion requested" })[value || "active"] || String(value || "Active");
+}
+async function setStudentLifecycle(studentId, student, action, button) {
+    const labels = { deactivate: "deactivate this student", reactivate: "reactivate this student", archive: "archive this student", request_permanent_delete: "request permanent deletion of this student" };
+    const label = labels[action]; if (!label) return;
+    const reason = window.prompt("Enter the reason to " + label + ". This reason will be recorded in the Admin audit log:");
+    if (!reason || reason.trim().length < 5) { dashboardMessage.textContent = "A reason of at least five characters is required. No change was made."; return; }
+    let confirmEmail = "";
+    if (action === "request_permanent_delete") {
+        confirmEmail = window.prompt("Permanent deletion request only: type the student's complete email address to confirm identity. No records will be erased by this action.") || "";
+        if (confirmEmail.trim().toLowerCase() !== String(student.email || "").trim().toLowerCase()) {
+            dashboardMessage.textContent = "Student email did not match. No deletion request was recorded."; return;
         }
-
-        dashboardMessage.textContent = "Total registered students: " + snapshot.size;
-
-        snapshot.forEach((studentDoc) => {
-            const student = studentDoc.data();
-            const card = document.createElement("div");
-            card.className = "student-card";
-
-            const name = document.createElement("h3");
-            name.textContent = student.name || "Name not available";
-
-            const email = document.createElement("p");
-            email.textContent = "Email: " + (student.email || "");
-
-            const studentClass = document.createElement("p");
-            studentClass.textContent = "Class: " + (student.class || "");
-
-            const status = document.createElement("p");
-            status.textContent = "Status: " + (student.status || "Unknown");
-
-            card.append(name, email, studentClass, status);
-
-            // Only approved students can have their class changed.
-            if (student.status === "approved") {
-                const classControls = document.createElement("div");
-                classControls.className = "student-class-controls";
-
-                const classLabel = document.createElement("label");
-                classLabel.textContent = "Change class:";
-                classLabel.htmlFor = `class-${studentDoc.id}`;
-
-                const classSelect = document.createElement("select");
-                classSelect.id = `class-${studentDoc.id}`;
-                classSelect.setAttribute("aria-label", `New class for ${student.name || "student"}`);
-
-                const classOptions = [
-                    ["6", "Class 6"],
-                    ["7", "Class 7"],
-                    ["8", "Class 8"],
-                    ["9", "Class 9"],
-                    ["10", "Class 10"],
-                    ["11", "Class 11"],
-                    ["12", "Class 12"]
-                ];
-
-                const currentClass = normalizeClassValue(student.class);
-                const validCurrentClass = classOptions.some(([value]) => value === currentClass);
-
-                if (!validCurrentClass) {
-                    const placeholder = document.createElement("option");
-                    placeholder.value = "";
-                    placeholder.textContent = student.class
-                        ? `Current value: ${student.class} — choose a class`
-                        : "Choose a class";
-                    placeholder.selected = true;
-                    placeholder.disabled = true;
-                    classSelect.appendChild(placeholder);
-                }
-
-                classOptions.forEach(([value, label]) => {
-                    const option = document.createElement("option");
-                    option.value = value;
-                    option.textContent = label;
-                    if (value === currentClass) option.selected = true;
-                    classSelect.appendChild(option);
-                });
-
-                const saveClassButton = document.createElement("button");
-                saveClassButton.type = "button";
-                saveClassButton.textContent = "Save Class";
-
-                saveClassButton.addEventListener("click", () => {
-                    changeStudentClass(studentDoc.id, classSelect.value, saveClassButton);
-                });
-
-                classControls.append(classLabel, classSelect, saveClassButton);
-                card.appendChild(classControls);
-            }
-
-            if (student.status === "pending") {
-                const approveButton = document.createElement("button");
-                approveButton.textContent = "Approve";
-                approveButton.addEventListener("click", () => {
-                    changeStatus(studentDoc.id, "approved");
-                });
-
-                const rejectButton = document.createElement("button");
-                rejectButton.textContent = "Reject";
-                rejectButton.className = "delete-button";
-                rejectButton.addEventListener("click", () => {
-                    changeStatus(studentDoc.id, "rejected");
-                });
-
-                card.append(approveButton, rejectButton);
-            }
-
-            studentList.appendChild(card);
-        });
+    }
+    const confirmation = action === "request_permanent_delete"
+        ? "Record a permanent-deletion request for " + (student.name || student.email) + "? Access will be blocked, but records will remain until PMC's retention review is completed."
+        : "Are you sure you want to " + label + " for " + (student.name || student.email) + "?";
+    if (!window.confirm(confirmation)) return;
+    try {
+        if (button) button.disabled = true;
+        dashboardMessage.textContent = "Updating student lifecycle...";
+        const response = await studentLifecycleCallable({ studentUid: studentId, action, reason: reason.trim(), confirmEmail });
+        dashboardMessage.textContent = response.data?.message || "Student lifecycle updated successfully.";
+        await loadStudents();
     } catch (error) {
-        console.error(error);
-        dashboardMessage.textContent = "Unable to load students. Please check admin access.";
+        console.error("Student lifecycle update failed:", error);
+        dashboardMessage.textContent = error?.message || "Could not update student lifecycle. Check the Admin callable deployment.";
+    } finally { if (button) button.disabled = false; }
+}
+function addStudentAction(card, controls, label, handler, danger = false) {
+    const button = document.createElement("button"); button.type = "button"; button.textContent = label;
+    if (danger) button.className = "delete-button";
+    button.addEventListener("click", () => handler(button)); controls.appendChild(button);
+}
+function formatStudentHistoryDate(value) {
+    const date = value && typeof value.toDate === "function" ? value.toDate() : (value ? new Date(value) : null);
+    if (!date || !Number.isFinite(date.getTime())) return "Date unavailable";
+    return new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "long", timeStyle: "short" }).format(date) + " IST";
+}
+function appendStudentHistoryEntry(host, title, description, timestamp) {
+    const entry = document.createElement("article"); entry.className = "student-history-entry";
+    const heading = document.createElement("strong"); heading.textContent = title;
+    const detail = document.createElement("p"); detail.textContent = description;
+    const date = document.createElement("p"); date.className = "hint"; date.textContent = formatStudentHistoryDate(timestamp);
+    entry.append(heading, detail, date); host.appendChild(entry);
+}
+async function viewStudentHistory(studentId, student) {
+    const dialog = $("studentHistoryDialog"), host = $("studentHistoryContent");
+    $("studentHistoryTitle").textContent = "Academic History – " + (student.name || student.email || "Student");
+    $("studentHistoryMessage").textContent = "Loading completed Secure CBT and practice quiz attempts...";
+    host.replaceChildren(); dialog.showModal();
+    try {
+        const results = await Promise.all([
+            getDocs(query(collection(db, "examAttempts"), where("studentUid", "==", studentId))),
+            getDocs(query(collection(db, "quizAttempts"), where("studentUid", "==", studentId)))
+        ]);
+        const exams = results[0].docs.map(d => d.data()).sort((a,b) => (b.submittedAt?.toMillis?.() || 0) - (a.submittedAt?.toMillis?.() || 0));
+        const quizzes = results[1].docs.map(d => d.data()).sort((a,b) => (b.submittedAt?.toMillis?.() || 0) - (a.submittedAt?.toMillis?.() || 0));
+        const examHeading = document.createElement("h3"); examHeading.textContent = "Secure CBT History"; host.appendChild(examHeading);
+        if (!exams.length) appendStudentHistoryEntry(host, "No Secure CBT attempts", "No completed examination attempts are recorded.", null);
+        exams.forEach(item => appendStudentHistoryEntry(host, item.examTitle || "Secure Examination",
+            "Score: " + (item.score ?? 0) + "/" + (item.maxScore ?? 0) + " · " + (item.percentage ?? 0) + "% · " +
+            (item.correctCount ?? 0) + " correct · " + (item.incorrectCount ?? 0) + " incorrect · " + (item.unattemptedCount ?? 0) + " unattempted", item.submittedAt));
+        const quizHeading = document.createElement("h3"); quizHeading.textContent = "Practice Quiz History"; host.appendChild(quizHeading);
+        if (!quizzes.length) appendStudentHistoryEntry(host, "No practice quiz attempts", "No completed practice quiz attempts are recorded.", null);
+        quizzes.forEach(item => appendStudentHistoryEntry(host, item.quizTitle || "Practice Quiz",
+            "Score: " + (item.score ?? 0) + "/" + (item.totalQuestions ?? 0) + " · " +
+            (item.totalQuestions ? Math.round((Number(item.score || 0) / Number(item.totalQuestions)) * 100) : 0) + "%", item.submittedAt));
+        $("studentHistoryMessage").textContent = exams.length + " Secure CBT attempt(s) · " + quizzes.length + " practice attempt(s).";
+    } catch (error) {
+        console.error("Student history load failed:", error);
+        $("studentHistoryMessage").textContent = "Unable to load history. Check Admin access and Firestore rules.";
     }
 }
+$("closeStudentHistoryButton").addEventListener("click", () => $("studentHistoryDialog").close());
 
+async function loadStudents() {
+    studentList.replaceChildren(); archivedStudentList.replaceChildren();
+    dashboardMessage.textContent = "Loading students...";
+    try {
+        const snapshot = await getDocs(collection(db, "students"));
+        if (snapshot.empty) {
+            dashboardMessage.textContent = "No students registered yet.";
+            studentList.textContent = "No active or inactive student profiles.";
+            archivedStudentList.textContent = "No archived or deletion-requested profiles.";
+            return;
+        }
+        dashboardMessage.textContent = "Total registered student profiles: " + snapshot.size;
+        snapshot.docs.forEach(studentDoc => {
+            const student = studentDoc.data(), lifecycle = student.lifecycleStatus || "active";
+            const card = document.createElement("div"); card.className = "student-card";
+            const name = document.createElement("h3"); name.textContent = student.name || "Name not available";
+            const email = document.createElement("p"); email.textContent = "Email: " + (student.email || "");
+            const classLine = document.createElement("p"); classLine.textContent = "Class: " + (student.class || "");
+            const state = document.createElement("p"); state.className = "student-lifecycle-state";
+            state.textContent = "Approval: " + (student.status || "Unknown") + " · Lifecycle: " + lifecycleLabel(lifecycle);
+            card.append(name, email, classLine, state);
+            if (student.status === "approved" && lifecycle === "active") {
+                const classControls = document.createElement("div"); classControls.className = "student-class-controls";
+                const classLabel = document.createElement("label"); classLabel.textContent = "Change class:"; classLabel.htmlFor = "class-" + studentDoc.id;
+                const classSelect = document.createElement("select"); classSelect.id = "class-" + studentDoc.id;
+                classSelect.setAttribute("aria-label", "New class for " + (student.name || "student"));
+                const options = [["6","Class 6"],["7","Class 7"],["8","Class 8"],["9","Class 9"],["10","Class 10"],["11","Class 11"],["12","Class 12"]];
+                const currentClass = normalizeClassValue(student.class);
+                options.forEach(pair => {
+                    const option = document.createElement("option"); option.value = pair[0]; option.textContent = pair[1];
+                    if (pair[0] === currentClass) option.selected = true;
+                    classSelect.appendChild(option);
+                });
+                const saveClass = document.createElement("button"); saveClass.type = "button"; saveClass.textContent = "Save Class";
+                saveClass.addEventListener("click", () => changeStudentClass(studentDoc.id, classSelect.value, saveClass));
+                classControls.append(classLabel, classSelect, saveClass); card.appendChild(classControls);
+            }
+            const controls = document.createElement("div"); controls.className = "student-lifecycle-controls"; card.appendChild(controls);
+            if (student.status === "approved") {
+                addStudentAction(card, controls, "View History", () => viewStudentHistory(studentDoc.id, student));
+                if (lifecycle === "active") {
+                    addStudentAction(card, controls, "Deactivate", button => setStudentLifecycle(studentDoc.id, student, "deactivate", button), true);
+                } else if (lifecycle === "inactive") {
+                    addStudentAction(card, controls, "Reactivate", button => setStudentLifecycle(studentDoc.id, student, "reactivate", button));
+                    addStudentAction(card, controls, "Archive", button => setStudentLifecycle(studentDoc.id, student, "archive", button));
+                    addStudentAction(card, controls, "Request Permanent Delete", button => setStudentLifecycle(studentDoc.id, student, "request_permanent_delete", button), true);
+                } else if (lifecycle === "archived") {
+                    addStudentAction(card, controls, "Reactivate", button => setStudentLifecycle(studentDoc.id, student, "reactivate", button));
+                    addStudentAction(card, controls, "Request Permanent Delete", button => setStudentLifecycle(studentDoc.id, student, "request_permanent_delete", button), true);
+                } else if (lifecycle === "deletion_requested") {
+                    addStudentAction(card, controls, "Cancel Request / Reactivate", button => setStudentLifecycle(studentDoc.id, student, "reactivate", button));
+                }
+            } else if (student.status === "pending") {
+                const approve = document.createElement("button"); approve.textContent = "Approve";
+                approve.addEventListener("click", () => changeStatus(studentDoc.id, "approved"));
+                const reject = document.createElement("button"); reject.textContent = "Reject"; reject.className = "delete-button";
+                reject.addEventListener("click", () => changeStatus(studentDoc.id, "rejected"));
+                controls.append(approve, reject);
+            }
+            (lifecycle === "archived" || lifecycle === "deletion_requested" ? archivedStudentList : studentList).appendChild(card);
+        });
+        if (!studentList.childElementCount) studentList.textContent = "No active or inactive student profiles.";
+        if (!archivedStudentList.childElementCount) archivedStudentList.textContent = "No archived or deletion-requested profiles.";
+    } catch (error) {
+        console.error(error); dashboardMessage.textContent = "Unable to load students. Please check admin access.";
+    }
+}
 // Convert common class labels to the portal's standard values ("6" to "12").
 // For example: "11th", "Class 11" and "XI" become "11".
 function normalizeClassValue(value) {
@@ -716,6 +768,7 @@ $("logoutButton").addEventListener("click", async () => {
     dashboardSection.hidden = true;
     loginSection.hidden = false;
     studentList.replaceChildren();
+    archivedStudentList.replaceChildren();
     resourceList.replaceChildren();
     dashboardMessage.textContent = "";
     resourceMessage.textContent = "";

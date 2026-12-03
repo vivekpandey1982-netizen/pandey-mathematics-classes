@@ -24,13 +24,17 @@ function requireAdmin(request) {
   if (uid !== ADMIN_UID) throw new HttpsError('permission-denied', 'Administrator access required.');
   return uid;
 }
+function isStudentLifecycleActive(student) {
+  return !student?.lifecycleStatus || student.lifecycleStatus === 'active';
+}
 async function requireApprovedStudent(uid) {
-  const snap = await db.doc(`students/${uid}`).get();
-  if (!snap.exists || snap.data().status !== 'approved') {
-    throw new HttpsError('permission-denied', 'Your student account is not approved.');
+  const snap = await db.doc('students/' + uid).get();
+  if (!snap.exists || snap.data().status !== 'approved' || !isStudentLifecycleActive(snap.data())) {
+    throw new HttpsError('permission-denied', 'Your student account is not active. Please contact the institute.');
   }
   return snap.data();
 }
+
 function asDate(value, fieldName) {
   if (value == null || value === '') return null;
   const d = new Date(value);
@@ -61,6 +65,47 @@ function validateQuestions(questions, totalQuestions, subjects) {
       throw new HttpsError('invalid-argument', `Question ${i + 1} uses a subject that was not selected for this exam.`);
     }
   });
+}
+
+// Admin-only roster lookup for the Secure CBT assignment picker. Returns only
+// the minimum student fields required by the exam administrator.
+exports.adminListExamStudents = onCall({ region: REGION }, async (request) => {
+  requireAdmin(request);
+  const targetClass = String(request.data?.targetClass || '').trim();
+  if (!/^(6|7|8|9|10|11|12)$/.test(targetClass)) {
+    throw new HttpsError('invalid-argument', 'Choose a valid class from 6 to 12.');
+  }
+  const snapshot = await db.collection('students')
+    .where('class', '==', targetClass)
+    .where('status', '==', 'approved')
+    .get();
+  const students = snapshot.docs
+    .map(doc => ({ uid: doc.id, name: String(doc.data().name || 'Student'),
+      email: String(doc.data().email || ''), class: targetClass,
+      lifecycleStatus: String(doc.data().lifecycleStatus || 'active') }))
+    .filter(student => student.lifecycleStatus === 'active')
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return { students };
+});
+
+function normalizeExamAssignment(data, targetClass) {
+  const mode = data.assignmentMode === 'selected' ? 'selected' : 'class';
+  if (mode === 'class') return { assignmentMode: 'class', assignedStudentUids: [] };
+  const ids = [...new Set(Array.isArray(data.assignedStudentUids)
+    ? data.assignedStudentUids.map(value => String(value).trim()).filter(Boolean) : [])];
+  if (!ids.length || ids.length > 500) {
+    throw new HttpsError('invalid-argument', 'Select between 1 and 500 students for this examination.');
+  }
+  return { assignmentMode: 'selected', assignedStudentUids: ids };
+}
+
+async function validateExamAssignment(assignment, targetClass) {
+  if (assignment.assignmentMode !== 'selected') return;
+  const docs = await Promise.all(assignment.assignedStudentUids.map(uid => db.doc(`students/${uid}`).get()));
+  const invalid = docs.some(doc => !doc.exists || doc.data().status !== 'approved'
+    || !isStudentLifecycleActive(doc.data()) || String(doc.data().class) !== targetClass);
+  if (invalid) throw new HttpsError('failed-precondition',
+    'Every selected student must be approved, active and enrolled in the examination class.');
 }
 
 // Admin-only callable: saves public questions separately from the private answer key.
@@ -131,7 +176,10 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
     }
 
     const examRef = d.examId ? db.doc(`exams/${String(d.examId)}`) : db.collection('exams').doc();
+    const assignment = normalizeExamAssignment(d, targetClass);
+    await validateExamAssignment(assignment, targetClass);
     const publicData = {
+      ...assignment,
       schemaVersion: 2,
       quizMode: 'exam',
       title,
@@ -154,51 +202,55 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
       ...(d.examId ? {} : { createdAt: FieldValue.serverTimestamp() })
     };
 
-    const existingExamSnap = await examRef.get();
-    if (existingExamSnap.exists) {
-      const existing = existingExamSnap.data();
-      const wasPublished = Boolean(existing.publishedAt) || existing.status === 'published';
-      if (wasPublished) {
-        const sameDate = (a, b) => (a?.toMillis?.() ?? null) === (b?.toMillis?.() ?? null);
-        const existingKeySnap = await db.doc(`examAnswerKeys/${examRef.id}`).get();
-        const immutableUnchanged =
-          existing.schemaVersion === 2 &&
-          existing.title === publicData.title &&
-          existing.targetClass === publicData.targetClass &&
-          existing.examType === publicData.examType &&
-          existing.questionFormat === publicData.questionFormat &&
-          JSON.stringify(existing.subjects || []) === JSON.stringify(publicData.subjects) &&
-          existing.durationMinutes === publicData.durationMinutes &&
-          existing.totalQuestions === publicData.totalQuestions &&
-          JSON.stringify(existing.markingScheme || {}) === JSON.stringify(publicData.markingScheme) &&
-          existing.attemptsAllowed === publicData.attemptsAllowed &&
-          existing.questionOrder === publicData.questionOrder &&
-          existing.instructions === publicData.instructions &&
-          sameDate(existing.scheduledStart, publicData.scheduledStart) &&
-          sameDate(existing.scheduledEnd, publicData.scheduledEnd) &&
-          JSON.stringify(existing.questions || []) === JSON.stringify(publicData.questions) &&
-          JSON.stringify(existingKeySnap.data()?.questions || []) === JSON.stringify(prepared.privateQuestions);
-        if (!immutableUnchanged) {
-          throw new HttpsError('failed-precondition', 'A published examination is locked. Create a new examination to change its questions, answers, timing or marking scheme.');
+    const keyRef = db.doc(`examAnswerKeys/${examRef.id}`);
+    await db.runTransaction(async tx => {
+      const attemptsQuery = db.collection('examAttempts').where('examId', '==', examRef.id);
+      const sessionsQuery = db.collection('examSessions').where('examId', '==', examRef.id);
+      const [existingSnap, existingKeySnap, attemptsSnap, sessionsSnap] = await Promise.all([
+        tx.get(examRef), tx.get(keyRef), tx.get(attemptsQuery), tx.get(sessionsQuery)
+      ]);
+      if (existingSnap.exists) {
+        const existing = existingSnap.data();
+        const wasPublished = Boolean(existing.publishedAt) || existing.status === 'published';
+        const hasStarted = Boolean(existing.firstAttemptStartedAt)
+          || !attemptsSnap.empty || !sessionsSnap.empty;
+        if (wasPublished && hasStarted) {
+          const sameDate = (a, b) => (a?.toMillis?.() ?? null) === (b?.toMillis?.() ?? null);
+          const immutableUnchanged =
+            existing.schemaVersion === 2 &&
+            existing.title === publicData.title &&
+            existing.targetClass === publicData.targetClass &&
+            (existing.assignmentMode || 'class') === publicData.assignmentMode &&
+            JSON.stringify(existing.assignedStudentUids || []) === JSON.stringify(publicData.assignedStudentUids) &&
+            existing.examType === publicData.examType &&
+            existing.questionFormat === publicData.questionFormat &&
+            JSON.stringify(existing.subjects || []) === JSON.stringify(publicData.subjects) &&
+            existing.durationMinutes === publicData.durationMinutes &&
+            existing.totalQuestions === publicData.totalQuestions &&
+            JSON.stringify(existing.markingScheme || {}) === JSON.stringify(publicData.markingScheme) &&
+            existing.attemptsAllowed === publicData.attemptsAllowed &&
+            existing.questionOrder === publicData.questionOrder &&
+            existing.instructions === publicData.instructions &&
+            sameDate(existing.scheduledStart, publicData.scheduledStart) &&
+            sameDate(existing.scheduledEnd, publicData.scheduledEnd) &&
+            JSON.stringify(existing.questions || []) === JSON.stringify(publicData.questions) &&
+            JSON.stringify(existingKeySnap.data()?.questions || []) === JSON.stringify(prepared.privateQuestions);
+          if (!immutableUnchanged) {
+            throw new HttpsError('failed-precondition', 'A student has already started or attempted this examination. Its paper, timing, assignment and marking scheme are locked.');
+          }
         }
+        if (existing.publishedAt) publicData.publishedAt = existing.publishedAt;
       }
-    }
-
-    if (status === 'published' && !d.examId) publicData.publishedAt = FieldValue.serverTimestamp();
-    if (status === 'published' && d.examId) {
-      const oldExam = existingExamSnap.exists ? existingExamSnap.data() : {};
-      if (!oldExam.publishedAt) publicData.publishedAt = FieldValue.serverTimestamp();
-    }
-
-    const batch = db.batch();
-    batch.set(examRef, publicData, { merge: true });
-    batch.set(db.doc(`examAnswerKeys/${examRef.id}`), {
-      examId: examRef.id,
-      schemaVersion: 2,
-      questions: prepared.privateQuestions,
-      updatedAt: FieldValue.serverTimestamp()
+      if (status === 'published' && !publicData.publishedAt) {
+        publicData.publishedAt = FieldValue.serverTimestamp();
+      }
+      tx.set(examRef, publicData, { merge: true });
+      tx.set(keyRef, {
+        examId: examRef.id, schemaVersion: 2,
+        questions: prepared.privateQuestions,
+        updatedAt: FieldValue.serverTimestamp()
+      }, { merge: true });
     });
-    await batch.commit();
     return { examId: examRef.id, status, schemaVersion: 2, questionFormat: prepared.questionFormat };
   }
 
@@ -234,7 +286,10 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
     correctIndex: Number(q.correctIndex),
     explanation: String(q.explanation || '')
   }));
+  const assignment = normalizeExamAssignment(d, targetClass);
+  await validateExamAssignment(assignment, targetClass);
   const publicData = {
+    ...assignment,
     schemaVersion: 1,
     quizMode: 'exam',
     title,
@@ -268,6 +323,8 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
       const immutableUnchanged =
         existing.title === publicData.title &&
         existing.targetClass === publicData.targetClass &&
+        (existing.assignmentMode || 'class') === publicData.assignmentMode &&
+        JSON.stringify(existing.assignedStudentUids || []) === JSON.stringify(publicData.assignedStudentUids) &&
         existing.examType === publicData.examType &&
         existing.questionFormat === publicData.questionFormat &&
         JSON.stringify(existing.subjects || []) === JSON.stringify(publicData.subjects) &&
@@ -352,16 +409,19 @@ exports.adminSetExamAvailability = onCall({ region: REGION }, async (request) =>
   if (new Set(examIds).size !== examIds.length) {
     throw new HttpsError('invalid-argument', 'An examination may be selected only once.');
   }
-  if (!['hide', 'restore'].includes(action)) {
-    throw new HttpsError('invalid-argument', 'Choose either hide or restore.');
+  if (!['hide', 'restore', 'close', 'reopen'].includes(action)) {
+    throw new HttpsError('invalid-argument', 'Choose hide, restore, close or reopen.');
   }
   const suppliedReason = String(request.data?.reason || '').trim();
   if (suppliedReason.length > 250) {
     throw new HttpsError('invalid-argument', 'The reason must not exceed 250 characters.');
   }
-  const reason = suppliedReason || (action === 'hide'
-    ? 'Hidden from student access by administrator'
-    : 'Restored for student access by administrator');
+  const reason = suppliedReason || ({
+    hide: 'Hidden from student access by administrator',
+    restore: 'Restored for student access by administrator',
+    close: 'Closed to new attempts by administrator',
+    reopen: 'Reopened for new attempts by administrator'
+  }[action]);
   const refs = examIds.map((id) => db.doc(`exams/${id}`));
   const auditRef = db.collection('examAvailabilityAuditLogs').doc();
   const now = Timestamp.now();
@@ -387,6 +447,32 @@ exports.adminSetExamAvailability = onCall({ region: REGION }, async (request) =>
             studentAvailabilityUpdatedAt: now, studentAvailabilityUpdatedBy: adminUid,
             updatedAt: now
           }
+        };
+      }
+
+      if (action === 'close') {
+        if (exam.status !== 'published' || exam.studentHidden === true || exam.manuallyClosed === true) {
+          throw new HttpsError('failed-precondition',
+            '"' + String(exam.title || examIds[index]) + '" is not an open published examination. No examinations were changed.');
+        }
+        return {
+          ref: refs[index], examId: examIds[index], title: String(exam.title || 'Secure Examination'),
+          targetClass: String(exam.targetClass || ''), fromStatus: 'published', toStatus: 'closed',
+          update: { manuallyClosed: true, manuallyClosedAt: now, manuallyClosedBy: adminUid,
+            studentAvailabilityUpdatedAt: now, studentAvailabilityUpdatedBy: adminUid, updatedAt: now }
+        };
+      }
+
+      if (action === 'reopen') {
+        if (exam.status !== 'published' || exam.studentHidden === true || exam.manuallyClosed !== true) {
+          throw new HttpsError('failed-precondition',
+            '"' + String(exam.title || examIds[index]) + '" is not a manually closed published examination. No examinations were changed.');
+        }
+        return {
+          ref: refs[index], examId: examIds[index], title: String(exam.title || 'Secure Examination'),
+          targetClass: String(exam.targetClass || ''), fromStatus: 'closed', toStatus: 'published',
+          update: { manuallyClosed: false, manuallyReopenedAt: now, manuallyReopenedBy: adminUid,
+            studentAvailabilityUpdatedAt: now, studentAvailabilityUpdatedBy: adminUid, updatedAt: now }
         };
       }
 
@@ -416,6 +502,67 @@ exports.adminSetExamAvailability = onCall({ region: REGION }, async (request) =>
       }))
     });
     return { auditId: auditRef.id, action, changedCount: changes.length };
+  });
+});
+
+
+// Admin-only, audited student lifecycle management. This never erases academic records.
+exports.adminSetStudentLifecycle = onCall({ region: REGION }, async (request) => {
+  const actorUid = requireAdmin(request);
+  const studentUid = String(request.data?.studentUid || '').trim();
+  const action = String(request.data?.action || '').trim();
+  const reason = String(request.data?.reason || '').trim();
+  const confirmEmail = String(request.data?.confirmEmail || '').trim().toLowerCase();
+  if (!studentUid || studentUid.length > 128) throw new HttpsError('invalid-argument', 'A valid student account is required.');
+  if (!['deactivate', 'reactivate', 'archive', 'request_permanent_delete'].includes(action)) {
+    throw new HttpsError('invalid-argument', 'Choose deactivate, reactivate, archive or request_permanent_delete.');
+  }
+  if (reason.length < 5 || reason.length > 500) throw new HttpsError('invalid-argument', 'Provide a reason between 5 and 500 characters.');
+  const studentRef = db.doc('students/' + studentUid);
+  const auditRef = db.collection('studentLifecycleAuditLogs').doc();
+  const now = Timestamp.now();
+  return db.runTransaction(async tx => {
+    const studentSnap = await tx.get(studentRef);
+    if (!studentSnap.exists) throw new HttpsError('not-found', 'Student profile not found.');
+    const student = studentSnap.data();
+    if (student.status !== 'approved') throw new HttpsError('failed-precondition', 'Only approved student profiles can use lifecycle actions.');
+    const current = student.lifecycleStatus || 'active';
+    if (action === 'deactivate' && current !== 'active') throw new HttpsError('failed-precondition', 'Only an active student can be deactivated.');
+    if (action === 'archive' && current !== 'inactive') throw new HttpsError('failed-precondition', 'Deactivate the student before archiving the profile.');
+    if (action === 'request_permanent_delete') {
+      if (!['inactive', 'archived'].includes(current)) throw new HttpsError('failed-precondition', 'Deactivate or archive the student before requesting permanent deletion.');
+      if (confirmEmail !== String(student.email || '').trim().toLowerCase()) throw new HttpsError('failed-precondition', 'The student email confirmation did not match.');
+    }
+    if (action === 'reactivate' && current === 'active') throw new HttpsError('failed-precondition', 'This student is already active.');
+    if (action !== 'reactivate') {
+      const sessions = await tx.get(db.collection('examSessions').where('studentUid', '==', studentUid));
+      if (sessions.docs.some(doc => doc.data()?.status === 'in_progress')) {
+        throw new HttpsError('failed-precondition', 'This student has an examination in progress. Let the student finish or submit it before changing account access.');
+      }
+    }
+    const nextLifecycle = ({ deactivate: 'inactive', reactivate: 'active', archive: 'archived', request_permanent_delete: 'deletion_requested' })[action];
+    const update = {
+      lifecycleStatus: nextLifecycle, lifecycleUpdatedAt: now, lifecycleUpdatedBy: actorUid,
+      lifecycleReason: reason, updatedAt: FieldValue.serverTimestamp()
+    };
+    if (action === 'request_permanent_delete') {
+      update.deletionRequestedAt = now; update.deletionRequestedBy = actorUid; update.deletionRequestReason = reason;
+    }
+    if (action === 'reactivate') {
+      update.deletionRequestedAt = FieldValue.delete(); update.deletionRequestedBy = FieldValue.delete(); update.deletionRequestReason = FieldValue.delete();
+    }
+    tx.update(studentRef, update);
+    tx.create(auditRef, {
+      action, studentUid, studentName: String(student.name || ''), studentEmail: String(student.email || ''),
+      reason, actorUid, actorEmail: request.auth?.token?.email || null, occurredAt: now
+    });
+    const messages = {
+      deactivate: 'Student deactivated. Login and learning access are blocked; academic history is preserved.',
+      reactivate: 'Student reactivated. Existing academic history is preserved.',
+      archive: 'Student archived. Login is blocked and academic history remains available to Admin.',
+      request_permanent_delete: 'Permanent-deletion request recorded. Access is blocked, but no records have been erased; retention review is required before final deletion.'
+    };
+    return { studentUid, lifecycleStatus: nextLifecycle, auditId: auditRef.id, message: messages[action] };
   });
 });
 
@@ -460,6 +607,31 @@ exports.getActiveExamSession = onCall({ region: REGION }, async (request) => {
   };
 });
 
+// Student-facing exam discovery is server-filtered so selected-student exams
+// are never exposed through a broad class-level Firestore query.
+exports.getAvailableSecureExams = onCall({ region: REGION }, async (request) => {
+  const uid = requireAuth(request);
+  const student = await requireApprovedStudent(uid);
+  const targetClass = String(student.class || '');
+  const snapshot = await db.collection('exams')
+    .where('targetClass', '==', targetClass)
+    .where('status', '==', 'published')
+    .get();
+  const exams = snapshot.docs
+    .filter(doc => {
+      const exam = doc.data();
+      return exam.assignmentMode !== 'selected'
+        || (Array.isArray(exam.assignedStudentUids) && exam.assignedStudentUids.includes(uid));
+    })
+    .map(doc => {
+      const exam = doc.data();
+      return { id: doc.id, ...exam,
+        scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
+        scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null };
+    });
+  return { exams };
+});
+
 exports.startExam = onCall({ region: REGION }, async (request) => {
   const uid = requireAuth(request);
   const student = await requireApprovedStudent(uid);
@@ -478,13 +650,17 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
       tx.get(examRef), tx.get(db.doc(`students/${uid}`)), tx.get(participationRef),
       tx.get(keyRef), tx.get(lockRef), tx.get(allParticipationQuery)
     ]);
-    if (!examSnap.exists || !studentSnap.exists || studentSnap.data().status !== 'approved') {
+    if (!examSnap.exists || !studentSnap.exists || studentSnap.data().status !== 'approved' || !isStudentLifecycleActive(studentSnap.data())) {
       throw new HttpsError('permission-denied', 'Student or exam is unavailable.');
     }
     const exam = examSnap.data();
     const studentRecord = studentSnap.data();
     if (exam.status !== 'published' || exam.targetClass !== String(studentRecord.class)) {
       throw new HttpsError('permission-denied', 'This exam is not available for your class.');
+    }
+    if (exam.assignmentMode === 'selected'
+      && !((exam.assignedStudentUids || []).includes(uid))) {
+      throw new HttpsError('permission-denied', 'This examination has not been assigned to your account.');
     }
     if (!keySnap.exists) throw new HttpsError('internal', 'The exam answer key is missing. Contact the institute.');
 
@@ -523,6 +699,7 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
     }
 
     const participation = participationSnap.exists ? participationSnap.data() : { attemptCount: 0, activeSessionId: null };
+    if (exam.manuallyClosed === true) throw new HttpsError('failed-precondition', 'This examination has been closed by the institute.');
     if (exam.scheduledStart && now.toMillis() < exam.scheduledStart.toMillis()) throw new HttpsError('failed-precondition', 'This exam has not started yet.');
     if (exam.scheduledEnd && now.toMillis() >= exam.scheduledEnd.toMillis()) throw new HttpsError('failed-precondition', 'The exam availability window has ended.');
     if (exam.attemptsAllowed !== 'unlimited' && Number(participation.attemptCount || 0) >= Number(exam.attemptsAllowed || 1)) {
@@ -533,6 +710,7 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
     const deadlineMillis = exam.scheduledEnd ? Math.min(now.toMillis() + durationMs, exam.scheduledEnd.toMillis()) : now.toMillis() + durationMs;
     const deadline = Timestamp.fromMillis(deadlineMillis);
     const questions = order.map(i => exam.questions[i]);
+    tx.update(examRef, { firstAttemptStartedAt: exam.firstAttemptStartedAt || FieldValue.serverTimestamp() });
     tx.create(sessionRef, {
       examId, examTitle: exam.title, studentUid: uid, studentName: studentRecord.name || 'Student',
       studentClass: String(studentRecord.class), status: 'in_progress', answers: Array(questions.length).fill(-1),

@@ -325,6 +325,11 @@ import { doc, getDoc, serverTimestamp, setDoc } from "https://www.gstatic.com/fi
                     showMessage(loginMessage, "Your registration is awaiting admin approval.", "info");
                     return;
                 }
+                if (studentData.lifecycleStatus && studentData.lifecycleStatus !== "active") {
+                    await signOut(auth);
+                    showMessage(loginMessage, "Your PMC account is " + studentData.lifecycleStatus.replaceAll("_", " ") + ". Please contact the institute.", "error");
+                    return;
+                }
 
                 document.getElementById("loginForm").reset();
 

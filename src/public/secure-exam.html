@@ -13,7 +13,7 @@ header{background:linear-gradient(135deg,#102a56,#24528b);color:#fff;padding:22p
 header .bar{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}h1{margin:0 0 6px;font-size:22px}header p{margin:0;color:#dbeafe;font-size:13px}
 main{max-width:1000px;margin:24px auto;padding:0 16px 32px}.welcome,.panel{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px;margin-bottom:18px}
 .welcome{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.welcome h2{margin:0 0 5px}.welcome p{margin:0;color:var(--muted)}.panel h2{margin:0 0 7px;color:var(--navy)}.intro{margin:0 0 14px;color:var(--muted);line-height:1.5}
-.exam-card,.history-card{border:1px solid var(--line);border-radius:9px;padding:15px;margin:10px 0;background:#fff}.exam-card h3,.history-card h3{margin:0 0 7px;color:var(--navy)}.meta{margin:0 0 12px;color:var(--muted);font-size:13px;line-height:1.5}
+.exam-card,.history-card{border:1px solid var(--line);border-radius:9px;padding:15px;margin:10px 0;background:#fff}.exam-card h3,.history-card h3{margin:0 0 7px;color:var(--navy)}.meta{margin:0 0 12px;color:var(--muted);font-size:13px;line-height:1.5}.availability-label{display:inline-block;margin:0 0 8px;padding:4px 8px;border-radius:6px;font-size:12px;font-weight:700}.availability-upcoming{background:#eff6ff;color:#1d4ed8}.availability-available{background:#ecfdf3;color:#166534}.availability-closed{background:#f1f5f9;color:#475569}.availability-submitted{background:#ecfdf3;color:#166534}
 button{border:0;border-radius:7px;padding:10px 15px;background:var(--blue);color:#fff;font-weight:700;cursor:pointer}button:disabled{opacity:.55;cursor:not-allowed}.secondary{background:#fff;color:var(--navy);border:1px solid #cbd5e1}.status{margin:12px 0;color:var(--muted);line-height:1.5}.empty{padding:15px;background:#f8fafc;border-radius:8px;color:var(--muted)}.history-card details summary{cursor:pointer;font-weight:700;color:var(--navy)}.review-item{padding:11px 0;border-top:1px solid var(--line)}.review-item p{margin:6px 0;line-height:1.5;font-size:13px}.review-item mjx-container[display="true"]{max-width:100%;overflow-x:auto;overflow-y:hidden;padding:2px 0}.result-line{font-weight:700;color:var(--green)}footer{text-align:center;color:var(--muted);font-size:12px;padding:18px}
 .instructions-dialog{width:min(720px,calc(100% - 28px));max-height:min(82vh,760px);border:0;border-radius:14px;padding:0;box-shadow:0 22px 70px rgba(15,23,42,.28);color:#172b4d}
 .instructions-dialog::backdrop{background:rgba(15,23,42,.58)}
@@ -48,7 +48,7 @@ import { auth, db, functions } from "./js/firebase-client.js";
 import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
 import { doc, getDoc, collection, query, where, getDocs } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
-const $=id=>document.getElementById(id), startExam=httpsCallable(functions,"startExam"), getActiveExamSession=httpsCallable(functions,"getActiveExamSession");
+const $=id=>document.getElementById(id), startExam=httpsCallable(functions,"startExam"), getActiveExamSession=httpsCallable(functions,"getActiveExamSession"), getAvailableSecureExams=httpsCallable(functions,"getAvailableSecureExams");
 let student=null;
 function message(value,error=false){$("examMessage").textContent=value;$("examMessage").style.color=error?"#b42318":"#64748b";}
 function empty(container,text){const p=document.createElement("p");p.className="empty";p.textContent=text;container.replaceChildren(p);}
@@ -104,12 +104,18 @@ $("confirmExamStart").addEventListener("click", async () => {
  try { await startExam({ examId: pending.examId }); try { sessionStorage.setItem("pmc-cbt-instructions:" + pending.examId, pending.instructions); } catch (_) {} pendingExamStart = null; closeExamInstructions(); location.assign("exam-player.html"); }
  catch (error) { pending.sourceButton.disabled = false; proceed.disabled = !$("examInstructionsAck").checked; $("examInstructionsMessage").textContent = error?.message || "Unable to start the examination."; $("examInstructionsMessage").style.color = "#b42318"; }
 });
+function formatDateTimeIST(value) {
+ const date = value && typeof value.toDate === "function" ? value.toDate() : (value ? new Date(value) : null);
+ if (!date || !Number.isFinite(date.getTime())) return "Submitted";
+ return new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "long", timeStyle: "short" }).format(date) + " IST";
+}
 function renderReview(container, attempt) {
  const card = document.createElement("article"); card.className = "history-card";
+ if (attempt.attemptId) card.id = "exam-attempt-" + attempt.attemptId;
  const heading = document.createElement("h3"); heading.textContent = attempt.examTitle || "Secure Examination";
  const meta = document.createElement("p"); meta.className = "meta";
  meta.textContent = `${attempt.totalQuestions || 0} questions · Score ${attempt.score ?? 0}/${attempt.maxScore ?? 0} · ${attempt.percentage ?? 0}% · ${attempt.correctCount ?? 0} correct · ${attempt.incorrectCount ?? 0} incorrect · ${attempt.unattemptedCount ?? 0} unattempted`;
- const result = document.createElement("p"); result.className = "result-line"; result.textContent = attempt.submittedAt?.toDate ? attempt.submittedAt.toDate().toLocaleString() : "Submitted";
+ const result = document.createElement("p"); result.className = "result-line"; result.textContent = formatDateTimeIST(attempt.submittedAt);
  const details = document.createElement("details"); const summary = document.createElement("summary"); summary.textContent = "View answer review"; details.appendChild(summary);
  details.addEventListener("toggle", async () => { if (!details.open || details.dataset.mathTypeset === "true") return; try { if (await waitForMathJax()) { await window.MathJax.typesetPromise([details]); details.dataset.mathTypeset = "true"; } } catch (error) { console.error("Secure CBT answer-review MathJax error:", error); } });
  (attempt.questionSnapshot || []).forEach((q, index) => {
@@ -124,22 +130,96 @@ function renderReview(container, attempt) {
  });
  card.append(heading, meta, result, details); container.appendChild(card);
 }
-async function loadExams() {
+function examDateValue(value) {
+ const date = value?.toDate ? value.toDate() : value ? new Date(value) : null;
+ return date && Number.isFinite(date.getTime()) ? date : null;
+}
+function formatExamTimeIST(value) {
+ const date = examDateValue(value);
+ if (!date) return "";
+ return new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }).format(date) + " IST";
+}
+let publishedExamsForDisplay = [];
+let attemptsByExam = new Map();
+let availabilityRefreshTimer = null;
+
+function studentExamAvailability(exam, nowMillis, submittedAttempts) {
+ const start = examDateValue(exam.scheduledStart), end = examDateValue(exam.scheduledEnd);
+ const allowed = exam.attemptsAllowed === "unlimited" ? Infinity : Math.max(1, Number(exam.attemptsAllowed) || 1);
+ if (submittedAttempts.length >= allowed) return { state: "submitted", label: "Attempt Submitted", detail: "You have used all " + allowed + " allowed attempt(s).", canStart: false };
+ if (exam.manuallyClosed === true) return { state: "closed", label: "Closed", detail: "Closed by the institute. New attempts are not available.", canStart: false };
+ if (start && nowMillis < start.getTime()) return { state: "upcoming", label: "Upcoming", detail: "Opens " + formatExamTimeIST(start), canStart: false };
+ if (end && nowMillis >= end.getTime()) return { state: "closed", label: "Closed", detail: "Closed " + formatExamTimeIST(end), canStart: false };
+ return { state: "available", label: "Available", detail: end ? "Closes " + formatExamTimeIST(end) : "You can start this examination now.", canStart: true };
+}
+function renderExamCards() {
  const host = $("examList"); host.replaceChildren();
- const examsQuery = query(collection(db, "exams"), where("targetClass", "==", String(student.class)), where("status", "==", "published"));
- const snap = await getDocs(examsQuery);
- if (snap.empty) { empty(host, "No published examinations are currently available for your class."); return; }
- snap.forEach(documentSnapshot => {
-  const exam = documentSnapshot.data(), card = document.createElement("article"); card.className = "exam-card";
+ if (!publishedExamsForDisplay.length) { empty(host, "No published examinations are currently available for your class."); return; }
+ publishedExamsForDisplay.forEach(item => {
+  const id = item.id, exam = item.exam, attempts = attemptsByExam.get(id) || [];
+  const availability = studentExamAvailability(exam, Date.now(), attempts);
+  const card = document.createElement("article"); card.className = "exam-card";
   const title = document.createElement("h3"); title.textContent = exam.title || "Secure Examination";
+  const status = document.createElement("span"); status.className = "availability-label availability-" + availability.state; status.textContent = availability.label;
   const meta = document.createElement("p"); meta.className = "meta"; const marks = exam.markingScheme || {};
-  meta.textContent = `${(exam.subjects || []).join(", ")} · ${exam.totalQuestions || exam.questions?.length || 0} questions · ${exam.durationMinutes || 0} minutes · +${marks.correct ?? 4} / ${marks.incorrect ?? -1}`;
-  const button = document.createElement("button"); button.type = "button"; button.textContent = "Read Instructions & Start";
-  button.addEventListener("click", () => openExamInstructions(documentSnapshot.id, exam.instructions, button));
-  card.append(title, meta, button); host.appendChild(card);
+  meta.textContent = (exam.subjects || []).join(", ") + " · " + (exam.totalQuestions || (exam.questions && exam.questions.length) || 0) + " questions · " + (exam.durationMinutes || 0) + " minutes · +" + (marks.correct ?? 4) + " / " + (marks.incorrect ?? -1) + " · " + availability.detail;
+  const button = document.createElement("button"); button.type = "button";
+  button.textContent = availability.state === "submitted" ? "Attempt Submitted" : availability.state === "upcoming" ? "Opens " + formatExamTimeIST(exam.scheduledStart) : availability.state === "closed" ? "Examination Closed" : "Read Instructions & Start";
+  button.disabled = !availability.canStart;
+  if (availability.canStart) button.addEventListener("click", () => openExamInstructions(id, exam.instructions, button));
+  card.append(title, status, meta, button);
+  if (availability.state === "submitted" && attempts[0] && attempts[0].attemptId) {
+   const view = document.createElement("button"); view.type = "button"; view.className = "secondary"; view.textContent = "View Latest Result";
+   view.addEventListener("click", () => {
+    const target = document.getElementById("exam-attempt-" + attempts[0].attemptId);
+    if (target) { target.scrollIntoView({ behavior: "smooth", block: "start" }); const details = target.querySelector("details"); if (details) details.open = true; }
+   });
+   card.appendChild(view);
+  }
+  host.appendChild(card);
  });
 }
-async function loadHistory(){const host=$("examHistory");host.replaceChildren();const snap=await getDocs(query(collection(db,"examAttempts"),where("studentUid","==",student.uid)));if(snap.empty){empty(host,"No completed Secure CBT attempts yet.");return;}const attempts=snap.docs.map(d=>d.data()).sort((a,b)=>(b.submittedAt?.toMillis?.()||0)-(a.submittedAt?.toMillis?.()||0));attempts.forEach(attempt=>renderReview(host,attempt));}
-onAuthStateChanged(auth,async user=>{if(!user){location.replace("student-login.html");return;}try{const snap=await getDoc(doc(db,"students",user.uid));if(!snap.exists()||snap.data().status!=="approved"){await signOut(auth);location.replace("student-login.html");return;}student={uid:user.uid,...snap.data()};$("welcome").textContent=`Welcome, ${student.name||"Student"}`;$("studentInfo").textContent=`Approved Class ${student.class}`;$("logout").hidden=false;const active=await getActiveExamSession();if(active.data?.active){location.replace("exam-player.html");return;}message("No examination is currently in progress. Choose an available examination below.");await Promise.all([loadExams(),loadHistory()]);}catch(e){console.error(e);message("Unable to load the examination centre. Please try again.",true);}});
+async function loadExams() {
+ const response = await getAvailableSecureExams();
+ publishedExamsForDisplay = (response.data?.exams || []).map(exam => ({ id: exam.id, exam }));
+ renderExamCards();
+ if (availabilityRefreshTimer) window.clearInterval(availabilityRefreshTimer);
+ availabilityRefreshTimer = window.setInterval(() => { if (!document.hidden) renderExamCards(); }, 15000);
+}
+async function loadHistory() {
+ const host = $("examHistory"); host.replaceChildren();
+ const snap = await getDocs(query(collection(db, "examAttempts"), where("studentUid", "==", student.uid)));
+ const attempts = snap.docs.map(d => ({ ...d.data(), attemptId: d.id }))
+  .sort((a,b) => (b.submittedAt?.toMillis?.() || 0) - (a.submittedAt?.toMillis?.() || 0));
+ attemptsByExam = new Map();
+ attempts.forEach(attempt => {
+  if (!attempt.examId) return;
+  if (!attemptsByExam.has(attempt.examId)) attemptsByExam.set(attempt.examId, []);
+  attemptsByExam.get(attempt.examId).push(attempt);
+ });
+ if (!attempts.length) empty(host, "No completed Secure CBT attempts yet.");
+ else attempts.forEach(attempt => renderReview(host, attempt));
+ return attempts;
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && publishedExamsForDisplay.length) renderExamCards(); });
+window.addEventListener("focus", () => { if (publishedExamsForDisplay.length) renderExamCards(); });
+onAuthStateChanged(auth, async user => {
+ if (!user) { location.replace("student-login.html"); return; }
+ try {
+  const snap = await getDoc(doc(db, "students", user.uid));
+  if (!snap.exists() || snap.data().status !== "approved" || (snap.data().lifecycleStatus && snap.data().lifecycleStatus !== "active")) {
+   await signOut(auth); location.replace("student-login.html"); return;
+  }
+  student = { uid: user.uid, ...snap.data() };
+  $("welcome").textContent = "Welcome, " + (student.name || "Student");
+  $("studentInfo").textContent = "Approved Class " + student.class;
+  $("logout").hidden = false;
+  const active = await getActiveExamSession();
+  if (active.data?.active) { location.replace("exam-player.html"); return; }
+  message("No examination is currently in progress. Choose an available examination below.");
+  await loadHistory();
+  await loadExams();
+ } catch (e) { console.error(e); message("Unable to load the examination centre. Please try again.", true); }
+});
 $("logout").addEventListener("click",async()=>{await signOut(auth);location.replace("student-login.html");});$("backToPortal").addEventListener("click",()=>location.assign("student-portal.html"));
 </script></body></html>

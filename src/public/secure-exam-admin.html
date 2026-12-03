@@ -360,13 +360,23 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
         margin:0;
     }
 }
+.student-preview-dialog{width:min(860px,calc(100% - 28px));max-height:90vh;overflow:auto;border:0;border-radius:14px;padding:22px;box-shadow:0 22px 70px rgba(15,23,42,.3)}
+.student-preview-dialog::backdrop{background:rgba(15,23,42,.6)}
+.student-preview-dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--border);padding-bottom:12px;margin-bottom:16px}
+.student-preview-header p{color:var(--muted)}
+.student-preview-question{border:1px solid var(--border);border-radius:10px;padding:16px;margin:12px 0;background:#fff}
+.student-preview-question>p{line-height:1.6;white-space:pre-wrap}
+.student-preview-option{display:flex;align-items:flex-start;gap:9px;margin:9px 0;font-weight:normal}
+.student-preview-option input{width:auto;margin:3px 0 0}
+.portal-home-link{display:inline-block;margin-top:12px;padding:8px 12px;border:1px solid rgba(255,255,255,.6);border-radius:7px;color:#fff;text-decoration:none;font-size:14px;font-weight:700}.portal-home-link:hover{background:rgba(255,255,255,.12)}
 </style>
 </head>
 <body>
 <div class="page">
 <header>
     <h1>Pandey Mathematics Classes</h1>
-    <p>Administrator Workspace · Student Learning Portal</p>
+    <p>Secure Examination Administration</p>
+    <a class="portal-home-link" href="admin-portal.html">Back to Admin Portal</a>
 </header>
 
 <section class="panel" id="loginSection">
@@ -386,31 +396,20 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
     <div class="section-heading">
         <div>
             <h2>Welcome, Admin</h2>
-            <p class="hint">Manage student access and learning resources.</p>
+            <p class="hint">Create, schedule and review formal Secure CBT examinations.</p>
         </div>
         <button id="logoutButton" class="secondary-button">Logout</button>
     </div>
     <hr>
-    <h2>Portal Overview</h2>
+    <h2>Examination Overview</h2>
     <div class="overview-grid" aria-live="polite">
-        <div class="stat-card"><span>Total Students</span><strong id="statTotalStudents">—</strong></div>
-        <div class="stat-card"><span>Pending Approvals</span><strong id="statPendingStudents">—</strong></div>
-        <div class="stat-card"><span>Published Quizzes</span><strong id="statPublishedQuizzes">—</strong></div>
-        <div class="stat-card"><span>Total Quiz Attempts</span><strong id="statQuizAttempts">—</strong></div>
-    </div>
-    <hr>
-    <div class="section-heading">
-        <h2>Registered Students</h2>
-        <button id="refreshButton">Refresh Student List</button>
+        <div class="stat-card"><span>Total Examinations</span><strong id="statTotalExams">—</strong></div>
+        <div class="stat-card"><span>Published Examinations</span><strong id="statPublishedExams">—</strong></div>
+        <div class="stat-card"><span>Draft / Inactive</span><strong id="statDraftExams">—</strong></div>
+        <div class="stat-card"><span>Submitted Attempts</span><strong id="statExamAttempts">—</strong></div>
     </div>
     <p id="dashboardMessage" class="message" role="status"></p>
-    <div class="filter-grid">
-        <div><label for="studentSearch">Search student</label><input id="studentSearch" type="search" placeholder="Name or email"></div>
-        <div><label for="studentStatusFilter">Filter by status</label><select id="studentStatusFilter"><option value="all">All statuses</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select></div>
-        <div><label for="studentClassFilter">Filter by class</label><select id="studentClassFilter"><option value="all">All classes</option><option value="6">Class 6</option><option value="7">Class 7</option><option value="8">Class 8</option><option value="9">Class 9</option><option value="10">Class 10</option><option value="11">Class 11</option><option value="12">Class 12</option></select></div>
-    </div>
-    <div id="studentList"></div>
-
+</section>
 
 <section class="panel" id="examCreatorPanel">
     <div class="section-heading">
@@ -435,6 +434,20 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
                     <option value="8">Class 8</option><option value="9">Class 9</option>
                     <option value="10">Class 10</option><option value="11">Class 11</option><option value="12">Class 12</option>
                 </select>
+            </div>
+            <div class="full-width">
+                <label for="examAssignmentMode">Assign examination to</label>
+                <select id="examAssignmentMode">
+                    <option value="class">All active students in this class</option>
+                    <option value="selected">Selected students only</option>
+                </select>
+                <p class="hint">Students must be approved and active. Selected-student access is enforced by the server.</p>
+                <div id="examStudentAssignmentPanel" hidden>
+                    <input id="examStudentSearch" type="search" placeholder="Search students by name or email" aria-label="Search students">
+                    <p id="examStudentAssignmentMessage" class="hint" role="status">Choose a class to load its active students.</p>
+                    <div id="examStudentAssignmentList" class="form-grid"></div>
+                    <p id="examStudentAssignmentCount" class="hint">0 students selected</p>
+                </div>
             </div>
             <div>
                 <label for="examType">Examination Type</label>
@@ -467,7 +480,7 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
             <div><label for="examPositiveMarks">Marks for correct answer</label><input type="number" id="examPositiveMarks" min="0" max="100" step="0.25" value="4" required></div>
             <div><label for="examNegativeMarks">Negative marks for incorrect answer</label><input type="number" id="examNegativeMarks" min="0" max="100" step="0.25" value="1" required></div>
             <div><label for="examUnattemptedMarks">Marks for unattempted question</label><input type="number" id="examUnattemptedMarks" min="-100" max="100" step="0.25" value="0" required></div>
-            <div><label for="examStatus">Availability</label><select id="examStatus"><option value="draft">Draft</option><option value="scheduled">Scheduled</option><option value="published">Published</option><option value="inactive">Inactive</option></select></div>
+            <div><label for="examStatus">Student availability</label><select id="examStatus"><option value="publish-now">Publish immediately</option><option value="scheduled">Schedule for later</option><option value="inactive">Inactive (not visible)</option></select><p class="hint">Scheduled examinations appear as Upcoming. Students can start only during the configured time window. All times are interpreted in Indian Standard Time (IST).</p></div>
             <div><label for="examStart">Start date and time (optional)</label><input type="datetime-local" id="examStart"></div>
             <div><label for="examEnd">End date and time (optional)</label><input type="datetime-local" id="examEnd"></div>
             <div><label for="examAttemptsAllowed">Attempts allowed per student</label><select id="examAttemptsAllowed"><option value="1">1 attempt</option><option value="2">2 attempts</option><option value="3">3 attempts</option><option value="unlimited">Unlimited</option></select></div>
@@ -535,176 +548,13 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
         <div id="examConfigSummary"></div>
         <details><summary>View configuration data</summary><pre id="examConfigJson"></pre></details>
         <div class="exam-preview-actions">
+            <button type="button" id="previewExamAsStudentButton" class="secondary-button">Preview as Student</button>
             <button type="button" id="saveExamDraftButton">Save Exam as Draft</button>
-            <button type="button" id="publishExamButton">Publish Examination</button>
+            <button type="button" id="publishExamButton">Publish / Schedule Examination</button>
             <button type="button" id="downloadExamConfig">Download Configuration JSON</button>
             <button type="button" class="secondary-button" id="editExamConfig">Back to Edit</button>
         </div>
     </div>
-</section>
-
-<section class="panel" id="quizManagementPanel">
-    <h2>Quiz Management</h2>
-    <p class="hint">Create practice quizzes for Classes 6–12. Students can attempt published quizzes more than once.</p>
-    <form id="quizForm">
-        <label for="quizClass">Class</label>
-        <select id="quizClass" required>
-            <option value="">Choose Class</option>
-            <option value="6">Class 6</option><option value="7">Class 7</option>
-            <option value="8">Class 8</option><option value="9" selected>Class 9</option>
-            <option value="10">Class 10</option><option value="11">Class 11</option>
-            <option value="12">Class 12</option>
-        </select>
-        <label for="quizSubject">Subject</label>
-        <input id="quizSubject" value="Mathematics" required>
-        <label for="quizChapter">Chapter</label>
-        <input id="quizChapter" value="Chapter 1: Number Systems" required>
-        <label for="quizTitle">Quiz Title</label>
-        <input id="quizTitle" value="Number Systems – Practice Quiz" required>
-        <label for="quizDifficulty">Difficulty</label>
-        <select id="quizDifficulty" required>
-            <option>Mixed</option><option>Easy</option><option>Moderate</option><option>Challenging</option>
-        </select>
-        <hr>
-        <h3 id="quizQuestionHeading">Add Questions</h3>
-        <p id="quizEditModeMessage" class="hint" hidden>Editing an existing quiz. Save changes to update this quiz without creating a duplicate.</p>
-        
-        <label for="questionText">Question (LaTeX can be typed, e.g. \(\\sqrt{2}\))</label>
-        <textarea id="questionText" placeholder="Enter the question"></textarea>
-        <div class="form-grid">
-            <div><label for="option0">Option A</label><input id="option0"></div>
-            <div><label for="option1">Option B</label><input id="option1"></div>
-            <div><label for="option2">Option C</label><input id="option2"></div>
-            <div><label for="option3">Option D</label><input id="option3"></div>
-        </div>
-        <label for="correctOption">Correct Answer</label>
-        <select id="correctOption" required>
-            <option value="0">A</option><option value="1">B</option>
-            <option value="2">C</option><option value="3">D</option>
-        </select>
-        <label for="questionExplanation">Explanation (optional)</label>
-        <textarea id="questionExplanation" placeholder="Short explanation"></textarea>
-        <button type="button" id="addQuestionButton">Add Question to Quiz</button>
-        <p id="questionDraftMessage" class="message" role="status">No questions added yet.</p>
-        <div id="questionDraftList"></div>
-        <div class="quiz-actions">
-            <button type="submit">Save Quiz as Published</button>
-            <button type="button" class="secondary-button" id="resetQuizForm">Clear Form</button>
-        </div>
-    </form>
-    <p id="quizAdminMessage" class="message" role="status"></p>
-    <hr>
-    <div class="section-heading">
-        <h3>Existing Quizzes</h3>
-        <button type="button" id="refreshQuizzesButton">Refresh Quizzes</button>
-    </div>
-    <div id="quizList"></div>
-    <hr>
-    <div class="section-heading">
-        <h3>Student Quiz Attempts</h3>
-        <button type="button" id="refreshAttemptsButton">Refresh Attempts</button>
-    </div>
-    <div class="filter-grid">
-        <div><label for="attemptSearch">Search student / quiz</label><input id="attemptSearch" type="search" placeholder="Student name or quiz title"></div>
-        <div><label for="attemptClassFilter">Filter by class</label><select id="attemptClassFilter"><option value="all">All classes</option><option value="6">Class 6</option><option value="7">Class 7</option><option value="8">Class 8</option><option value="9">Class 9</option><option value="10">Class 10</option><option value="11">Class 11</option><option value="12">Class 12</option></select></div>
-        <div><label for="attemptQuizFilter">Filter by quiz</label><select id="attemptQuizFilter"><option value="all">All quizzes</option></select></div>
-    </div>
-    <div id="quizAttemptList"></div>
-</section>
-
-    <hr>
-    <h2>Manage Learning Resources</h2>
-    <p class="hint">Add learning material and organise it by class, category and chapter.</p>
-
-    <form id="resourceForm">
-        <input type="hidden" id="resourceId">
-        <div class="form-grid">
-            <div>
-                <label for="targetClass">Select Class</label>
-                <select id="targetClass" required>
-                    <option value="">Choose Class</option>
-                    <option value="6">Class 6</option>
-                    <option value="7">Class 7</option>
-                    <option value="8">Class 8</option>
-                    <option value="9">Class 9</option>
-                    <option value="10">Class 10</option>
-                    <option value="11">Class 11</option>
-                    <option value="12">Class 12</option>
-                    <option value="all">All Classes</option>
-                </select>
-            </div>
-            <div>
-                <label for="resourceCategory">Learning Category</label>
-                <select id="resourceCategory" required>
-                    <option value="">Choose Category</option>
-                    <option>Class Notes</option>
-                    <option>Practice Worksheets</option>
-                    <option>Tests and Assignments</option>
-                    <option>Previous Year Papers</option>
-                    <option>Video Lectures</option>
-                    <option>Formula and Revision Bank</option>
-                    <option>Olympiad and Advanced Mathematics</option>
-                    <option>Problem Lab</option>
-                    <option>Exam Strategy and Preparation</option>
-                    <option>Mathematics in Real Life</option>
-                    <option>Mathematical History</option>
-                    <option>Interactive Mathematics</option>
-                    <option>Mathematics Dictionary</option>
-                    <option>Other Resources</option>
-                </select>
-            </div>
-            <div>
-                <label for="resourceTitle">Resource Title</label>
-                <input type="text" id="resourceTitle" placeholder="Example: Class 10 Trigonometry Worksheet" required>
-            </div>
-            <div>
-                <label for="resourceChapter">Chapter / Topic</label>
-                <input type="text" id="resourceChapter" placeholder="Example: Introduction to Trigonometry">
-            </div>
-            <div>
-                <label for="resourceType">Resource Format</label>
-                <select id="resourceType" required>
-                    <option value="">Choose Format</option>
-                    <option value="PDF">PDF</option>
-                    <option value="Video">Video</option>
-                    <option value="Link">External Link</option>
-                </select>
-            </div>
-            <div>
-                <label for="resourceDifficulty">Difficulty Level</label>
-                <select id="resourceDifficulty">
-                    <option value="">Not specified</option>
-                    <option value="Basic">Basic</option>
-                    <option value="Intermediate">Intermediate</option>
-                    <option value="Advanced">Advanced</option>
-                </select>
-            </div>
-            <div class="full-width">
-                <label for="resourceDescription">Short Description (optional)</label>
-                <textarea id="resourceDescription" placeholder="Briefly explain what students will learn or practise."></textarea>
-            </div>
-            <div class="full-width">
-                <label for="resourceUrl">Resource Link</label>
-                <input type="url" id="resourceUrl" placeholder="Paste Google Drive, iCloud or YouTube link" required>
-                <p class="hint">For Google Drive PDFs, ensure the sharing permission allows intended students to view the file.</p>
-            </div>
-        </div>
-        <button type="submit" id="saveResourceButton">Add Resource</button>
-        <button type="button" id="cancelEditButton" class="secondary-button" hidden>Cancel Edit</button>
-    </form>
-
-    <p id="resourceMessage" class="message" role="status"></p>
-    <hr>
-    <div class="section-heading">
-        <h2>Existing Learning Resources</h2>
-        <button id="refreshResourcesButton">Refresh Materials</button>
-    </div>
-    <div class="filter-grid">
-        <div><label for="resourceSearch">Search resources</label><input id="resourceSearch" type="search" placeholder="Title or chapter"></div>
-        <div><label for="resourceClassFilter">Filter by class</label><select id="resourceClassFilter"><option value="all">All classes</option><option value="6">Class 6</option><option value="7">Class 7</option><option value="8">Class 8</option><option value="9">Class 9</option><option value="10">Class 10</option><option value="11">Class 11</option><option value="12">Class 12</option><option value="all-classes">All Classes resources</option></select></div>
-        <div><label for="resourceCategoryFilter">Filter by category</label><select id="resourceCategoryFilter"><option value="all">All categories</option><option>Class Notes</option><option>Practice Worksheets</option><option>Tests and Assignments</option><option>Previous Year Papers</option><option>Video Lectures</option><option>Formula and Revision Bank</option><option>Olympiad and Advanced Mathematics</option><option>Problem Lab</option><option>Exam Strategy and Preparation</option><option>Mathematics in Real Life</option><option>Mathematical History</option><option>Interactive Mathematics</option><option>Mathematics Dictionary</option><option>Other Resources</option></select></div>
-    </div>
-    <div id="resourceList"></div>
 </section>
 </main>
 </div>
@@ -778,9 +628,9 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
 </dialog>
 
 <script type="module">
-import { app, auth, db, functions } from "./js/firebase-client.js";
+import { auth, db, functions } from "./js/firebase-client.js";
 import { browserSessionPersistence, setPersistence, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
-import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, updateDoc, where } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
+import { collection, getDocs } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
 
 
@@ -803,6 +653,7 @@ const adminPreviewExamAnswerKeyCorrectionCallable = httpsCallable(functions, "ad
 const adminApplyExamAnswerKeyCorrectionCallable = httpsCallable(functions, "adminApplyExamAnswerKeyCorrection");
 const adminGetExamAttemptAuditCallable = httpsCallable(functions, "adminGetExamAttemptAudit");
 const adminSetExamAvailabilityCallable = httpsCallable(functions, "adminSetExamAvailability");
+const adminListExamStudentsCallable = httpsCallable(functions, "adminListExamStudents");
 const $ = (id) => document.getElementById(id);
 
 // Keep administrator authentication isolated to this browser tab. Student sign-in
@@ -833,16 +684,11 @@ const loginSection = $("loginSection");
 const dashboardSection = $("dashboardSection");
 const loginMessage = $("loginMessage");
 const dashboardMessage = $("dashboardMessage");
-const studentList = $("studentList");
-const resourceList = $("resourceList");
-const resourceMessage = $("resourceMessage");
-const resourceForm = $("resourceForm");
-let studentsCache = [];
-let resourcesCache = [];
-let quizzesCache = [];
-let attemptsCache = [];
+
 let secureExamsCache = [];
 let secureExamAttemptsCache = [];
+let examRosterCache = [];
+let selectedExamStudentUids = new Set();
 let examDraftQuestions = [];
 let savedExamId = null;
 let regradingAttempt = null;
@@ -851,10 +697,11 @@ let answerKeyCorrectionPreview = null;
 let answerKeyCorrectionEditRevision = 0;
 
 function updateOverview() {
-    $("statTotalStudents").textContent = studentsCache.length;
-    $("statPendingStudents").textContent = studentsCache.filter(s => s.status === "pending").length;
-    $("statPublishedQuizzes").textContent = quizzesCache.filter(q => q.active === true).length;
-    $("statQuizAttempts").textContent = attemptsCache.length;
+    const published = secureExamsCache.filter(exam => exam.status === "published").length;
+    $("statTotalExams").textContent = secureExamsCache.length;
+    $("statPublishedExams").textContent = published;
+    $("statDraftExams").textContent = secureExamsCache.length - published;
+    $("statExamAttempts").textContent = secureExamAttemptsCache.length;
 }
 
 // ADMIN LOGIN
@@ -880,10 +727,6 @@ $("adminLoginForm").addEventListener("submit", async (event) => {
         $("adminLoginForm").reset();
 
         await Promise.all([
-            loadStudents(),
-            loadResources(),
-            loadQuizzes(),
-            loadQuizAttempts(),
             loadSecureExams(),
             loadSecureExamAttempts()
         ]);
@@ -895,7 +738,118 @@ $("adminLoginForm").addEventListener("submit", async (event) => {
 
 
 
-// EXAM CREATOR — configuration preview only; no Firestore writes in this stage.
+// Student assignment roster is fetched through an admin-only callable; the
+// Secure CBT workspace does not read the students collection directly.
+async function loadExamAssignmentRoster() {
+    const targetClass = $("examClass").value;
+    const message = $("examStudentAssignmentMessage");
+    const list = $("examStudentAssignmentList");
+    if (!targetClass) {
+        examRosterCache = [];
+        if (message) message.textContent = "Choose a class to load its active students.";
+        if (list) list.replaceChildren();
+        updateExamAssignmentCount();
+        return;
+    }
+    if (message) message.textContent = "Loading approved, active students…";
+    if (list) list.replaceChildren();
+    try {
+        const response = await adminListExamStudentsCallable({ targetClass });
+        examRosterCache = response.data?.students || [];
+        renderExamAssignmentRoster();
+        if (message) message.textContent = examRosterCache.length
+            ? "Select the students who should receive this examination."
+            : "No approved, active students were found in this class.";
+    } catch (error) {
+        console.error("Unable to load exam assignment roster:", error);
+        if (message) message.textContent = error?.message || "Could not load the student list.";
+    }
+}
+function updateExamAssignmentCount() {
+    const count = $("examStudentAssignmentCount");
+    if (count) count.textContent = selectedExamStudentUids.size + " students selected";
+}
+function renderExamAssignmentRoster() {
+    const list = $("examStudentAssignmentList");
+    if (!list) return;
+    const term = String($("examStudentSearch")?.value || "").trim().toLowerCase();
+    list.replaceChildren();
+    examRosterCache.filter(student => !term
+        || student.name.toLowerCase().includes(term)
+        || student.email.toLowerCase().includes(term)).forEach(student => {
+        const wrapper = document.createElement("label");
+        wrapper.className = "subject-choice";
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = selectedExamStudentUids.has(student.uid);
+        checkbox.addEventListener("change", () => {
+            if (checkbox.checked) selectedExamStudentUids.add(student.uid);
+            else selectedExamStudentUids.delete(student.uid);
+            updateExamAssignmentCount();
+        });
+        const text = document.createElement("span");
+        text.textContent = student.name + (student.email ? " · " + student.email : "");
+        wrapper.append(checkbox, text);
+        list.appendChild(wrapper);
+    });
+    updateExamAssignmentCount();
+}
+$("examAssignmentMode").addEventListener("change", () => {
+    $("examStudentAssignmentPanel").hidden = $("examAssignmentMode").value !== "selected";
+    if ($("examAssignmentMode").value === "selected" && !examRosterCache.length) loadExamAssignmentRoster();
+});
+$("examClass").addEventListener("change", () => {
+    selectedExamStudentUids = new Set();
+    examRosterCache = [];
+    if ($("examAssignmentMode").value === "selected") loadExamAssignmentRoster();
+    updateExamAssignmentCount();
+});
+$("examStudentSearch").addEventListener("input", renderExamAssignmentRoster);
+
+// EXAM CREATOR — configuration preview and secure Cloud Function persistence.
+// Scheduling fields are explicitly interpreted and displayed in Indian Standard Time.
+function istInputToIso(value) {
+    if (!value) return null;
+    const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(String(value));
+    if (!match) throw new Error("Enter a valid date and time in IST.");
+    const [, year, month, day, hour, minute] = match;
+    const utcMillis = Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute)) - (330 * 60 * 1000);
+    const date = new Date(utcMillis);
+    if (!Number.isFinite(date.getTime())) throw new Error("Enter a valid date and time in IST.");
+    return date.toISOString();
+}
+function dateToIstInput(value) {
+    if (!value) return "";
+    const date = value instanceof Date ? value : new Date(value);
+    if (!Number.isFinite(date.getTime())) return "";
+    const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+    }).formatToParts(date);
+    const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
+}
+function formatIstDateTime(value) {
+    if (!value) return "";
+    const date = value instanceof Date ? value : value?.toDate ? value.toDate() : new Date(value);
+    if (!Number.isFinite(date.getTime())) return "";
+    return new Intl.DateTimeFormat("en-IN", {
+        timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short"
+    }).format(date) + " IST";
+}
+function examAdminAvailabilityLabel(exam) {
+    if (isExamHiddenByAvailabilityControl(exam)) return "Hidden from students";
+    if (exam.status === "draft") return "Draft";
+    if (exam.manuallyClosed === true) return "Closed · closed by administrator";
+    if (exam.status !== "published") return "Inactive";
+    const now = Date.now();
+    const start = exam.scheduledStart?.toDate ? exam.scheduledStart.toDate() : exam.scheduledStart ? new Date(exam.scheduledStart) : null;
+    const end = exam.scheduledEnd?.toDate ? exam.scheduledEnd.toDate() : exam.scheduledEnd ? new Date(exam.scheduledEnd) : null;
+    if (start && Number.isFinite(start.getTime()) && now < start.getTime()) return `Scheduled · opens ${formatIstDateTime(start)}`;
+    if (end && Number.isFinite(end.getTime()) && now >= end.getTime()) return `Closed · ended ${formatIstDateTime(end)}`;
+    return end && Number.isFinite(end.getTime()) ? `Available · closes ${formatIstDateTime(end)}` : "Available to students";
+}
+
 let latestExamConfiguration = null;
 const examForm = $("examCreatorForm");
 
@@ -908,6 +862,8 @@ function collectExamConfiguration() {
         mode: "exam",
         title: $("examTitle").value.trim(),
         targetClass: $("examClass").value,
+        assignmentMode: $("examAssignmentMode").value,
+        assignedStudentUids: $("examAssignmentMode").value === "selected" ? [...selectedExamStudentUids] : [],
         examType: $("examType").value,
         questionFormat: $("examFormat").value,
         subjects,
@@ -919,8 +875,8 @@ function collectExamConfiguration() {
             unattempted: Number($("examUnattemptedMarks").value)
         },
         availability: $("examStatus").value,
-        scheduledStart: $("examStart").value || null,
-        scheduledEnd: $("examEnd").value || null,
+        scheduledStart: istInputToIso($("examStart").value),
+        scheduledEnd: istInputToIso($("examEnd").value),
         attemptsAllowed: $("examAttemptsAllowed").value === "unlimited" ? "unlimited" : Number($("examAttemptsAllowed").value),
         questionOrder: $("examShuffle").value,
         instructions: $("examInstructions").value.trim()
@@ -971,6 +927,45 @@ function syncExamQuestionTypeFields() {
 }
 $("examQuestionType").addEventListener("change",syncExamQuestionTypeFields);
 ["examCorrect0","examCorrect1","examCorrect2","examCorrect3","examMultipleMaxMarks","examMultipleMode"].forEach(id=>$(id).addEventListener("change",()=>{if($("examQuestionType").value==="multiple")renderMultipleRulesGrid();}));
+function openStudentStyleExamPreview() {
+    const config = latestExamConfiguration || collectExamConfiguration();
+    if (!examDraftQuestions.length) {
+        $("examCreatorMessage").textContent = "Add at least one question before opening the student preview.";
+        return;
+    }
+    const host = $("studentExamPreviewContent"); host.replaceChildren();
+    const header = document.createElement("div"); header.className = "student-preview-header";
+    const title = document.createElement("h2"); title.textContent = config.title || "Examination Preview";
+    const meta = document.createElement("p"); meta.textContent = "Class " + config.targetClass + " · " + config.subjects.join(", ") + " · " + config.durationMinutes + " minutes · " + examDraftQuestions.length + " questions";
+    const notice = document.createElement("p"); notice.className = "hint"; notice.textContent = "Student-style preview only. Responses are local and will not be saved or submitted.";
+    header.append(title, meta, notice); host.appendChild(header);
+    examDraftQuestions.forEach((question, index) => {
+        const row = document.createElement("article"); row.className = "student-preview-question";
+        const heading = document.createElement("strong"); heading.textContent = "Question " + (index + 1) + " · " + (question.subject || "Mathematics");
+        const prompt = document.createElement("p"); prompt.textContent = question.text || "Question text unavailable.";
+        row.append(heading, prompt);
+        const type = question.questionType || "single";
+        if (type === "numerical") {
+            const label = document.createElement("label"); label.textContent = "Your answer";
+            const input = document.createElement("input"); input.type = "number"; input.step = "any"; input.placeholder = "Enter numerical answer";
+            label.appendChild(input); row.appendChild(label);
+        } else {
+            const choiceType = type === "multiple" ? "checkbox" : "radio";
+            (question.options || []).forEach((optionText, optionIndex) => {
+                const label = document.createElement("label"); label.className = "student-preview-option";
+                const input = document.createElement("input"); input.type = choiceType; input.name = "preview-question-" + index;
+                const text = document.createElement("span"); text.textContent = String.fromCharCode(65 + optionIndex) + ". " + optionText;
+                label.append(input, text); row.appendChild(label);
+            });
+        }
+        host.appendChild(row);
+    });
+    $("studentExamPreviewDialog").showModal();
+    if (window.MathJax?.typesetPromise) window.MathJax.typesetPromise([host]).catch(error => console.error("Preview MathJax error:", error));
+}
+$("previewExamAsStudentButton").addEventListener("click", openStudentStyleExamPreview);
+$("closeStudentExamPreviewButton").addEventListener("click", () => $("studentExamPreviewDialog").close());
+
 function renderExamQuestionDrafts() {
     const list = $("examQuestionDraftList"); list.replaceChildren();
     examDraftQuestions.forEach((q, index) => {
@@ -1017,25 +1012,61 @@ $("addExamQuestionButton").addEventListener("click", () => {
 
 syncExamQuestionTypeFields();
 
-async function saveSecureExam(status) {
+async function saveSecureExam(action) {
     const config = latestExamConfiguration || collectExamConfiguration();
     const message = $("examCreatorMessage");
     if (examDraftQuestions.length !== config.totalQuestions) { message.textContent = `Add exactly ${config.totalQuestions} questions before saving or publishing. Currently added: ${examDraftQuestions.length}.`; return; }
-    const button = status === "published" ? $("publishExamButton") : $("saveExamDraftButton"); button.disabled = true;
+    const isDraft = action === "draft";
+    const button = isDraft ? $("saveExamDraftButton") : $("publishExamButton");
+    button.disabled = true;
     try {
+        let status = "draft";
+        if (!isDraft) {
+            if (!["publish-now", "scheduled", "inactive"].includes(config.availability)) {
+                throw new Error("Choose Publish immediately, Schedule for later, or Inactive.");
+            }
+            if (config.scheduledStart && config.scheduledEnd && new Date(config.scheduledEnd) <= new Date(config.scheduledStart)) {
+                throw new Error("The closing time must be later than the opening time.");
+            }
+            if (config.availability === "scheduled") {
+                if (!config.scheduledStart) throw new Error("Choose an opening date and time before scheduling this examination.");
+                if (new Date(config.scheduledStart).getTime() <= Date.now()) {
+                    throw new Error("The scheduled opening time must be in the future. Choose Publish immediately for an examination that should open now.");
+                }
+                status = "published";
+            } else if (config.availability === "publish-now") {
+                if (config.scheduledStart && new Date(config.scheduledStart).getTime() > Date.now()) {
+                    throw new Error("The opening time is in the future. Choose Schedule for later.");
+                }
+                if (config.scheduledEnd && new Date(config.scheduledEnd).getTime() <= Date.now()) {
+                    throw new Error("The closing time must be in the future.");
+                }
+                status = "published";
+            } else {
+                status = "inactive";
+            }
+        }
         const payload = { ...config, schemaVersion: 2, examId: savedExamId, status, questions: examDraftQuestions,
-            scheduledStart: config.scheduledStart ? new Date(config.scheduledStart).toISOString() : null,
-            scheduledEnd: config.scheduledEnd ? new Date(config.scheduledEnd).toISOString() : null };
+            assignmentMode: config.assignmentMode || "class",
+            assignedStudentUids: config.assignmentMode === "selected" ? config.assignedStudentUids : [],
+            scheduledStart: config.scheduledStart || null,
+            scheduledEnd: config.scheduledEnd || null };
         const response = await adminSaveExamCallable(payload);
         savedExamId = response.data.examId;
-        message.textContent = status === "published" ? `Exam published securely. Exam ID: ${savedExamId}` : `Draft saved securely. Exam ID: ${savedExamId}`;
+        if (isDraft) message.textContent = `Draft saved securely. Exam ID: ${savedExamId}`;
+        else if (config.availability === "scheduled") message.textContent = `Examination scheduled. Students will see it as Upcoming until its opening time. Exam ID: ${savedExamId}`;
+        else if (config.availability === "inactive") message.textContent = `Examination saved as inactive and is not visible to students. Exam ID: ${savedExamId}`;
+        else message.textContent = `Examination published and available to students. Exam ID: ${savedExamId}`;
         await loadSecureExams();
     } catch (error) { console.error("Secure exam save error:", error); message.textContent = error?.message || "Could not save the exam. Check admin access and Cloud Functions deployment."; }
     finally { button.disabled = false; }
 }
 
+$("examAssignmentMode").value = "class";
+$("examStudentAssignmentPanel").hidden = true;
+updateExamAssignmentCount();
 $("saveExamDraftButton").addEventListener("click", () => saveSecureExam("draft"));
-$("publishExamButton").addEventListener("click", () => saveSecureExam("published"));
+$("publishExamButton").addEventListener("click", () => saveSecureExam("apply"));
 
 function isExamHiddenByAvailabilityControl(exam) {
     return exam?.status === "inactive" && exam.studentHidden === true &&
@@ -1059,12 +1090,17 @@ async function applyExamAvailability(action, examIds, sourceButton = null) {
     const uniqueIds = [...new Set((examIds || []).filter(id => typeof id === "string" && id))];
     if (!uniqueIds.length) return;
     if (!(await requireAdminSession(dashboardMessage, $("examAdminList")))) return;
-    const hiding = action === "hide";
-    const verb = hiding ? "hide" : "restore";
     const message = $("examAvailabilityMessage");
-    const confirmation = hiding
-        ? `Hide ${uniqueIds.length} examination(s) from students? New attempts will be blocked. Students with an examination already in progress can still resume and submit it. Existing results and history will be preserved.`
-        : `Restore ${uniqueIds.length} examination(s) for student access? Students in their target classes will be able to start new attempts again.`;
+    const labels = { hide: "hide", restore: "restore", close: "close", reopen: "reopen" };
+    const verb = labels[action];
+    if (!verb) { if (message) message.textContent = "Unsupported examination availability action."; return; }
+    const confirmation = action === "hide"
+        ? "Hide " + uniqueIds.length + " examination(s) from students? New attempts will be blocked. Existing active students can still resume and submit. Results and history will be preserved."
+        : action === "restore"
+            ? "Restore " + uniqueIds.length + " hidden examination(s)? Existing schedules and manual-closed states will be preserved."
+            : action === "close"
+                ? "Close " + uniqueIds.length + " examination(s) to new attempts? Students will continue to see a Closed label. Existing active students can still resume and submit."
+                : "Reopen " + uniqueIds.length + " manually closed examination(s)? Their original schedule will still apply.";
     if (!window.confirm(confirmation)) return;
     const hideButton = $("hideSelectedExamsButton");
     const restoreButton = $("restoreSelectedExamsButton");
@@ -1077,7 +1113,8 @@ async function applyExamAvailability(action, examIds, sourceButton = null) {
         const changedCount = Number(response.data?.changedCount) || 0;
         const auditId = String(response.data?.auditId || "");
         if (message) {
-            message.textContent = `Successfully ${hiding ? "hidden" : "restored"} ${changedCount} examination(s). Existing student attempts and history were preserved. Audit ID: ${auditId || "not returned"}`;
+            const completedVerb = ({ hide: "hidden", restore: "restored", close: "closed", reopen: "reopened" })[action];
+            message.textContent = "Successfully " + completedVerb + " " + changedCount + " examination(s). Existing student attempts and history were preserved. Audit ID: " + (auditId || "not returned");
         }
         await loadSecureExams();
     } catch (error) {
@@ -1095,6 +1132,7 @@ async function loadSecureExams() {
     try {
         const snapshot = await getDocs(collection(db, "exams"));
         secureExamsCache = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+        updateOverview();
         if (!secureExamsCache.length) {
             list.textContent = "No secure examinations created yet.";
             syncAvailabilitySelectionControls();
@@ -1106,7 +1144,7 @@ async function loadSecureExams() {
             const hiddenByControl = isExamHiddenByAvailabilityControl(exam);
             const availableToStudents = exam.status === "published";
             const detail = document.createElement("p"); detail.className = "resource-meta";
-            detail.textContent = `Class ${exam.targetClass} · ${exam.totalQuestions} questions · ${exam.durationMinutes} min · ${exam.status}${hiddenByControl ? " · Hidden from students" : ""}`;
+            detail.textContent = `Class ${exam.targetClass} · ${exam.totalQuestions} questions · ${exam.durationMinutes} min · ${examAdminAvailabilityLabel(exam)}`;
 
             const selectionLabel = document.createElement("label"); selectionLabel.className = "resource-meta";
             const selection = document.createElement("input"); selection.type = "checkbox";
@@ -1115,7 +1153,9 @@ async function loadSecureExams() {
             selection.addEventListener("change", syncAvailabilitySelectionControls);
             selectionLabel.append(selection, document.createTextNode(" Select for bulk availability action"));
 
-            const edit = document.createElement("button"); edit.type = "button"; edit.className = "secondary-button"; edit.textContent = "Load into Creator";
+            const edit = document.createElement("button"); edit.type = "button"; edit.className = "secondary-button"; edit.textContent = hiddenByControl ? "Restore before editing" : "Load into Creator";
+            edit.disabled = hiddenByControl;
+            edit.title = hiddenByControl ? "Restore this examination before changing its schedule or settings." : "";
             edit.addEventListener("click", async () => {
                 edit.disabled = true;
                 try {
@@ -1123,15 +1163,20 @@ async function loadSecureExams() {
                     const fullExam = privateResponse.data.exam;
                     savedExamId = exam.id;
                     $("examTitle").value = fullExam.title || ""; $("examClass").value = String(fullExam.targetClass || "");
+                    $("examAssignmentMode").value = fullExam.assignmentMode === "selected" ? "selected" : "class";
+                    selectedExamStudentUids = new Set(Array.isArray(fullExam.assignedStudentUids) ? fullExam.assignedStudentUids : []);
+                    await loadExamAssignmentRoster();
+                    renderExamAssignmentRoster();
                     $("examType").value = fullExam.examType || "coaching-test"; $("examFormat").value = fullExam.questionFormat || "mcq";
                     ["Mathematics","Physics","Chemistry"].forEach(subject => { const id = subject === "Mathematics" ? "examMaths" : subject === "Physics" ? "examPhysics" : "examChemistry"; $(id).checked = (fullExam.subjects || []).includes(subject); });
                     $("examDuration").value = fullExam.durationMinutes || 60; $("examTotalQuestions").value = fullExam.totalQuestions || 1;
                     $("examPositiveMarks").value = fullExam.markingScheme?.correct ?? 4; $("examNegativeMarks").value = Math.abs(Number(fullExam.markingScheme?.incorrect ?? -1));
                     $("examUnattemptedMarks").value = fullExam.markingScheme?.unattempted ?? 0; $("examShuffle").value = fullExam.questionOrder || "fixed"; $("examInstructions").value = fullExam.instructions || "";
                     $("examAttemptsAllowed").value = String(fullExam.attemptsAllowed ?? 1);
-                    $("examStart").value = fullExam.scheduledStart ? new Date(fullExam.scheduledStart).toISOString().slice(0,16) : "";
-                    $("examEnd").value = fullExam.scheduledEnd ? new Date(fullExam.scheduledEnd).toISOString().slice(0,16) : "";
-                    $("examStatus").value = fullExam.status || "draft";
+                    $("examStart").value = dateToIstInput(fullExam.scheduledStart);
+                    $("examEnd").value = dateToIstInput(fullExam.scheduledEnd);
+                    const loadedStart = fullExam.scheduledStart ? new Date(fullExam.scheduledStart).getTime() : 0;
+                    $("examStatus").value = fullExam.status === "inactive" ? "inactive" : loadedStart > Date.now() ? "scheduled" : "publish-now";
                     examDraftQuestions = fullExam.questions || []; renderExamQuestionDrafts();
                     latestExamConfiguration = null;
                     $("examCreatorMessage").textContent = "Exam and private answer key loaded through the admin-only callable. You can edit and save this examination.";
@@ -1155,7 +1200,14 @@ async function loadSecureExams() {
                 availabilityButton.disabled = true;
             }
 
-            card.append(heading, detail, selectionLabel, edit, correctKey, availabilityButton);
+            const closeButton = document.createElement("button");
+            closeButton.type = "button";
+            closeButton.className = "secondary-button";
+            closeButton.textContent = exam.manuallyClosed === true ? "Reopen Examination" : "Close Examination";
+            closeButton.disabled = !availableToStudents;
+            closeButton.addEventListener("click", () => applyExamAvailability(exam.manuallyClosed === true ? "reopen" : "close", [exam.id], closeButton));
+
+            card.append(heading, detail, selectionLabel, edit, correctKey, availabilityButton, closeButton);
             list.appendChild(card);
         });
         syncAvailabilitySelectionControls();
@@ -1594,6 +1646,7 @@ async function loadSecureExamAttempts() {
     try {
         const snapshot = await getDocs(collection(db, "examAttempts"));
         secureExamAttemptsCache = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+        updateOverview();
         secureExamAttemptsCache.sort((a,b) => (b.submittedAt?.toMillis?.() || 0) - (a.submittedAt?.toMillis?.() || 0));
         if (!secureExamAttemptsCache.length) { list.textContent = "No secure exam attempts recorded yet."; return; }
         secureExamAttemptsCache.forEach(attempt => {
@@ -1738,710 +1791,24 @@ $("downloadExamConfig").addEventListener("click", () => {
     URL.revokeObjectURL(url);
 });
 
-// QUIZ MANAGEMENT (questions are stored together in each quiz document)
-let quizDraftQuestions = [];
-let editingQuizId = null;
-
-function resetQuizEditor() {
-    editingQuizId = null;
-    $("quizForm").reset();
-    $("quizClass").value = "9";
-    $("quizSubject").value = "Mathematics";
-    $("quizChapter").value = "";
-    $("quizTitle").value = "";
-    quizDraftQuestions = [];
-    $("quizQuestionHeading").textContent = "Add Questions";
-    $("quizEditModeMessage").hidden = true;
-    $("quizForm").querySelector('button[type="submit"]').textContent = "Save Quiz as Published";
-    $("resetQuizForm").textContent = "Clear Form";
-    $("quizAdminMessage").textContent = "";
-    renderQuizDraft();
-}
-
-function renderQuizDraft() {
-    const list = $("questionDraftList");
-    list.replaceChildren();
-    quizDraftQuestions.forEach((question, index) => {
-        const row = document.createElement("div");
-        row.className = "quiz-question-row";
-        const title = document.createElement("strong");
-        title.textContent = `Question ${index + 1}: ${question.text}`;
-        const detail = document.createElement("p");
-        detail.textContent = `Correct option: ${["A", "B", "C", "D"][question.correctIndex]}`;
-        const edit = document.createElement("button");
-        edit.type = "button";
-        edit.className = "edit-button";
-        edit.textContent = "Edit Question";
-        edit.addEventListener("click", () => {
-            $("questionText").value = question.text || "";
-            [0, 1, 2, 3].forEach(i => $(`option${i}`).value = question.options?.[i] || "");
-            $("correctOption").value = String(question.correctIndex ?? 0);
-            $("questionExplanation").value = question.explanation || "";
-            quizDraftQuestions.splice(index, 1);
-            renderQuizDraft();
-            $("questionText").focus();
-        });
-        const remove = document.createElement("button");
-        remove.type = "button";
-        remove.className = "delete-button";
-        remove.textContent = "Remove";
-        remove.addEventListener("click", () => {
-            quizDraftQuestions.splice(index, 1);
-            renderQuizDraft();
-        });
-        row.append(title, detail, edit, remove);
-        list.appendChild(row);
-    });
-    $("questionDraftMessage").textContent =
-        `${quizDraftQuestions.length} question(s) added to this quiz.`;
-}
-
-$("addQuestionButton").addEventListener("click", () => {
-    const text = $("questionText").value.trim();
-    const options = [0, 1, 2, 3].map(i => $(`option${i}`).value.trim());
-    if (!text || options.some(option => !option)) {
-        $("questionDraftMessage").textContent = "Please enter the question and all four options.";
-        return;
-    }
-    quizDraftQuestions.push({
-        text,
-        options,
-        correctIndex: Number($("correctOption").value),
-        explanation: $("questionExplanation").value.trim()
-    });
-    $("questionText").value = "";
-    [0, 1, 2, 3].forEach(i => $(`option${i}`).value = "");
-    $("questionExplanation").value = "";
-    renderQuizDraft();
-});
-
-$("resetQuizForm").addEventListener("click", () => {
-    if (editingQuizId && !confirm("Cancel editing this quiz? Your unsaved changes will be lost.")) return;
-    resetQuizEditor();
-});
-
-$("quizForm").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (quizDraftQuestions.length === 0) {
-        $("quizAdminMessage").textContent = "Add at least one question before saving.";
-        return;
-    }
-    const button = event.submitter || $("quizForm").querySelector('button[type="submit"]');
-    button.disabled = true;
-    try {
-        const quizData = {
-            quizMode: "practice",
-            targetClass: $("quizClass").value,
-            subject: $("quizSubject").value.trim(),
-            chapter: $("quizChapter").value.trim(),
-            title: $("quizTitle").value.trim(),
-            difficulty: $("quizDifficulty").value,
-            questions: quizDraftQuestions,
-            updatedAt: serverTimestamp()
-        };
-
-        if (editingQuizId) {
-            await updateDoc(doc(db, "quizzes", editingQuizId), quizData);
-            $("quizAdminMessage").textContent = "Quiz changes saved successfully. Existing attempt records have not been deleted.";
-        } else {
-            await addDoc(collection(db, "quizzes"), {
-                ...quizData,
-                active: true,
-                createdAt: serverTimestamp()
-            });
-            $("quizAdminMessage").textContent = "Quiz saved and published.";
-        }
-        resetQuizEditor();
-        await loadQuizzes();
-    } catch (error) {
-        console.error("Save quiz error:", error);
-        $("quizAdminMessage").textContent = "Could not save quiz. Check Firestore rules and try again.";
-    } finally {
-        button.disabled = false;
-    }
-});
-
-async function loadQuizzes() {
-    const list = $("quizList");
-    if (!list) return;
-    list.replaceChildren();
-    try {
-        const snapshot = await getDocs(collection(db, "quizzes"));
-        quizzesCache = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-        // Legacy quiz documents are not modified automatically on admin login.
-        // Migrate missing quizMode fields only after an explicit, reviewed data migration.
-        updateOverview();
-        if (snapshot.empty) {
-            list.textContent = "No quizzes created yet.";
-            return;
-        }
-        snapshot.forEach(quizDoc => {
-            const quiz = quizDoc.data();
-            const card = document.createElement("div");
-            card.className = "resource-card";
-            const heading = document.createElement("h3");
-            heading.textContent = quiz.title || "Untitled Quiz";
-            const info = document.createElement("p");
-            info.className = "resource-meta";
-            info.textContent = `Class ${quiz.targetClass} · ${quiz.subject} · ${quiz.chapter} · ${quiz.questions?.length || 0} questions · ${quiz.active ? "Published" : "Inactive"}`;
-            const editQuiz = document.createElement("button");
-            editQuiz.type = "button";
-            editQuiz.className = "edit-button";
-            editQuiz.textContent = "Edit Quiz";
-            editQuiz.addEventListener("click", () => {
-                editingQuizId = quizDoc.id;
-                $("quizClass").value = String(quiz.targetClass ?? "");
-                $("quizSubject").value = quiz.subject || "Mathematics";
-                $("quizChapter").value = quiz.chapter || "";
-                $("quizTitle").value = quiz.title || "";
-                $("quizDifficulty").value = quiz.difficulty || "Mixed";
-                quizDraftQuestions = Array.isArray(quiz.questions)
-                    ? quiz.questions.map(q => ({
-                        text: q.text || "",
-                        options: Array.isArray(q.options) ? [...q.options] : ["", "", "", ""],
-                        correctIndex: Number(q.correctIndex ?? 0),
-                        explanation: q.explanation || ""
-                    }))
-                    : [];
-                $("quizQuestionHeading").textContent = "Edit Questions";
-                $("quizEditModeMessage").hidden = false;
-                $("quizForm").querySelector('button[type="submit"]').textContent = "Save Quiz Changes";
-                $("resetQuizForm").textContent = "Cancel Edit";
-                $("quizAdminMessage").textContent = `Editing: ${quiz.title || "Untitled Quiz"}`;
-                renderQuizDraft();
-                $("quizForm").scrollIntoView({ behavior: "smooth", block: "start" });
-            });
-
-            const toggle = document.createElement("button");
-            toggle.type = "button";
-            toggle.textContent = quiz.active ? "Deactivate" : "Publish";
-            toggle.addEventListener("click", async () => {
-                try {
-                    await updateDoc(doc(db, "quizzes", quizDoc.id), {
-                        active: !quiz.active,
-                        updatedAt: serverTimestamp()
-                    });
-                    await loadQuizzes();
-                } catch (error) {
-                    console.error(error);
-                    $("quizAdminMessage").textContent = "Could not update quiz status.";
-                }
-            });
-            const remove = document.createElement("button");
-            remove.type = "button";
-            remove.className = "delete-button";
-            remove.textContent = "Delete";
-            remove.addEventListener("click", async () => {
-                if (!confirm("Delete this quiz? Existing attempt records will remain.")) return;
-                try {
-                    await deleteDoc(doc(db, "quizzes", quizDoc.id));
-                    await loadQuizzes();
-                } catch (error) {
-                    console.error(error);
-                    $("quizAdminMessage").textContent = "Could not delete quiz.";
-                }
-            });
-            card.append(heading, info, editQuiz, toggle, remove);
-            list.appendChild(card);
-        });
-    } catch (error) {
-        console.error("Load quizzes error:", error);
-        list.textContent = "Unable to load quizzes. Check Firestore rules.";
-    }
-}
-
-async function loadQuizAttempts() {
-    const list = $("quizAttemptList");
-    if (!list) return;
-    list.replaceChildren();
-    if (!(await requireAdminSession(dashboardMessage, list))) return;
-    try {
-        const snapshot = await getDocs(collection(db, "quizAttempts"));
-        attemptsCache = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-        updateOverview();
-        const quizSelect = $("attemptQuizFilter");
-        const selectedQuiz = quizSelect.value || "all";
-        quizSelect.replaceChildren(new Option("All quizzes", "all"));
-        [...new Set(attemptsCache.map(a => a.quizTitle).filter(Boolean))].sort().forEach(title => quizSelect.add(new Option(title, title)));
-        if ([...quizSelect.options].some(o => o.value === selectedQuiz)) quizSelect.value = selectedQuiz;
-        renderQuizAttempts();
-    } catch (error) {
-        console.error("Load quiz attempts error:", error);
-        list.textContent = "Unable to load attempts. Check Firestore rules.";
-    }
-}
-
-function renderQuizAttempts() {
-    const list = $("quizAttemptList");
-    list.replaceChildren();
-    const term = $("attemptSearch").value.trim().toLowerCase();
-    const classValue = $("attemptClassFilter").value;
-    const quizValue = $("attemptQuizFilter").value;
-    const filtered = attemptsCache.filter(a => {
-        const matchesSearch = !term || `${a.studentName || ""} ${a.quizTitle || ""}`.toLowerCase().includes(term);
-        const matchesClass = classValue === "all" || String(a.studentClass || "") === classValue;
-        const matchesQuiz = quizValue === "all" || a.quizTitle === quizValue;
-        return matchesSearch && matchesClass && matchesQuiz;
-    });
-    if (!filtered.length) { list.textContent = attemptsCache.length ? "No attempts match these filters." : "No quiz attempts recorded yet."; return; }
-    filtered.sort((a,b) => (b.submittedAt?.toMillis?.() || 0) - (a.submittedAt?.toMillis?.() || 0)).forEach(attempt => {
-        const card = document.createElement("div");
-        card.className = "resource-card";
-        const heading = document.createElement("strong");
-        heading.textContent = `${attempt.studentName || "Student"} — ${attempt.quizTitle || "Quiz"}`;
-        const detail = document.createElement("p");
-        detail.className = "resource-meta";
-        detail.textContent = `Class ${attempt.studentClass || "—"} · Score: ${attempt.score}/${attempt.totalQuestions} · ${attempt.submittedAt?.toDate ? attempt.submittedAt.toDate().toLocaleString() : "Time unavailable"}`;
-        card.append(heading, detail);
-        list.appendChild(card);
-    });
-}
-
-$("refreshQuizzesButton").addEventListener("click", loadQuizzes);
-$("refreshAttemptsButton").addEventListener("click", loadQuizAttempts);
-["studentSearch", "studentStatusFilter", "studentClassFilter"].forEach(id => $(id).addEventListener("change", loadStudents));
-["attemptSearch", "attemptClassFilter", "attemptQuizFilter"].forEach(id => $(id).addEventListener("input", renderQuizAttempts));
-["resourceSearch", "resourceClassFilter", "resourceCategoryFilter"].forEach(id => $(id).addEventListener("change", loadResources));
-
-
-// LOAD STUDENTS
-async function loadStudents() {
-    studentList.replaceChildren();
-    dashboardMessage.textContent = "Loading students...";
-
-    try {
-        const snapshot = await getDocs(collection(db, "students"));
-        studentsCache = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-        updateOverview();
-
-        if (snapshot.empty) {
-            dashboardMessage.textContent = "No students registered yet.";
-            return;
-        }
-
-        dashboardMessage.textContent = "Total registered students: " + snapshot.size;
-
-        const searchTerm = $("studentSearch").value.trim().toLowerCase();
-        const statusFilter = $("studentStatusFilter").value;
-        const classFilter = $("studentClassFilter").value;
-        const visibleStudents = studentsCache.filter(student => {
-            const matchesSearch = !searchTerm || `${student.name || ""} ${student.email || ""}`.toLowerCase().includes(searchTerm);
-            const matchesStatus = statusFilter === "all" || student.status === statusFilter;
-            const matchesClass = classFilter === "all" || normalizeClassValue(student.class) === classFilter;
-            return matchesSearch && matchesStatus && matchesClass;
-        });
-        if (!visibleStudents.length) { studentList.textContent = "No students match these filters."; return; }
-        visibleStudents.forEach((student) => {
-            const studentDoc = { id: student.id };
-            
-            const card = document.createElement("div");
-            card.className = "student-card";
-
-            const name = document.createElement("h3");
-            name.textContent = student.name || "Name not available";
-
-            const email = document.createElement("p");
-            email.textContent = "Email: " + (student.email || "");
-
-            const studentClass = document.createElement("p");
-            studentClass.textContent = "Class: " + (student.class || "");
-
-            const status = document.createElement("p");
-            status.textContent = "Status: " + (student.status || "Unknown");
-
-            card.append(name, email, studentClass, status);
-
-            // Only approved students can have their class changed.
-            if (student.status === "approved") {
-                const classControls = document.createElement("div");
-                classControls.className = "student-class-controls";
-
-                const classLabel = document.createElement("label");
-                classLabel.textContent = "Change class:";
-                classLabel.htmlFor = `class-${studentDoc.id}`;
-
-                const classSelect = document.createElement("select");
-                classSelect.id = `class-${studentDoc.id}`;
-                classSelect.setAttribute("aria-label", `New class for ${student.name || "student"}`);
-
-                const classOptions = [
-                    ["6", "Class 6"],
-                    ["7", "Class 7"],
-                    ["8", "Class 8"],
-                    ["9", "Class 9"],
-                    ["10", "Class 10"],
-                    ["11", "Class 11"],
-                    ["12", "Class 12"]
-                ];
-
-                const currentClass = normalizeClassValue(student.class);
-                const validCurrentClass = classOptions.some(([value]) => value === currentClass);
-
-                if (!validCurrentClass) {
-                    const placeholder = document.createElement("option");
-                    placeholder.value = "";
-                    placeholder.textContent = student.class
-                        ? `Current value: ${student.class} — choose a class`
-                        : "Choose a class";
-                    placeholder.selected = true;
-                    placeholder.disabled = true;
-                    classSelect.appendChild(placeholder);
-                }
-
-                classOptions.forEach(([value, label]) => {
-                    const option = document.createElement("option");
-                    option.value = value;
-                    option.textContent = label;
-                    if (value === currentClass) option.selected = true;
-                    classSelect.appendChild(option);
-                });
-
-                const saveClassButton = document.createElement("button");
-                saveClassButton.type = "button";
-                saveClassButton.textContent = "Save Class";
-
-                saveClassButton.addEventListener("click", () => {
-                    changeStudentClass(studentDoc.id, classSelect.value, saveClassButton);
-                });
-
-                classControls.append(classLabel, classSelect, saveClassButton);
-                card.appendChild(classControls);
-            }
-
-            if (student.status === "pending") {
-                const approveButton = document.createElement("button");
-                approveButton.textContent = "Approve";
-                approveButton.addEventListener("click", () => {
-                    changeStatus(studentDoc.id, "approved");
-                });
-
-                const rejectButton = document.createElement("button");
-                rejectButton.textContent = "Reject";
-                rejectButton.className = "delete-button";
-                rejectButton.addEventListener("click", () => {
-                    changeStatus(studentDoc.id, "rejected");
-                });
-
-                card.append(approveButton, rejectButton);
-            }
-
-            studentList.appendChild(card);
-        });
-    } catch (error) {
-        console.error(error);
-        dashboardMessage.textContent = "Unable to load students. Please check admin access.";
-    }
-}
-
-// Convert common class labels to the portal's standard values ("6" to "12").
-// For example: "11th", "Class 11" and "XI" become "11".
-function normalizeClassValue(value) {
-    const raw = String(value ?? "").trim().toLowerCase();
-    const cleaned = raw.replace(/^class\s*/, "").replace(/(st|nd|rd|th)$/i, "").trim();
-
-    const romanNumerals = {
-        "vi": "6",
-        "vii": "7",
-        "viii": "8",
-        "ix": "9",
-        "x": "10",
-        "xi": "11",
-        "xii": "12"
-    };
-
-    if (romanNumerals[cleaned]) return romanNumerals[cleaned];
-
-    return ["6", "7", "8", "9", "10", "11", "12"].includes(cleaned)
-        ? cleaned
-        : "";
-}
-
-// CHANGE CLASS OF AN APPROVED STUDENT
-async function changeStudentClass(studentId, newClass, button) {
-    if (!auth.currentUser || auth.currentUser.uid !== ADMIN_UID) {
-        dashboardMessage.textContent = "Admin login required.";
-        return;
-    }
-
-    if (!["6", "7", "8", "9", "10", "11", "12"].includes(newClass)) {
-        dashboardMessage.textContent = "Please select a valid class from 6 to 12.";
-        return;
-    }
-
-    if (!confirm(`Change this student's class to Class ${newClass}?`)) {
-        return;
-    }
-
-    try {
-        button.disabled = true;
-        dashboardMessage.textContent = "Updating student class...";
-
-        const studentRef = doc(db, "students", studentId);
-        const studentSnapshot = await getDoc(studentRef);
-
-        if (!studentSnapshot.exists()) {
-            throw new Error("Student record not found.");
-        }
-
-        if (studentSnapshot.data().status !== "approved") {
-            throw new Error("Only approved students can have their class changed.");
-        }
-
-        await updateDoc(studentRef, { class: newClass });
-
-        dashboardMessage.textContent =
-            `Student class updated to Class ${newClass}. The student should refresh the dashboard to see the new class resources.`;
-
-        await loadStudents();
-    } catch (error) {
-        console.error("Change student class error:", error);
-        dashboardMessage.textContent =
-            error.message || "Could not update the student's class.";
-        button.disabled = false;
-    }
-}
-
-// APPROVE / REJECT STUDENT
-async function changeStatus(studentId, newStatus) {
-    try {
-        await updateDoc(
-            doc(db, "students", studentId),
-            { status: newStatus }
-        );
-
-        dashboardMessage.textContent = "Student status updated successfully.";
-        await loadStudents();
-    } catch (error) {
-        console.error(error);
-        dashboardMessage.textContent = "Could not update student status.";
-    }
-}
-
-// COLLECT RESOURCE FORM DATA
-function getResourceFormData() {
-    return {
-        title: $("resourceTitle").value.trim(),
-        type: $("resourceType").value,
-        url: $("resourceUrl").value.trim(),
-        targetClass: $("targetClass").value,
-        category: $("resourceCategory").value,
-        chapter: $("resourceChapter").value.trim(),
-        difficulty: $("resourceDifficulty").value,
-        description: $("resourceDescription").value.trim()
-    };
-}
-
-// ADD OR UPDATE RESOURCE
-resourceForm.addEventListener("submit", async (event) => {
-    event.preventDefault();
-
-    const resourceId = $("resourceId").value;
-    const resourceData = getResourceFormData();
-
-    if (!auth.currentUser || auth.currentUser.uid !== ADMIN_UID) {
-        resourceMessage.textContent = "Admin login required.";
-        return;
-    }
-
-    try {
-        $("saveResourceButton").disabled = true;
-        resourceMessage.textContent = "Saving resource...";
-
-        if (resourceId) {
-            await updateDoc(
-                doc(db, "resources", resourceId),
-                resourceData
-            );
-
-            resourceMessage.textContent = "Resource updated successfully.";
-        } else {
-            await addDoc(
-                collection(db, "resources"),
-                {
-                    ...resourceData,
-                    createdAt: serverTimestamp()
-                }
-            );
-
-            resourceMessage.textContent = "New resource added successfully.";
-        }
-
-        resetResourceForm();
-        await loadResources();
-    } catch (error) {
-        console.error(error);
-        resourceMessage.textContent =
-            "Unable to save resource. Please check Firestore rules and try again.";
-    } finally {
-        $("saveResourceButton").disabled = false;
-    }
-});
-
-// LOAD EXISTING RESOURCES
-async function loadResources() {
-    resourceList.replaceChildren();
-    resourceMessage.textContent = "Loading study materials...";
-
-    try {
-        const snapshot = await getDocs(collection(db, "resources"));
-        resourcesCache = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-
-        if (snapshot.empty) {
-            resourceMessage.textContent = "No study materials added yet.";
-            return;
-        }
-
-        resourceMessage.textContent = "Total resources: " + snapshot.size;
-
-        const searchTerm = $("resourceSearch").value.trim().toLowerCase();
-        const classFilter = $("resourceClassFilter").value;
-        const categoryFilter = $("resourceCategoryFilter").value;
-        const visibleResources = resourcesCache.filter(resource => {
-            const matchesSearch = !searchTerm || `${resource.title || ""} ${resource.chapter || ""}`.toLowerCase().includes(searchTerm);
-            const matchesClass = classFilter === "all" || (classFilter === "all-classes" ? resource.targetClass === "all" : String(resource.targetClass) === classFilter);
-            const matchesCategory = categoryFilter === "all" || resource.category === categoryFilter;
-            return matchesSearch && matchesClass && matchesCategory;
-        });
-        if (!visibleResources.length) { resourceList.textContent = "No resources match these filters."; return; }
-        visibleResources.forEach((resource) => {
-            const resourceDoc = { id: resource.id };
-            
-            const card = document.createElement("div");
-            card.className = "resource-card";
-
-            const title = document.createElement("h3");
-            title.textContent = resource.title || "Untitled resource";
-
-            const details = document.createElement("p");
-            details.className = "resource-meta";
-
-            const className =
-                resource.targetClass === "all"
-                    ? "All Classes"
-                    : (resource.targetClass || "Not set");
-
-            details.textContent =
-                "Class: " + className +
-                " · Format: " + (resource.type || "Not set") +
-                " · Category: " + (resource.category || "Other Resources") +
-                (resource.chapter ? " · Chapter: " + resource.chapter : "") +
-                (resource.difficulty ? " · Difficulty: " + resource.difficulty : "");
-
-            const description = document.createElement("p");
-            description.textContent = resource.description || "";
-
-            const link = document.createElement("a");
-            link.href = resource.url || "#";
-            link.textContent = "Open Resource";
-            link.target = "_blank";
-            link.rel = "noopener noreferrer";
-
-            card.append(title, details);
-
-            if (resource.description) {
-                card.appendChild(description);
-            }
-
-            card.appendChild(link);
-
-            // EDIT BUTTON
-            const editButton = document.createElement("button");
-            editButton.textContent = "Edit";
-            editButton.className = "edit-button";
-
-            editButton.addEventListener("click", () => {
-                $("resourceId").value = resourceDoc.id;
-                $("targetClass").value = resource.targetClass || "";
-                $("resourceTitle").value = resource.title || "";
-                $("resourceType").value = resource.type || "";
-                $("resourceUrl").value = resource.url || "";
-                $("resourceCategory").value = resource.category || "Other Resources";
-                $("resourceChapter").value = resource.chapter || "";
-                $("resourceDifficulty").value = resource.difficulty || "";
-                $("resourceDescription").value = resource.description || "";
-
-                $("saveResourceButton").textContent = "Update Resource";
-                $("cancelEditButton").hidden = false;
-
-                resourceMessage.textContent =
-                    "Editing: " + (resource.title || "Resource");
-
-                resourceForm.scrollIntoView({
-                    behavior: "smooth",
-                    block: "start"
-                });
-            });
-
-            // DELETE BUTTON
-            const deleteButton = document.createElement("button");
-            deleteButton.textContent = "Delete";
-            deleteButton.className = "delete-button";
-
-            deleteButton.addEventListener("click", async () => {
-                if (!confirm("Are you sure you want to delete this resource?")) {
-                    return;
-                }
-
-                try {
-                    await deleteDoc(
-                        doc(db, "resources", resourceDoc.id)
-                    );
-
-                    resourceMessage.textContent = "Resource deleted successfully.";
-
-                    if ($("resourceId").value === resourceDoc.id) {
-                        resetResourceForm();
-                    }
-
-                    await loadResources();
-                } catch (error) {
-                    console.error(error);
-                    resourceMessage.textContent = "Unable to delete resource.";
-                }
-            });
-
-            card.append(editButton, deleteButton);
-            resourceList.appendChild(card);
-        });
-    } catch (error) {
-        console.error(error);
-        resourceMessage.textContent =
-            "Unable to load resources. Please check your admin access.";
-    }
-}
-
-// RESET RESOURCE FORM
-function resetResourceForm() {
-    resourceForm.reset();
-    $("resourceId").value = "";
-    $("saveResourceButton").textContent = "Add Resource";
-    $("cancelEditButton").hidden = true;
-}
-
-// CANCEL EDIT
-$("cancelEditButton").addEventListener("click", () => {
-    resetResourceForm();
-    resourceMessage.textContent = "Editing cancelled.";
-});
-
-// REFRESH BUTTONS
-$("refreshButton").addEventListener("click", loadStudents);
-$("refreshResourcesButton").addEventListener("click", loadResources);
-
 // LOGOUT
 $("logoutButton").addEventListener("click", async () => {
     await signOut(auth);
-
     dashboardSection.hidden = true;
+    $("examReportsPanel").hidden = true;
     loginSection.hidden = false;
-    studentList.replaceChildren();
-    resourceList.replaceChildren();
+    $("examAdminList").replaceChildren();
+    $("examAttemptList").replaceChildren();
     dashboardMessage.textContent = "";
-    resourceMessage.textContent = "";
-
-    resetResourceForm();
     loginMessage.textContent = "You have logged out.";
 });
 </script>
+<dialog id="studentExamPreviewDialog" class="student-preview-dialog">
+    <div class="student-preview-dialog-head">
+        <h2>Student Examination Preview</h2>
+        <button type="button" class="secondary-button" id="closeStudentExamPreviewButton">Close Preview</button>
+    </div>
+    <div id="studentExamPreviewContent"></div>
+</dialog>
 </body>
 </html>
