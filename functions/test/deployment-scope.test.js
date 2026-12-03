@@ -8,6 +8,8 @@ const path = require('node:path');
 const repositoryRoot = path.resolve(__dirname, '../..');
 const expectedFunctions = [
   'adminSaveExam',
+  'adminListExamStudents',
+  'getAvailableSecureExams',
   'adminGetExam',
   'adminSetExamAvailability',
   'adminSetStudentLifecycle',
@@ -23,7 +25,7 @@ const scripts = [
 ];
 
 for (const scriptName of scripts) {
-  test(scriptName + ' deploys only the six named core CBT functions', () => {
+  test(scriptName + ' deploys only the explicitly named core CBT functions', () => {
     const source = fs.readFileSync(path.join(repositoryRoot, scriptName), 'utf8');
     const deployCommand = source.split(/\r?\n/).find(line => line.includes('firebase.cmd deploy'));
 
