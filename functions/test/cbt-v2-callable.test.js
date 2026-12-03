@@ -19,11 +19,33 @@ class MockDocRef {
     return { exists: value !== undefined, id: this.id, data: () => value };
   }
 }
+class MockQuery {
+  where() { return this; }
+  async get() { return { empty: true, docs: [] }; }
+}
 
 const mockDb = {
   doc(path) { return new MockDocRef(path); },
   collection(name) {
-    return { doc: (id) => new MockDocRef(`${name}/${id || `mock-exam-${nextExamId++}`}`) };
+    return {
+      doc: (id) => new MockDocRef(`${name}/${id || `mock-exam-${nextExamId++}`}`),
+      where: () => new MockQuery()
+    };
+  },
+  async runTransaction(callback) {
+    const writes = [];
+    const tx = {
+      get: ref => ref.get(),
+      set(ref, value, options = {}) { writes.push({ type: 'set', ref, value, options }); },
+      update(ref, value) { writes.push({ type: 'update', ref, value }); }
+    };
+    const result = await callback(tx);
+    for (const write of writes) {
+      const previous = store.get(write.ref.path) || {};
+      store.set(write.ref.path, write.options?.merge || write.type === 'update'
+        ? { ...previous, ...write.value } : write.value);
+    }
+    return result;
   },
   batch() {
     const writes = [];
@@ -151,19 +173,28 @@ test('adminGetExam remains restricted to the main administrator', async () => {
   );
 });
 
-test('published schema-v2 exam structure is immutable', async () => {
+test('published schema-v2 exam can be edited before the first attempt, then becomes immutable', async () => {
   const question = { text: '1+1?', options: ['1', '2', '3', '4'], correctIndex: 1 };
   const saved = await functions.adminSaveExam({
     ...admin,
     data: { ...baseData, schemaVersion: 2, questionFormat: 'mcq', totalQuestions: 1, status: 'published', questions: [question] }
   });
+  await functions.adminSaveExam({
+    ...admin,
+    data: { ...baseData, title: 'Updated before first attempt', schemaVersion: 2, questionFormat: 'mcq',
+      totalQuestions: 1, status: 'published', examId: saved.examId,
+      questions: [{ ...question, text: '1+2?' }] }
+  });
+  assert.equal(store.get(`exams/${saved.examId}`).questions[0].text, '1+2?');
+  assert.equal(store.get(`exams/${saved.examId}`).title, 'Updated before first attempt');
+  store.set(`exams/${saved.examId}`, { ...store.get(`exams/${saved.examId}`), firstAttemptStartedAt: serverTimestamp });
   await assert.rejects(
     functions.adminSaveExam({
       ...admin,
       data: { ...baseData, schemaVersion: 2, questionFormat: 'mcq', totalQuestions: 1, status: 'published', examId: saved.examId,
-        questions: [{ ...question, text: '1+2?' }] }
+        questions: [{ ...question, text: 'Changed after attempt start' }] }
     }),
-    (error) => error.code === 'failed-precondition' && /published examination is locked/.test(error.message)
+    (error) => error.code === 'failed-precondition' && /already started or attempted/.test(error.message)
   );
-  assert.equal(store.get(`exams/${saved.examId}`).questions[0].text, '1+1?');
+  assert.equal(store.get(`exams/${saved.examId}`).questions[0].text, '1+2?');
 });
