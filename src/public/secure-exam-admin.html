@@ -1190,6 +1190,41 @@ async function applyExamAvailability(action, examIds, sourceButton = null) {
     }
 }
 
+async function populateExamCreator(fullExam, examId, copyMode = false) {
+    savedExamId = copyMode ? null : examId;
+    $("examTitle").value = copyMode ? `Copy of ${fullExam.title || "Examination"}` : (fullExam.title || "");
+    $("examClass").value = String(fullExam.targetClass || "");
+    $("examAssignmentMode").value = copyMode ? "class" : (fullExam.assignmentMode === "selected" ? "selected" : "class");
+    selectedExamStudentUids = new Set(copyMode ? [] : (Array.isArray(fullExam.assignedStudentUids) ? fullExam.assignedStudentUids : []));
+    await loadExamAssignmentRoster();
+    renderExamAssignmentRoster();
+    $("examType").value = fullExam.examType || "coaching-test";
+    $("examFormat").value = fullExam.questionFormat || "mcq";
+    ["Mathematics","Physics","Chemistry"].forEach(subject => {
+        const id = subject === "Mathematics" ? "examMaths" : subject === "Physics" ? "examPhysics" : "examChemistry";
+        $(id).checked = (fullExam.subjects || []).includes(subject);
+    });
+    $("examDuration").value = fullExam.durationMinutes || 60;
+    $("examTotalQuestions").value = fullExam.totalQuestions || (fullExam.questions || []).length || 1;
+    $("examPositiveMarks").value = fullExam.markingScheme?.correct ?? 4;
+    $("examNegativeMarks").value = Math.abs(Number(fullExam.markingScheme?.incorrect ?? -1));
+    $("examUnattemptedMarks").value = fullExam.markingScheme?.unattempted ?? 0;
+    $("examShuffle").value = fullExam.questionOrder || "fixed";
+    $("examInstructions").value = fullExam.instructions || "";
+    $("examAttemptsAllowed").value = String(fullExam.attemptsAllowed ?? 1);
+    $("examStart").value = copyMode ? "" : dateToIstInput(fullExam.scheduledStart);
+    $("examEnd").value = copyMode ? "" : dateToIstInput(fullExam.scheduledEnd);
+    const loadedStart = fullExam.scheduledStart ? new Date(fullExam.scheduledStart).getTime() : 0;
+    $("examStatus").value = copyMode ? "inactive" : (fullExam.status === "inactive" ? "inactive" : loadedStart > Date.now() ? "scheduled" : "publish-now");
+    examDraftQuestions = Array.isArray(fullExam.questions) ? JSON.parse(JSON.stringify(fullExam.questions)) : [];
+    clearExamQuestionEditor();
+    renderExamQuestionDrafts();
+    latestExamConfiguration = null;
+    $("examCreatorMessage").textContent = copyMode
+        ? "A new independent draft has been prepared. Edit its class, settings and questions, then save it as a draft."
+        : "Exam and private answer key loaded through the admin-only callable. You can edit and save this examination.";
+    examForm.scrollIntoView({ behavior: "smooth", block: "start" });
+}
 async function loadSecureExams() {
     const list = $("examAdminList"); if (!list) return; list.replaceChildren();
     if (!(await requireAdminSession(dashboardMessage, list))) return;
@@ -1217,36 +1252,41 @@ async function loadSecureExams() {
             selection.addEventListener("change", syncAvailabilitySelectionControls);
             selectionLabel.append(selection, document.createTextNode(" Select for bulk availability action"));
 
-            const edit = document.createElement("button"); edit.type = "button"; edit.className = "secondary-button"; edit.textContent = hiddenByControl ? "Restore before editing" : "Load into Creator";
+            const edit = document.createElement("button");
+            edit.type = "button"; edit.className = "secondary-button";
+            edit.textContent = hiddenByControl ? "Restore before editing" : "Load into Creator";
             edit.disabled = hiddenByControl;
             edit.title = hiddenByControl ? "Restore this examination before changing its schedule or settings." : "";
             edit.addEventListener("click", async () => {
                 edit.disabled = true;
                 try {
                     const privateResponse = await adminGetExamCallable({ examId: exam.id });
+                    await populateExamCreator(privateResponse.data.exam, exam.id, false);
+                } catch (error) {
+                    console.error(error);
+                    $("examCreatorMessage").textContent = error?.message || "Unable to load the private answer key.";
+                } finally { edit.disabled = false; }
+            });
+            const copy = document.createElement("button");
+            copy.type = "button"; copy.className = "secondary-button"; copy.textContent = "Copy as New Draft";
+            copy.addEventListener("click", async () => {
+                const destinationClass = window.prompt("Destination class (6–12):", String(exam.targetClass || ""));
+                if (destinationClass === null) return;
+                if (!/^(6|7|8|9|10|11|12)$/.test(destinationClass.trim())) {
+                    $("examCreatorMessage").textContent = "Enter a valid destination class from 6 to 12.";
+                    return;
+                }
+                copy.disabled = true;
+                try {
+                    const privateResponse = await adminGetExamCallable({ examId: exam.id });
                     const fullExam = privateResponse.data.exam;
-                    savedExamId = exam.id;
-                    $("examTitle").value = fullExam.title || ""; $("examClass").value = String(fullExam.targetClass || "");
-                    $("examAssignmentMode").value = fullExam.assignmentMode === "selected" ? "selected" : "class";
-                    selectedExamStudentUids = new Set(Array.isArray(fullExam.assignedStudentUids) ? fullExam.assignedStudentUids : []);
-                    await loadExamAssignmentRoster();
-                    renderExamAssignmentRoster();
-                    $("examType").value = fullExam.examType || "coaching-test"; $("examFormat").value = fullExam.questionFormat || "mcq";
-                    ["Mathematics","Physics","Chemistry"].forEach(subject => { const id = subject === "Mathematics" ? "examMaths" : subject === "Physics" ? "examPhysics" : "examChemistry"; $(id).checked = (fullExam.subjects || []).includes(subject); });
-                    $("examDuration").value = fullExam.durationMinutes || 60; $("examTotalQuestions").value = fullExam.totalQuestions || 1;
-                    $("examPositiveMarks").value = fullExam.markingScheme?.correct ?? 4; $("examNegativeMarks").value = Math.abs(Number(fullExam.markingScheme?.incorrect ?? -1));
-                    $("examUnattemptedMarks").value = fullExam.markingScheme?.unattempted ?? 0; $("examShuffle").value = fullExam.questionOrder || "fixed"; $("examInstructions").value = fullExam.instructions || "";
-                    $("examAttemptsAllowed").value = String(fullExam.attemptsAllowed ?? 1);
-                    $("examStart").value = dateToIstInput(fullExam.scheduledStart);
-                    $("examEnd").value = dateToIstInput(fullExam.scheduledEnd);
-                    const loadedStart = fullExam.scheduledStart ? new Date(fullExam.scheduledStart).getTime() : 0;
-                    $("examStatus").value = fullExam.status === "inactive" ? "inactive" : loadedStart > Date.now() ? "scheduled" : "publish-now";
-                    examDraftQuestions = fullExam.questions || []; renderExamQuestionDrafts();
-                    latestExamConfiguration = null;
-                    $("examCreatorMessage").textContent = "Exam and private answer key loaded through the admin-only callable. You can edit and save this examination.";
-                    examForm.scrollIntoView({ behavior: "smooth", block: "start" });
-                } catch (error) { console.error(error); $("examCreatorMessage").textContent = error?.message || "Unable to load the private answer key."; }
-                finally { edit.disabled = false; }
+                    fullExam.targetClass = destinationClass.trim();
+                    await populateExamCreator(fullExam, exam.id, true);
+                    $("examCreatorMessage").textContent = `A new editable draft for Class ${destinationClass.trim()} has been prepared. The original examination is unchanged. Review the title and questions, then save the draft.`;
+                } catch (error) {
+                    console.error(error);
+                    $("examCreatorMessage").textContent = error?.message || "Unable to copy this examination.";
+                } finally { copy.disabled = false; }
             });
             const correctKey = document.createElement("button"); correctKey.type = "button"; correctKey.className = "secondary-button"; correctKey.textContent = "Correct Answer Key & Regrade All"; correctKey.addEventListener("click", (event) => openAnswerKeyCorrection(exam, event.currentTarget));
 
@@ -1271,7 +1311,7 @@ async function loadSecureExams() {
             closeButton.disabled = !availableToStudents;
             closeButton.addEventListener("click", () => applyExamAvailability(exam.manuallyClosed === true ? "reopen" : "close", [exam.id], closeButton));
 
-            card.append(heading, detail, selectionLabel, edit, correctKey, availabilityButton, closeButton);
+            card.append(heading, detail, selectionLabel, edit, copy, correctKey, availabilityButton, closeButton);
             list.appendChild(card);
         });
         syncAvailabilitySelectionControls();
