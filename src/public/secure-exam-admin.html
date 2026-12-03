@@ -1018,13 +1018,13 @@ function openExamPrintDocument(includeAnswers) {
     }).join("");
     const documentTitle = includeAnswers ? "Answer Key" : "Question Paper";
     const html = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + title + ' - ' + documentTitle + '</title>' +
-        '<script>window.MathJax={tex:{inlineMath:[["\\\\(","\\\\)"],["$","$"]],displayMath:[["\\\\[","\\\\]"]]},options:{skipHtmlTags:["script","noscript","style","textarea","pre","code"]}};<\\/script>' +
-        '<script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"><\\/script>' +
+        '<script>window.MathJax={tex:{inlineMath:[["\\\\(","\\\\)"],["$","$"]],displayMath:[["\\\\[","\\\\]"]]},options:{skipHtmlTags:["script","noscript","style","textarea","pre","code"]}};<\/script>' +
+        '<script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"><\/script>' +
         '<style>@page{size:A4;margin:18mm}body{font-family:Arial,sans-serif;color:#172b4d;line-height:1.5}header{border-bottom:2px solid #14376e;padding-bottom:12px;margin-bottom:18px}h1{font-size:20px;margin:0;color:#14376e}header p{margin:5px 0 0;color:#52627a;font-size:12px}.question{break-inside:avoid;border-bottom:1px solid #dbe4f0;padding:12px 0}.question h3{font-size:13px;margin:0 0 7px}.question-text{white-space:pre-wrap;margin-bottom:8px}.option{margin:4px 0 4px 18px}.answer{font-weight:700;margin-top:9px;color:#14376e}.explanation{margin-top:5px;font-size:12px}.footer{margin-top:24px;text-align:center;font-size:10px;color:#64748b}@media screen{body{max-width:800px;margin:24px auto;padding:24px}button{padding:10px 16px;margin:12px 0}}@media print{.no-print{display:none!important}}</style></head><body>' +
         '<header><h1>Pandey Mathematics Classes</h1><p>' + title + '</p><p>' + meta + ' · ' + examDraftQuestions.length + ' questions</p></header>' + questions +
         '<div class="footer">Pandey Mathematics Classes · From Basics to Brilliance</div>' +
         '<div class="no-print"><button onclick="window.print()">Print / Save as PDF</button></div>' +
-        '<script>window.addEventListener("load",async()=>{try{await MathJax.startup.promise;await MathJax.typesetPromise();}catch(e){console.error("MathJax rendering failed",e);} });<\\/script></body></html>';
+        '<script>window.addEventListener("load",async()=>{try{await MathJax.startup.promise;await MathJax.typesetPromise();}catch(e){console.error("MathJax rendering failed",e);} });<\/script></body></html>';
     printWindow.document.open();
     printWindow.document.write(html);
     printWindow.document.close();
