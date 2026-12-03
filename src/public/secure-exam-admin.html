@@ -1027,11 +1027,11 @@ function renderExamQuestionDrafts() {
         const edit = document.createElement("button"); edit.type = "button"; edit.className = "secondary-button"; edit.textContent = "Edit";
         edit.addEventListener("click", () => loadQuestionIntoEditor(q, index));
         const duplicate = document.createElement("button"); duplicate.type = "button"; duplicate.className = "secondary-button"; duplicate.textContent = "Duplicate";
-        duplicate.addEventListener("click", () => { examDraftQuestions.splice(index + 1, 0, JSON.parse(JSON.stringify(q))); renderExamQuestionDrafts(); });
+        duplicate.addEventListener("click", () => { examDraftQuestions.splice(index + 1, 0, JSON.parse(JSON.stringify(q))); if (editingQuestionIndex !== null && editingQuestionIndex > index) editingQuestionIndex += 1; renderExamQuestionDrafts(); });
         const up = document.createElement("button"); up.type = "button"; up.className = "secondary-button"; up.textContent = "Move Up"; up.disabled = index === 0;
-        up.addEventListener("click", () => { [examDraftQuestions[index-1], examDraftQuestions[index]] = [examDraftQuestions[index], examDraftQuestions[index-1]]; renderExamQuestionDrafts(); });
+        up.addEventListener("click", () => { [examDraftQuestions[index-1], examDraftQuestions[index]] = [examDraftQuestions[index], examDraftQuestions[index-1]]; if (editingQuestionIndex === index) editingQuestionIndex -= 1; else if (editingQuestionIndex === index - 1) editingQuestionIndex += 1; renderExamQuestionDrafts(); });
         const down = document.createElement("button"); down.type = "button"; down.className = "secondary-button"; down.textContent = "Move Down"; down.disabled = index === examDraftQuestions.length - 1;
-        down.addEventListener("click", () => { [examDraftQuestions[index+1], examDraftQuestions[index]] = [examDraftQuestions[index], examDraftQuestions[index+1]]; renderExamQuestionDrafts(); });
+        down.addEventListener("click", () => { [examDraftQuestions[index+1], examDraftQuestions[index]] = [examDraftQuestions[index], examDraftQuestions[index+1]]; if (editingQuestionIndex === index) editingQuestionIndex += 1; else if (editingQuestionIndex === index + 1) editingQuestionIndex -= 1; renderExamQuestionDrafts(); });
         const remove = document.createElement("button"); remove.type = "button"; remove.className = "delete-button"; remove.textContent = "Remove";
         remove.addEventListener("click", () => {
             if (!window.confirm(`Remove Question ${index + 1}?`)) return;
