@@ -605,6 +605,26 @@ exports.getActiveExamSession = onCall({ region: REGION }, async (request) => {
   };
 });
 
+// Student-facing exam discovery is server-filtered so selected-student exams
+// are never exposed through a broad class-level Firestore query.
+exports.getAvailableSecureExams = onCall({ region: REGION }, async (request) => {
+  const uid = requireAuth(request);
+  const student = await requireApprovedStudent(uid);
+  const targetClass = String(student.class || '');
+  const snapshot = await db.collection('exams')
+    .where('targetClass', '==', targetClass)
+    .where('status', '==', 'published')
+    .get();
+  const exams = snapshot.docs
+    .filter(doc => {
+      const exam = doc.data();
+      return exam.assignmentMode !== 'selected'
+        || (Array.isArray(exam.assignedStudentUids) && exam.assignedStudentUids.includes(uid));
+    })
+    .map(doc => ({ id: doc.id, ...doc.data() }));
+  return { exams };
+});
+
 exports.startExam = onCall({ region: REGION }, async (request) => {
   const uid = requireAuth(request);
   const student = await requireApprovedStudent(uid);
