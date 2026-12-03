@@ -1076,6 +1076,46 @@ $("cancelEditExamQuestionButton").addEventListener("click", clearExamQuestionEdi
 
 syncExamQuestionTypeFields();
 
+function normalizeExamQuestionForSave(question) {
+    const questionType = question?.questionType || "single";
+    const common = {
+        questionType,
+        text: question?.text,
+        subject: question?.subject,
+        explanation: question?.explanation || ""
+    };
+    if (questionType === "numerical") {
+        return {
+            ...common,
+            correctAnswer: question.correctAnswer,
+            tolerance: question.tolerance,
+            numericalMarking: {
+                correct: question.numericalMarking?.correct,
+                incorrect: question.numericalMarking?.incorrect,
+                unattempted: question.numericalMarking?.unattempted ?? 0
+            }
+        };
+    }
+    if (questionType === "single") {
+        return {
+            ...common,
+            options: question.options,
+            correctIndex: question.correctIndex
+        };
+    }
+    if (questionType === "multiple") {
+        return {
+            ...common,
+            options: question.options,
+            correctIndices: question.correctIndices,
+            maxMarks: question.maxMarks,
+            markingRules: question.markingRules
+        };
+    }
+    // Leave unknown types for the trusted backend validator to reject clearly.
+    return question;
+}
+
 async function saveSecureExam(action) {
     const config = latestExamConfiguration || collectExamConfiguration();
     const message = $("examCreatorMessage");
@@ -1110,7 +1150,7 @@ async function saveSecureExam(action) {
                 status = "inactive";
             }
         }
-        const payload = { ...config, schemaVersion: 2, examId: savedExamId, status, questions: examDraftQuestions,
+        const payload = { ...config, schemaVersion: 2, examId: savedExamId, status, questions: examDraftQuestions.map(normalizeExamQuestionForSave),
             assignmentMode: config.assignmentMode || "class",
             assignedStudentUids: config.assignmentMode === "selected" ? config.assignedStudentUids : [],
             scheduledStart: config.scheduledStart || null,
