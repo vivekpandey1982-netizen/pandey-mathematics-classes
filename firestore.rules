@@ -83,7 +83,12 @@ service cloud.firestore {
       // directly and accidentally desynchronize public questions and keys.
       allow read: if isAdmin() || (isApprovedStudent()
         && resource.data.status == "published"
-        && resource.data.targetClass == studentClass());
+        && resource.data.targetClass == studentClass()
+        && ( !('assignmentMode' in resource.data)
+          || resource.data.assignmentMode == "class"
+          || (resource.data.assignmentMode == "selected"
+            && resource.data.assignedStudentUids is list
+            && request.auth.uid in resource.data.assignedStudentUids)));
       allow create, update, delete: if false;
     }
 
