@@ -435,6 +435,20 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
                     <option value="10">Class 10</option><option value="11">Class 11</option><option value="12">Class 12</option>
                 </select>
             </div>
+            <div class="full-width">
+                <label for="examAssignmentMode">Assign examination to</label>
+                <select id="examAssignmentMode">
+                    <option value="class">All active students in this class</option>
+                    <option value="selected">Selected students only</option>
+                </select>
+                <p class="hint">Students must be approved and active. Selected-student access is enforced by the server.</p>
+                <div id="examStudentAssignmentPanel" hidden>
+                    <input id="examStudentSearch" type="search" placeholder="Search students by name or email" aria-label="Search students">
+                    <p id="examStudentAssignmentMessage" class="hint" role="status">Choose a class to load its active students.</p>
+                    <div id="examStudentAssignmentList" class="form-grid"></div>
+                    <p id="examStudentAssignmentCount" class="hint">0 students selected</p>
+                </div>
+            </div>
             <div>
                 <label for="examType">Examination Type</label>
                 <select id="examType" required>
@@ -639,6 +653,7 @@ const adminPreviewExamAnswerKeyCorrectionCallable = httpsCallable(functions, "ad
 const adminApplyExamAnswerKeyCorrectionCallable = httpsCallable(functions, "adminApplyExamAnswerKeyCorrection");
 const adminGetExamAttemptAuditCallable = httpsCallable(functions, "adminGetExamAttemptAudit");
 const adminSetExamAvailabilityCallable = httpsCallable(functions, "adminSetExamAvailability");
+const adminListExamStudentsCallable = httpsCallable(functions, "adminListExamStudents");
 const $ = (id) => document.getElementById(id);
 
 // Keep administrator authentication isolated to this browser tab. Student sign-in
@@ -672,6 +687,8 @@ const dashboardMessage = $("dashboardMessage");
 
 let secureExamsCache = [];
 let secureExamAttemptsCache = [];
+let examRosterCache = [];
+let selectedExamStudentUids = new Set();
 let examDraftQuestions = [];
 let savedExamId = null;
 let regradingAttempt = null;
@@ -720,6 +737,74 @@ $("adminLoginForm").addEventListener("submit", async (event) => {
 });
 
 
+
+// Student assignment roster is fetched through an admin-only callable; the
+// Secure CBT workspace does not read the students collection directly.
+async function loadExamAssignmentRoster() {
+    const targetClass = $("examClass").value;
+    const message = $("examStudentAssignmentMessage");
+    const list = $("examStudentAssignmentList");
+    if (!targetClass) {
+        examRosterCache = [];
+        if (message) message.textContent = "Choose a class to load its active students.";
+        if (list) list.replaceChildren();
+        updateExamAssignmentCount();
+        return;
+    }
+    if (message) message.textContent = "Loading approved, active students…";
+    if (list) list.replaceChildren();
+    try {
+        const response = await adminListExamStudentsCallable({ targetClass });
+        examRosterCache = response.data?.students || [];
+        renderExamAssignmentRoster();
+        if (message) message.textContent = examRosterCache.length
+            ? "Select the students who should receive this examination."
+            : "No approved, active students were found in this class.";
+    } catch (error) {
+        console.error("Unable to load exam assignment roster:", error);
+        if (message) message.textContent = error?.message || "Could not load the student list.";
+    }
+}
+function updateExamAssignmentCount() {
+    const count = $("examStudentAssignmentCount");
+    if (count) count.textContent = selectedExamStudentUids.size + " students selected";
+}
+function renderExamAssignmentRoster() {
+    const list = $("examStudentAssignmentList");
+    if (!list) return;
+    const term = String($("examStudentSearch")?.value || "").trim().toLowerCase();
+    list.replaceChildren();
+    examRosterCache.filter(student => !term
+        || student.name.toLowerCase().includes(term)
+        || student.email.toLowerCase().includes(term)).forEach(student => {
+        const wrapper = document.createElement("label");
+        wrapper.className = "subject-choice";
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = selectedExamStudentUids.has(student.uid);
+        checkbox.addEventListener("change", () => {
+            if (checkbox.checked) selectedExamStudentUids.add(student.uid);
+            else selectedExamStudentUids.delete(student.uid);
+            updateExamAssignmentCount();
+        });
+        const text = document.createElement("span");
+        text.textContent = student.name + (student.email ? " · " + student.email : "");
+        wrapper.append(checkbox, text);
+        list.appendChild(wrapper);
+    });
+    updateExamAssignmentCount();
+}
+$("examAssignmentMode").addEventListener("change", () => {
+    $("examStudentAssignmentPanel").hidden = $("examAssignmentMode").value !== "selected";
+    if ($("examAssignmentMode").value === "selected" && !examRosterCache.length) loadExamAssignmentRoster();
+});
+$("examClass").addEventListener("change", () => {
+    selectedExamStudentUids = new Set();
+    examRosterCache = [];
+    if ($("examAssignmentMode").value === "selected") loadExamAssignmentRoster();
+    updateExamAssignmentCount();
+});
+$("examStudentSearch").addEventListener("input", renderExamAssignmentRoster);
 
 // EXAM CREATOR — configuration preview and secure Cloud Function persistence.
 // Scheduling fields are explicitly interpreted and displayed in Indian Standard Time.
@@ -777,6 +862,8 @@ function collectExamConfiguration() {
         mode: "exam",
         title: $("examTitle").value.trim(),
         targetClass: $("examClass").value,
+        assignmentMode: $("examAssignmentMode").value,
+        assignedStudentUids: $("examAssignmentMode").value === "selected" ? [...selectedExamStudentUids] : [],
         examType: $("examType").value,
         questionFormat: $("examFormat").value,
         subjects,
@@ -960,6 +1047,8 @@ async function saveSecureExam(action) {
             }
         }
         const payload = { ...config, schemaVersion: 2, examId: savedExamId, status, questions: examDraftQuestions,
+            assignmentMode: config.assignmentMode || "class",
+            assignedStudentUids: config.assignmentMode === "selected" ? config.assignedStudentUids : [],
             scheduledStart: config.scheduledStart || null,
             scheduledEnd: config.scheduledEnd || null };
         const response = await adminSaveExamCallable(payload);
@@ -973,6 +1062,9 @@ async function saveSecureExam(action) {
     finally { button.disabled = false; }
 }
 
+$("examAssignmentMode").value = "class";
+$("examStudentAssignmentPanel").hidden = true;
+updateExamAssignmentCount();
 $("saveExamDraftButton").addEventListener("click", () => saveSecureExam("draft"));
 $("publishExamButton").addEventListener("click", () => saveSecureExam("apply"));
 
@@ -1071,6 +1163,10 @@ async function loadSecureExams() {
                     const fullExam = privateResponse.data.exam;
                     savedExamId = exam.id;
                     $("examTitle").value = fullExam.title || ""; $("examClass").value = String(fullExam.targetClass || "");
+                    $("examAssignmentMode").value = fullExam.assignmentMode === "selected" ? "selected" : "class";
+                    selectedExamStudentUids = new Set(Array.isArray(fullExam.assignedStudentUids) ? fullExam.assignedStudentUids : []);
+                    await loadExamAssignmentRoster();
+                    renderExamAssignmentRoster();
                     $("examType").value = fullExam.examType || "coaching-test"; $("examFormat").value = fullExam.questionFormat || "mcq";
                     ["Mathematics","Physics","Chemistry"].forEach(subject => { const id = subject === "Mathematics" ? "examMaths" : subject === "Physics" ? "examPhysics" : "examChemistry"; $(id).checked = (fullExam.subjects || []).includes(subject); });
                     $("examDuration").value = fullExam.durationMinutes || 60; $("examTotalQuestions").value = fullExam.totalQuestions || 1;
