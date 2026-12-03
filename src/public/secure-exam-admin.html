@@ -941,7 +941,9 @@ function openStudentStyleExamPreview() {
         $("examCreatorMessage").textContent = "Add at least one question before opening the student preview.";
         return;
     }
-    const host = $("studentExamPreviewContent"); host.replaceChildren();
+    const host = $("studentExamPreviewContent");
+    if (window.MathJax?.typesetClear) window.MathJax.typesetClear([host]);
+    host.replaceChildren();
     const header = document.createElement("div"); header.className = "student-preview-header";
     const title = document.createElement("h2"); title.textContent = config.title || "Examination Preview";
     const meta = document.createElement("p"); meta.textContent = "Class " + config.targetClass + " · " + config.subjects.join(", ") + " · " + config.durationMinutes + " minutes · " + examDraftQuestions.length + " questions";
