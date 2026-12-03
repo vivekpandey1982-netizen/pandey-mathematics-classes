@@ -67,6 +67,47 @@ function validateQuestions(questions, totalQuestions, subjects) {
   });
 }
 
+// Admin-only roster lookup for the Secure CBT assignment picker. Returns only
+// the minimum student fields required by the exam administrator.
+exports.adminListExamStudents = onCall({ region: REGION }, async (request) => {
+  requireAdmin(request);
+  const targetClass = String(request.data?.targetClass || '').trim();
+  if (!/^(6|7|8|9|10|11|12)$/.test(targetClass)) {
+    throw new HttpsError('invalid-argument', 'Choose a valid class from 6 to 12.');
+  }
+  const snapshot = await db.collection('students')
+    .where('class', '==', targetClass)
+    .where('status', '==', 'approved')
+    .get();
+  const students = snapshot.docs
+    .map(doc => ({ uid: doc.id, name: String(doc.data().name || 'Student'),
+      email: String(doc.data().email || ''), class: targetClass,
+      lifecycleStatus: String(doc.data().lifecycleStatus || 'active') }))
+    .filter(student => student.lifecycleStatus === 'active')
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return { students };
+});
+
+function normalizeExamAssignment(data, targetClass) {
+  const mode = data.assignmentMode === 'selected' ? 'selected' : 'class';
+  if (mode === 'class') return { assignmentMode: 'class', assignedStudentUids: [] };
+  const ids = [...new Set(Array.isArray(data.assignedStudentUids)
+    ? data.assignedStudentUids.map(value => String(value).trim()).filter(Boolean) : [])];
+  if (!ids.length || ids.length > 500) {
+    throw new HttpsError('invalid-argument', 'Select between 1 and 500 students for this examination.');
+  }
+  return { assignmentMode: 'selected', assignedStudentUids: ids };
+}
+
+async function validateExamAssignment(assignment, targetClass) {
+  if (assignment.assignmentMode !== 'selected') return;
+  const docs = await Promise.all(assignment.assignedStudentUids.map(uid => db.doc(`students/${uid}`).get()));
+  const invalid = docs.some(doc => !doc.exists || doc.data().status !== 'approved'
+    || !isStudentLifecycleActive(doc.data()) || String(doc.data().class) !== targetClass);
+  if (invalid) throw new HttpsError('failed-precondition',
+    'Every selected student must be approved, active and enrolled in the examination class.');
+}
+
 // Admin-only callable: saves public questions separately from the private answer key.
 exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
   requireAdmin(request);
@@ -135,7 +176,10 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
     }
 
     const examRef = d.examId ? db.doc(`exams/${String(d.examId)}`) : db.collection('exams').doc();
+    const assignment = normalizeExamAssignment(d, targetClass);
+    await validateExamAssignment(assignment, targetClass);
     const publicData = {
+      ...assignment,
       schemaVersion: 2,
       quizMode: 'exam',
       title,
@@ -169,6 +213,8 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
           existing.schemaVersion === 2 &&
           existing.title === publicData.title &&
           existing.targetClass === publicData.targetClass &&
+          (existing.assignmentMode || 'class') === publicData.assignmentMode &&
+          JSON.stringify(existing.assignedStudentUids || []) === JSON.stringify(publicData.assignedStudentUids) &&
           existing.examType === publicData.examType &&
           existing.questionFormat === publicData.questionFormat &&
           JSON.stringify(existing.subjects || []) === JSON.stringify(publicData.subjects) &&
@@ -238,7 +284,10 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
     correctIndex: Number(q.correctIndex),
     explanation: String(q.explanation || '')
   }));
+  const assignment = normalizeExamAssignment(d, targetClass);
+  await validateExamAssignment(assignment, targetClass);
   const publicData = {
+    ...assignment,
     schemaVersion: 1,
     quizMode: 'exam',
     title,
@@ -272,6 +321,8 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
       const immutableUnchanged =
         existing.title === publicData.title &&
         existing.targetClass === publicData.targetClass &&
+        (existing.assignmentMode || 'class') === publicData.assignmentMode &&
+        JSON.stringify(existing.assignedStudentUids || []) === JSON.stringify(publicData.assignedStudentUids) &&
         existing.examType === publicData.examType &&
         existing.questionFormat === publicData.questionFormat &&
         JSON.stringify(existing.subjects || []) === JSON.stringify(publicData.subjects) &&
@@ -579,6 +630,10 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
     const studentRecord = studentSnap.data();
     if (exam.status !== 'published' || exam.targetClass !== String(studentRecord.class)) {
       throw new HttpsError('permission-denied', 'This exam is not available for your class.');
+    }
+    if (exam.assignmentMode === 'selected'
+      && !((exam.assignedStudentUids || []).includes(uid))) {
+      throw new HttpsError('permission-denied', 'This examination has not been assigned to your account.');
     }
     if (!keySnap.exists) throw new HttpsError('internal', 'The exam answer key is missing. Contact the institute.');
 
