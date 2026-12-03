@@ -621,7 +621,12 @@ exports.getAvailableSecureExams = onCall({ region: REGION }, async (request) => 
       return exam.assignmentMode !== 'selected'
         || (Array.isArray(exam.assignedStudentUids) && exam.assignedStudentUids.includes(uid));
     })
-    .map(doc => ({ id: doc.id, ...doc.data() }));
+    .map(doc => {
+      const exam = doc.data();
+      return { id: doc.id, ...exam,
+        scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
+        scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null };
+    });
   return { exams };
 });
 
