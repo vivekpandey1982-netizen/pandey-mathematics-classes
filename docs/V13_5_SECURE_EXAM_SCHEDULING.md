@@ -15,9 +15,13 @@ Complete the scheduling flow already represented by the `scheduledStart` and `sc
 - `startExam` uses server time to block a new attempt before `scheduledStart` and at/after `scheduledEnd`.
 - Existing active-session lookup occurs before the new-attempt time-window checks. A student who already started an exam can resume it after the examination window closes and can finish under the original session deadline.
 - Hide/Restore stays independent. Hiding removes an exam from student discovery; restoring it does not erase its original schedule.
-- Published exam content and settings, including schedule times, remain immutable under the current backend policy. An administrator must create a new exam to change the schedule of an already-published exam.
+- Published schema-v2 exams may be edited through the Admin Creator before the first attempt starts. The server checks both attempt/session records and a transactional `firstAttemptStartedAt` marker; the start and edit operations contend on the same exam document to prevent a race.
+- After the first attempt begins, paper content, answer key, timing, assignment and marking settings are locked. The answer-key correction workflow remains the separate audited post-publication correction path.
+- Exam assignment supports all active students in the target class or a selected list of approved, active students from that class. Selected-student access is filtered by a trusted callable, checked again by `startExam`, and restricted by Firestore rules.
+- The Secure CBT Admin workspace retrieves the assignment roster through an Admin-only callable; it does not read the students collection directly.
+- The exam player HTML/CSS and player JavaScript are intentionally unchanged by this feature batch. Desktop, mobile portrait, mobile landscape and short-height desktop responsive breakpoints are protected by regression tests.
 
-No Firestore rules or indexes change is expected.
+Firestore rules change to enforce selected-student exam reads. No Firestore rules deployment is part of this PR.
 
 ## Admin behaviour
 
@@ -106,3 +110,15 @@ Manual browser acceptance remains required: test both login URLs in a regular br
 - The new `adminSetStudentLifecycle` callable, the updated `adminSetExamAvailability` close/reopen behaviour, and updated Firestore rules exist in PR #3 source only. No Firebase Functions or Firestore Rules deployment was performed as part of this work.
 - PR #3 remains open against `develop`. No merge, `develop` update, `main` update, or production website deployment was performed.
 - Manual browser acceptance remains required for Admin preview, automatic state refresh, submitted-status/result link, manual close/reopen, lifecycle actions, student-history dialog, mobile layout, and existing Hide/Restore behaviour.
+
+
+## Additional implementation — controlled pre-attempt editing and student assignment
+
+- Admin can assign a formal CBT to all active students in its target class or to selected approved, active students from that class.
+- The assignment picker obtains only the minimal student roster fields through `adminListExamStudents`; selected UIDs are validated again by `adminSaveExam`.
+- Student discovery uses `getAvailableSecureExams`, which filters selected-student exams on the server. `startExam` independently enforces the assignment. Firestore rules also deny direct reads of selected-student exams to unassigned students.
+- A published schema-v2 examination can be edited before any attempt/session exists. The first real attempt sets `firstAttemptStartedAt` in the same Firestore transaction that creates the session. The admin edit transaction reads and writes that exam document and checks legacy attempt/session records, preventing an edit/start race.
+- After the first attempt begins, the paper, answer key, duration, schedule, assignment and marking settings remain locked. The existing answer-key correction/regrading workflow remains available as the audited correction mechanism.
+- New callable exports: `adminListExamStudents` and `getAvailableSecureExams`. The Functions-only deployment allowlist was updated, but no deployment was performed.
+- Regression tests protect the student assignment gate, server-filtered discovery, Firestore read restriction, pre-attempt edit policy, post-start immutability, and existing responsive layout breakpoints.
+- Responsive layout source files `src/public/exam-player.html` and `src/public/js/exam-player.js` were not modified in this implementation batch.
