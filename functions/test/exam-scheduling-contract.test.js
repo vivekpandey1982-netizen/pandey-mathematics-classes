@@ -37,7 +37,7 @@ test('Student exam centre explains upcoming, available and closed states', () =>
   assert.match(studentUi, /label: "Closed"/);
   assert.match(studentUi, /button\.disabled = !availability\.canStart/);
   assert.match(studentUi, /timeZone: "Asia\/Kolkata"/);
-  assert.match(studentUi, /where\("status", "==", "published"\)/);
+  assert.match(studentUi, /getAvailableSecureExams/);
 });
 
 test('Server enforces the exam time window for new attempts', () => {
