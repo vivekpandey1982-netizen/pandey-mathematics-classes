@@ -48,7 +48,7 @@ import { auth, db, functions } from "./js/firebase-client.js";
 import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
 import { doc, getDoc, collection, query, where, getDocs } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
-const $=id=>document.getElementById(id), startExam=httpsCallable(functions,"startExam"), getActiveExamSession=httpsCallable(functions,"getActiveExamSession");
+const $=id=>document.getElementById(id), startExam=httpsCallable(functions,"startExam"), getActiveExamSession=httpsCallable(functions,"getActiveExamSession"), getAvailableSecureExams=httpsCallable(functions,"getAvailableSecureExams");
 let student=null;
 function message(value,error=false){$("examMessage").textContent=value;$("examMessage").style.color=error?"#b42318":"#64748b";}
 function empty(container,text){const p=document.createElement("p");p.className="empty";p.textContent=text;container.replaceChildren(p);}
@@ -180,9 +180,8 @@ function renderExamCards() {
  });
 }
 async function loadExams() {
- const examsQuery = query(collection(db, "exams"), where("targetClass", "==", String(student.class)), where("status", "==", "published"));
- const snap = await getDocs(examsQuery);
- publishedExamsForDisplay = snap.docs.map(d => ({ id: d.id, exam: d.data() }));
+ const response = await getAvailableSecureExams();
+ publishedExamsForDisplay = (response.data?.exams || []).map(exam => ({ id: exam.id, exam }));
  renderExamCards();
  if (availabilityRefreshTimer) window.clearInterval(availabilityRefreshTimer);
  availabilityRefreshTimer = window.setInterval(() => { if (!document.hidden) renderExamCards(); }, 15000);
