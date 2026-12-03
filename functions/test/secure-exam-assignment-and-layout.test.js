@@ -46,6 +46,6 @@ test('Exam-player interactions and recovery code are retained', () => {
   for (const feature of [
     'saveExamProgress', 'flushSaves', 'markDirty', 'deadlineMillis',
     'submitCurrentAttempt', 'visibilitychange', 'navigator.onLine',
-    'tabSwitchCount', 'restorePendingLocalChanges'
+    'tabSwitchCount', 'restorePending'
   ]) assert.ok(player.includes(feature), feature + ' should remain present');
 });
