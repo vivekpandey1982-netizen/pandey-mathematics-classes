@@ -973,7 +973,7 @@ function openStudentStyleExamPreview() {
     $("studentExamPreviewDialog").showModal();
     typesetStudentPreview(host);
 }
-async async function typesetStudentPreview(host) {
+async function typesetStudentPreview(host) {
     try {
         if (!window.MathJax?.startup?.promise) throw new Error("MathJax is still loading. Please try again in a moment.");
         await window.MathJax.startup.promise;
