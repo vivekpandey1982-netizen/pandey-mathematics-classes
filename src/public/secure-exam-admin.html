@@ -538,7 +538,7 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
         </div>
         <label for="examQuestionExplanation">Explanation (optional)</label>
         <textarea id="examQuestionExplanation" placeholder="Explanation shown after submission"></textarea>
-        <button type="button" id="addExamQuestionButton">Add Question</button>
+        <div class="form-actions" style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" id="addExamQuestionButton">Add Question</button><button type="button" id="cancelEditExamQuestionButton" class="secondary-button" hidden>Cancel Edit</button></div>
         <p id="examQuestionDraftMessage" class="message" role="status">0 questions added.</p>
         <div id="examQuestionDraftList"></div>
     </div>
@@ -627,6 +627,13 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
   </div>
 </dialog>
 
+<script>
+window.MathJax = {
+    tex: { inlineMath: [["\\(", "\\)"], ["$", "$"]], displayMath: [["\\[", "\\]"]] },
+    options: { skipHtmlTags: ["script", "noscript", "style", "textarea", "pre", "code"] }
+};
+</script>
+<script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
 <script type="module">
 import { auth, db, functions } from "./js/firebase-client.js";
 import { browserSessionPersistence, setPersistence, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
@@ -690,6 +697,7 @@ let secureExamAttemptsCache = [];
 let examRosterCache = [];
 let selectedExamStudentUids = new Set();
 let examDraftQuestions = [];
+let editingQuestionIndex = null;
 let savedExamId = null;
 let regradingAttempt = null;
 let answerKeyCorrectionExam = null;
@@ -933,7 +941,9 @@ function openStudentStyleExamPreview() {
         $("examCreatorMessage").textContent = "Add at least one question before opening the student preview.";
         return;
     }
-    const host = $("studentExamPreviewContent"); host.replaceChildren();
+    const host = $("studentExamPreviewContent");
+    if (window.MathJax?.typesetClear) window.MathJax.typesetClear([host]);
+    host.replaceChildren();
     const header = document.createElement("div"); header.className = "student-preview-header";
     const title = document.createElement("h2"); title.textContent = config.title || "Examination Preview";
     const meta = document.createElement("p"); meta.textContent = "Class " + config.targetClass + " · " + config.subjects.join(", ") + " · " + config.durationMinutes + " minutes · " + examDraftQuestions.length + " questions";
@@ -961,11 +971,115 @@ function openStudentStyleExamPreview() {
         host.appendChild(row);
     });
     $("studentExamPreviewDialog").showModal();
-    if (window.MathJax?.typesetPromise) window.MathJax.typesetPromise([host]).catch(error => console.error("Preview MathJax error:", error));
+    typesetStudentPreview(host);
 }
+async function typesetStudentPreview(host) {
+    try {
+        if (!window.MathJax?.startup?.promise) throw new Error("MathJax is still loading. Please try again in a moment.");
+        await window.MathJax.startup.promise;
+        await window.MathJax.typesetPromise([host]);
+    } catch (error) {
+        console.error("Preview MathJax error:", error);
+        $("examCreatorMessage").textContent = "Mathematical preview could not be rendered. Check the network connection and try again.";
+    }
+}
+function escapePrintHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, character => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    })[character]);
+}
+function answerKeyText(question) {
+    const type = question.questionType || "single";
+    if (type === "numerical") return "Correct answer: " + escapePrintHtml(question.correctAnswer ?? "");
+    if (type === "multiple") return "Correct options: " + (question.correctIndices || []).map(index => String.fromCharCode(65 + index)).join(", ");
+    return "Correct option: " + String.fromCharCode(65 + Number(question.correctIndex ?? 0));
+}
+function openExamPrintDocument(includeAnswers) {
+    if (!examDraftQuestions.length) {
+        $("examCreatorMessage").textContent = "Add questions before exporting.";
+        return;
+    }
+    const printWindow = window.open("", "_blank");
+    if (!printWindow) {
+        $("examCreatorMessage").textContent = "The export window was blocked. Allow pop-ups for this site and try again.";
+        return;
+    }
+    const config = latestExamConfiguration || collectExamConfiguration();
+    const title = escapePrintHtml(config.title || "Examination");
+    const meta = escapePrintHtml("Class " + (config.targetClass || "") + " · " + (config.subjects || []).join(", ") + " · " + config.durationMinutes + " minutes");
+    const questions = examDraftQuestions.map((question, index) => {
+        const type = question.questionType || "single";
+        const options = type === "numerical" ? "" : (question.options || []).map((option, optionIndex) =>
+            '<div class="option">' + String.fromCharCode(65 + optionIndex) + ". " + escapePrintHtml(option) + '</div>'
+        ).join("");
+        const answer = includeAnswers ? '<div class="answer">' + answerKeyText(question) + '</div>' +
+            (question.explanation ? '<div class="explanation"><strong>Explanation:</strong> ' + escapePrintHtml(question.explanation) + '</div>' : "") : "";
+        return '<article class="question"><h3>Question ' + (index + 1) + ' · ' + escapePrintHtml(question.subject || "Mathematics") + '</h3><div class="question-text">' + escapePrintHtml(question.text || "") + '</div>' + options + answer + '</article>';
+    }).join("");
+    const documentTitle = includeAnswers ? "Answer Key" : "Question Paper";
+    const html = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + title + ' - ' + documentTitle + '</title>' +
+        '<script>window.MathJax={tex:{inlineMath:[["\\\\(","\\\\)"],["$","$"]],displayMath:[["\\\\[","\\\\]"]]},options:{skipHtmlTags:["script","noscript","style","textarea","pre","code"]}};<\/script>' +
+        '<script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"><\/script>' +
+        '<style>@page{size:A4;margin:18mm}body{font-family:Arial,sans-serif;color:#172b4d;line-height:1.5}header{border-bottom:2px solid #14376e;padding-bottom:12px;margin-bottom:18px}h1{font-size:20px;margin:0;color:#14376e}header p{margin:5px 0 0;color:#52627a;font-size:12px}.question{break-inside:avoid;border-bottom:1px solid #dbe4f0;padding:12px 0}.question h3{font-size:13px;margin:0 0 7px}.question-text{white-space:pre-wrap;margin-bottom:8px}.option{margin:4px 0 4px 18px}.answer{font-weight:700;margin-top:9px;color:#14376e}.explanation{margin-top:5px;font-size:12px}.footer{margin-top:24px;text-align:center;font-size:10px;color:#64748b}@media screen{body{max-width:800px;margin:24px auto;padding:24px}button{padding:10px 16px;margin:12px 0}}@media print{.no-print{display:none!important}}</style></head><body>' +
+        '<header><h1>Pandey Mathematics Classes</h1><p>' + title + '</p><p>' + meta + ' · ' + examDraftQuestions.length + ' questions</p></header>' + questions +
+        '<div class="footer">Pandey Mathematics Classes · From Basics to Brilliance</div>' +
+        '<div class="no-print"><button onclick="window.print()">Print / Save as PDF</button></div>' +
+        '<script>window.addEventListener("load",async()=>{try{await MathJax.startup.promise;await MathJax.typesetPromise();}catch(e){console.error("MathJax rendering failed",e);} });<\/script></body></html>';
+    printWindow.document.open();
+    printWindow.document.write(html);
+    printWindow.document.close();
+}
+$("downloadQuestionPaperPdfButton").addEventListener("click", () => openExamPrintDocument(false));
+$("downloadAnswerKeyPdfButton").addEventListener("click", () => openExamPrintDocument(true));
 $("previewExamAsStudentButton").addEventListener("click", openStudentStyleExamPreview);
 $("closeStudentExamPreviewButton").addEventListener("click", () => $("studentExamPreviewDialog").close());
 
+function clearExamQuestionEditor() {
+    editingQuestionIndex = null;
+    $("examQuestionType").value = "single";
+    $("examQuestionSubject").value = "Mathematics";
+    $("examQuestionText").value = "";
+    [0,1,2,3].forEach(i => { $("examOption"+i).value = ""; $("examCorrect"+i).checked = false; });
+    $("examCorrectOption").value = "0";
+    $("examMultipleMaxMarks").value = "4";
+    $("examMultipleMode").value = "custom";
+    $("examAllowNegativeScore").checked = true;
+    $("examNumericalAnswer").value = "";
+    $("examNumericalTolerance").value = "0";
+    $("examNumericalCorrectMarks").value = "4";
+    $("examNumericalIncorrectMarks").value = "0";
+    $("examQuestionExplanation").value = "";
+    $("addExamQuestionButton").textContent = "Add Question";
+    $("cancelEditExamQuestionButton").hidden = true;
+    syncExamQuestionTypeFields();
+}
+function loadQuestionIntoEditor(question, index) {
+    editingQuestionIndex = index;
+    $("examQuestionType").value = question.questionType || "single";
+    $("examQuestionSubject").value = question.subject || "Mathematics";
+    $("examQuestionText").value = question.text || "";
+    [0,1,2,3].forEach(i => { $("examOption"+i).value = question.options?.[i] || ""; });
+    $("examQuestionExplanation").value = question.explanation || "";
+    if ((question.questionType || "single") === "single") {
+        $("examCorrectOption").value = String(question.correctIndex ?? 0);
+    } else if (question.questionType === "multiple") {
+        [0,1,2,3].forEach(i => { $("examCorrect"+i).checked = (question.correctIndices || []).includes(i); });
+        $("examMultipleMaxMarks").value = String(question.maxMarks ?? 4);
+        $("examMultipleMode").value = question.markingRules?.mode || "custom";
+        $("examAllowNegativeScore").checked = question.markingRules?.allowNegativeScore !== false;
+    } else if (question.questionType === "numerical") {
+        $("examNumericalAnswer").value = question.correctAnswer ?? "";
+        $("examNumericalTolerance").value = String(question.tolerance ?? "0");
+        $("examNumericalCorrectMarks").value = String(question.numericalMarking?.correct ?? 4);
+        $("examNumericalIncorrectMarks").value = String(question.numericalMarking?.incorrect ?? 0);
+    }
+    syncExamQuestionTypeFields();
+    if (question.questionType === "multiple") renderMultipleRulesGrid(question.markingRules?.rules || null);
+    $("addExamQuestionButton").textContent = "Save Question Changes";
+    $("cancelEditExamQuestionButton").hidden = false;
+    $("examQuestionDraftMessage").textContent = `Editing Question ${index + 1}. Save your changes when ready.`;
+    $("examQuestionText").focus();
+}
 function renderExamQuestionDrafts() {
     const list = $("examQuestionDraftList"); list.replaceChildren();
     examDraftQuestions.forEach((q, index) => {
@@ -976,9 +1090,25 @@ function renderExamQuestionDrafts() {
         if(q.questionType==="multiple") detailText += ` · Correct: ${q.correctIndices.map(i=>["A","B","C","D"][i]).join(", ")} · ${q.markingRules.mode} · ${q.maxMarks} max marks`;
         if(q.questionType==="numerical") detailText += ` · Answer: ${q.correctAnswer} ± ${q.tolerance} · ${q.numericalMarking.correct} marks`;
         const detail = document.createElement("p"); detail.textContent = detailText;
+        const actions = document.createElement("div"); actions.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;margin-top:8px";
+        const edit = document.createElement("button"); edit.type = "button"; edit.className = "secondary-button"; edit.textContent = "Edit";
+        edit.addEventListener("click", () => loadQuestionIntoEditor(q, index));
+        const duplicate = document.createElement("button"); duplicate.type = "button"; duplicate.className = "secondary-button"; duplicate.textContent = "Duplicate";
+        duplicate.addEventListener("click", () => { examDraftQuestions.splice(index + 1, 0, JSON.parse(JSON.stringify(q))); if (editingQuestionIndex !== null && editingQuestionIndex > index) editingQuestionIndex += 1; renderExamQuestionDrafts(); });
+        const up = document.createElement("button"); up.type = "button"; up.className = "secondary-button"; up.textContent = "Move Up"; up.disabled = index === 0;
+        up.addEventListener("click", () => { [examDraftQuestions[index-1], examDraftQuestions[index]] = [examDraftQuestions[index], examDraftQuestions[index-1]]; if (editingQuestionIndex === index) editingQuestionIndex -= 1; else if (editingQuestionIndex === index - 1) editingQuestionIndex += 1; renderExamQuestionDrafts(); });
+        const down = document.createElement("button"); down.type = "button"; down.className = "secondary-button"; down.textContent = "Move Down"; down.disabled = index === examDraftQuestions.length - 1;
+        down.addEventListener("click", () => { [examDraftQuestions[index+1], examDraftQuestions[index]] = [examDraftQuestions[index], examDraftQuestions[index+1]]; if (editingQuestionIndex === index) editingQuestionIndex += 1; else if (editingQuestionIndex === index + 1) editingQuestionIndex -= 1; renderExamQuestionDrafts(); });
         const remove = document.createElement("button"); remove.type = "button"; remove.className = "delete-button"; remove.textContent = "Remove";
-        remove.addEventListener("click", () => { examDraftQuestions.splice(index, 1); renderExamQuestionDrafts(); });
-        card.append(title, detail, remove); list.appendChild(card);
+        remove.addEventListener("click", () => {
+            if (!window.confirm(`Remove Question ${index + 1}?`)) return;
+            examDraftQuestions.splice(index, 1);
+            if (editingQuestionIndex === index) clearExamQuestionEditor();
+            else if (editingQuestionIndex !== null && editingQuestionIndex > index) editingQuestionIndex -= 1;
+            renderExamQuestionDrafts();
+        });
+        actions.append(edit, duplicate, up, down, remove);
+        card.append(title, detail, actions); list.appendChild(card);
     });
     $("examQuestionDraftMessage").textContent = `${examDraftQuestions.length} question(s) added.`;
 }
@@ -1003,14 +1133,55 @@ $("addExamQuestionButton").addEventListener("click", () => {
             if(!Number.isFinite(numericalMarking.correct)||numericalMarking.correct<=0||!Number.isFinite(numericalMarking.incorrect)||numericalMarking.incorrect>0) throw new Error("Enter valid numerical marking values.");
             question={...question,correctAnswer,tolerance,numericalMarking};
         }
-        examDraftQuestions.push(question);
-        $("examQuestionText").value="";[0,1,2,3].forEach(i=>{$("examOption"+i).value="";$("examCorrect"+i).checked=false;});
-        $("examQuestionExplanation").value="";$("examNumericalAnswer").value="";$("examNumericalTolerance").value="0";
+        if (editingQuestionIndex === null) examDraftQuestions.push(question);
+        else examDraftQuestions[editingQuestionIndex] = question;
+        clearExamQuestionEditor();
         renderExamQuestionDrafts();
     } catch(error) { $("examQuestionDraftMessage").textContent=error.message||"Question is incomplete."; }
 });
+$("cancelEditExamQuestionButton").addEventListener("click", clearExamQuestionEditor);
 
 syncExamQuestionTypeFields();
+
+function normalizeExamQuestionForSave(question) {
+    const questionType = question?.questionType || "single";
+    const common = {
+        questionType,
+        text: question?.text,
+        subject: question?.subject,
+        explanation: question?.explanation || ""
+    };
+    if (questionType === "numerical") {
+        return {
+            ...common,
+            correctAnswer: question.correctAnswer,
+            tolerance: question.tolerance,
+            numericalMarking: {
+                correct: question.numericalMarking?.correct,
+                incorrect: question.numericalMarking?.incorrect,
+                unattempted: question.numericalMarking?.unattempted ?? 0
+            }
+        };
+    }
+    if (questionType === "single") {
+        return {
+            ...common,
+            options: question.options,
+            correctIndex: question.correctIndex
+        };
+    }
+    if (questionType === "multiple") {
+        return {
+            ...common,
+            options: question.options,
+            correctIndices: question.correctIndices,
+            maxMarks: question.maxMarks,
+            markingRules: question.markingRules
+        };
+    }
+    // Leave unknown types for the trusted backend validator to reject clearly.
+    return question;
+}
 
 async function saveSecureExam(action) {
     const config = latestExamConfiguration || collectExamConfiguration();
@@ -1046,7 +1217,7 @@ async function saveSecureExam(action) {
                 status = "inactive";
             }
         }
-        const payload = { ...config, schemaVersion: 2, examId: savedExamId, status, questions: examDraftQuestions,
+        const payload = { ...config, schemaVersion: 2, examId: savedExamId, status, questions: examDraftQuestions.map(normalizeExamQuestionForSave),
             assignmentMode: config.assignmentMode || "class",
             assignedStudentUids: config.assignmentMode === "selected" ? config.assignedStudentUids : [],
             scheduledStart: config.scheduledStart || null,
@@ -1126,6 +1297,41 @@ async function applyExamAvailability(action, examIds, sourceButton = null) {
     }
 }
 
+async function populateExamCreator(fullExam, examId, copyMode = false) {
+    savedExamId = copyMode ? null : examId;
+    $("examTitle").value = copyMode ? `Copy of ${fullExam.title || "Examination"}` : (fullExam.title || "");
+    $("examClass").value = String(fullExam.targetClass || "");
+    $("examAssignmentMode").value = copyMode ? "class" : (fullExam.assignmentMode === "selected" ? "selected" : "class");
+    selectedExamStudentUids = new Set(copyMode ? [] : (Array.isArray(fullExam.assignedStudentUids) ? fullExam.assignedStudentUids : []));
+    await loadExamAssignmentRoster();
+    renderExamAssignmentRoster();
+    $("examType").value = fullExam.examType || "coaching-test";
+    $("examFormat").value = fullExam.questionFormat || "mcq";
+    ["Mathematics","Physics","Chemistry"].forEach(subject => {
+        const id = subject === "Mathematics" ? "examMaths" : subject === "Physics" ? "examPhysics" : "examChemistry";
+        $(id).checked = (fullExam.subjects || []).includes(subject);
+    });
+    $("examDuration").value = fullExam.durationMinutes || 60;
+    $("examTotalQuestions").value = fullExam.totalQuestions || (fullExam.questions || []).length || 1;
+    $("examPositiveMarks").value = fullExam.markingScheme?.correct ?? 4;
+    $("examNegativeMarks").value = Math.abs(Number(fullExam.markingScheme?.incorrect ?? -1));
+    $("examUnattemptedMarks").value = fullExam.markingScheme?.unattempted ?? 0;
+    $("examShuffle").value = fullExam.questionOrder || "fixed";
+    $("examInstructions").value = fullExam.instructions || "";
+    $("examAttemptsAllowed").value = String(fullExam.attemptsAllowed ?? 1);
+    $("examStart").value = copyMode ? "" : dateToIstInput(fullExam.scheduledStart);
+    $("examEnd").value = copyMode ? "" : dateToIstInput(fullExam.scheduledEnd);
+    const loadedStart = fullExam.scheduledStart ? new Date(fullExam.scheduledStart).getTime() : 0;
+    $("examStatus").value = copyMode ? "inactive" : (fullExam.status === "inactive" ? "inactive" : loadedStart > Date.now() ? "scheduled" : "publish-now");
+    examDraftQuestions = Array.isArray(fullExam.questions) ? JSON.parse(JSON.stringify(fullExam.questions)) : [];
+    clearExamQuestionEditor();
+    renderExamQuestionDrafts();
+    latestExamConfiguration = null;
+    $("examCreatorMessage").textContent = copyMode
+        ? "A new independent draft has been prepared. Edit its class, settings and questions, then save it as a draft."
+        : "Exam and private answer key loaded through the admin-only callable. You can edit and save this examination.";
+    examForm.scrollIntoView({ behavior: "smooth", block: "start" });
+}
 async function loadSecureExams() {
     const list = $("examAdminList"); if (!list) return; list.replaceChildren();
     if (!(await requireAdminSession(dashboardMessage, list))) return;
@@ -1153,36 +1359,41 @@ async function loadSecureExams() {
             selection.addEventListener("change", syncAvailabilitySelectionControls);
             selectionLabel.append(selection, document.createTextNode(" Select for bulk availability action"));
 
-            const edit = document.createElement("button"); edit.type = "button"; edit.className = "secondary-button"; edit.textContent = hiddenByControl ? "Restore before editing" : "Load into Creator";
+            const edit = document.createElement("button");
+            edit.type = "button"; edit.className = "secondary-button";
+            edit.textContent = hiddenByControl ? "Restore before editing" : "Load into Creator";
             edit.disabled = hiddenByControl;
             edit.title = hiddenByControl ? "Restore this examination before changing its schedule or settings." : "";
             edit.addEventListener("click", async () => {
                 edit.disabled = true;
                 try {
                     const privateResponse = await adminGetExamCallable({ examId: exam.id });
+                    await populateExamCreator(privateResponse.data.exam, exam.id, false);
+                } catch (error) {
+                    console.error(error);
+                    $("examCreatorMessage").textContent = error?.message || "Unable to load the private answer key.";
+                } finally { edit.disabled = false; }
+            });
+            const copy = document.createElement("button");
+            copy.type = "button"; copy.className = "secondary-button"; copy.textContent = "Copy as New Draft";
+            copy.addEventListener("click", async () => {
+                const destinationClass = window.prompt("Destination class (6–12):", String(exam.targetClass || ""));
+                if (destinationClass === null) return;
+                if (!/^(6|7|8|9|10|11|12)$/.test(destinationClass.trim())) {
+                    $("examCreatorMessage").textContent = "Enter a valid destination class from 6 to 12.";
+                    return;
+                }
+                copy.disabled = true;
+                try {
+                    const privateResponse = await adminGetExamCallable({ examId: exam.id });
                     const fullExam = privateResponse.data.exam;
-                    savedExamId = exam.id;
-                    $("examTitle").value = fullExam.title || ""; $("examClass").value = String(fullExam.targetClass || "");
-                    $("examAssignmentMode").value = fullExam.assignmentMode === "selected" ? "selected" : "class";
-                    selectedExamStudentUids = new Set(Array.isArray(fullExam.assignedStudentUids) ? fullExam.assignedStudentUids : []);
-                    await loadExamAssignmentRoster();
-                    renderExamAssignmentRoster();
-                    $("examType").value = fullExam.examType || "coaching-test"; $("examFormat").value = fullExam.questionFormat || "mcq";
-                    ["Mathematics","Physics","Chemistry"].forEach(subject => { const id = subject === "Mathematics" ? "examMaths" : subject === "Physics" ? "examPhysics" : "examChemistry"; $(id).checked = (fullExam.subjects || []).includes(subject); });
-                    $("examDuration").value = fullExam.durationMinutes || 60; $("examTotalQuestions").value = fullExam.totalQuestions || 1;
-                    $("examPositiveMarks").value = fullExam.markingScheme?.correct ?? 4; $("examNegativeMarks").value = Math.abs(Number(fullExam.markingScheme?.incorrect ?? -1));
-                    $("examUnattemptedMarks").value = fullExam.markingScheme?.unattempted ?? 0; $("examShuffle").value = fullExam.questionOrder || "fixed"; $("examInstructions").value = fullExam.instructions || "";
-                    $("examAttemptsAllowed").value = String(fullExam.attemptsAllowed ?? 1);
-                    $("examStart").value = dateToIstInput(fullExam.scheduledStart);
-                    $("examEnd").value = dateToIstInput(fullExam.scheduledEnd);
-                    const loadedStart = fullExam.scheduledStart ? new Date(fullExam.scheduledStart).getTime() : 0;
-                    $("examStatus").value = fullExam.status === "inactive" ? "inactive" : loadedStart > Date.now() ? "scheduled" : "publish-now";
-                    examDraftQuestions = fullExam.questions || []; renderExamQuestionDrafts();
-                    latestExamConfiguration = null;
-                    $("examCreatorMessage").textContent = "Exam and private answer key loaded through the admin-only callable. You can edit and save this examination.";
-                    examForm.scrollIntoView({ behavior: "smooth", block: "start" });
-                } catch (error) { console.error(error); $("examCreatorMessage").textContent = error?.message || "Unable to load the private answer key."; }
-                finally { edit.disabled = false; }
+                    fullExam.targetClass = destinationClass.trim();
+                    await populateExamCreator(fullExam, exam.id, true);
+                    $("examCreatorMessage").textContent = `A new editable draft for Class ${destinationClass.trim()} has been prepared. The original examination is unchanged. Review the title and questions, then save the draft.`;
+                } catch (error) {
+                    console.error(error);
+                    $("examCreatorMessage").textContent = error?.message || "Unable to copy this examination.";
+                } finally { copy.disabled = false; }
             });
             const correctKey = document.createElement("button"); correctKey.type = "button"; correctKey.className = "secondary-button"; correctKey.textContent = "Correct Answer Key & Regrade All"; correctKey.addEventListener("click", (event) => openAnswerKeyCorrection(exam, event.currentTarget));
 
@@ -1207,7 +1418,7 @@ async function loadSecureExams() {
             closeButton.disabled = !availableToStudents;
             closeButton.addEventListener("click", () => applyExamAvailability(exam.manuallyClosed === true ? "reopen" : "close", [exam.id], closeButton));
 
-            card.append(heading, detail, selectionLabel, edit, correctKey, availabilityButton, closeButton);
+            card.append(heading, detail, selectionLabel, edit, copy, correctKey, availabilityButton, closeButton);
             list.appendChild(card);
         });
         syncAvailabilitySelectionControls();
@@ -1806,7 +2017,11 @@ $("logoutButton").addEventListener("click", async () => {
 <dialog id="studentExamPreviewDialog" class="student-preview-dialog">
     <div class="student-preview-dialog-head">
         <h2>Student Examination Preview</h2>
-        <button type="button" class="secondary-button" id="closeStudentExamPreviewButton">Close Preview</button>
+        <div class="student-preview-export-actions">
+            <button type="button" class="secondary-button" id="downloadQuestionPaperPdfButton">Question Paper PDF</button>
+            <button type="button" class="secondary-button" id="downloadAnswerKeyPdfButton">Answer Key PDF</button>
+            <button type="button" class="secondary-button" id="closeStudentExamPreviewButton">Close Preview</button>
+        </div>
     </div>
     <div id="studentExamPreviewContent"></div>
 </dialog>
