@@ -151,6 +151,24 @@
         }
 
         .message:empty { display: none; }
+        .forgot-password {
+            display: inline-block;
+            width: auto;
+            min-height: 0;
+            margin: 3px 0 12px;
+            padding: 0;
+            border: 0;
+            border-radius: 0;
+            background: transparent;
+            color: var(--navy-light);
+            font: inherit;
+            font-size: 13px;
+            font-weight: 600;
+            text-decoration: underline;
+            cursor: pointer;
+        }
+
+        .forgot-password:hover { background: transparent; color: var(--navy); }
         .message.success { color: var(--success); }
         .message.error { color: var(--error); }
         .message.info { color: var(--navy-light); }
@@ -228,6 +246,7 @@
                             <label for="loginPassword">Password</label>
                             <input type="password" id="loginPassword" placeholder="Enter your password" autocomplete="current-password" required>
                         </div>
+                        <button type="button" id="forgotPasswordButton" class="forgot-password">Forgot Password?</button>
                         <button type="submit">Login to Student Portal</button>
                     </form>
                     <p id="loginMessage" class="message" role="status" aria-live="polite"></p>
@@ -242,7 +261,7 @@
     <script type="module">
 import "./js/student-active-exam-guard.js";
 import { app, auth, db, functions } from "./js/firebase-client.js";
-import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, updateProfile } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
+import { createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, updateProfile } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
 import { doc, getDoc, serverTimestamp, setDoc } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
 
 
@@ -292,6 +311,43 @@ import { doc, getDoc, serverTimestamp, setDoc } from "https://www.gstatic.com/fi
             } catch (error) {
                 console.error(error);
                 showMessage(message, "Registration failed: " + error.message, "error");
+            }
+        });
+
+        // STUDENT PASSWORD RESET
+        document.getElementById("forgotPasswordButton").addEventListener("click", async () => {
+            const emailInput = document.getElementById("loginEmail");
+            const email = emailInput.value.trim();
+            const loginMessage = document.getElementById("loginMessage");
+            const resetButton = document.getElementById("forgotPasswordButton");
+
+            if (!email) {
+                showMessage(loginMessage, "Enter your registered email address above, then select Forgot Password again.", "info");
+                emailInput.focus();
+                return;
+            }
+
+            if (!emailInput.checkValidity()) {
+                showMessage(loginMessage, "Please enter a valid email address.", "error");
+                emailInput.focus();
+                return;
+            }
+
+            resetButton.disabled = true;
+            try {
+                await sendPasswordResetEmail(auth, email);
+                showMessage(loginMessage, "If an account exists for this email, a password-reset link has been sent. Please check your inbox and spam folder.", "success");
+            } catch (error) {
+                console.error("Password reset request failed:", error);
+                if (error.code === "auth/too-many-requests") {
+                    showMessage(loginMessage, "Too many reset attempts. Please wait a while and try again.", "error");
+                } else if (error.code === "auth/unauthorized-continue-uri" || error.code === "auth/operation-not-allowed") {
+                    showMessage(loginMessage, "Password reset is not configured for this website yet. Please contact the institute.", "error");
+                } else {
+                    showMessage(loginMessage, "Unable to send the reset email right now. Please try again later or contact the institute.", "error");
+                }
+            } finally {
+                resetButton.disabled = false;
             }
         });
 
