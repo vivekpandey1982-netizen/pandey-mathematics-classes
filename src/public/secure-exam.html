@@ -182,6 +182,8 @@ function renderExamCards() {
 async function loadExams() {
  const response = await getAvailableSecureExams();
  publishedExamsForDisplay = (response.data?.exams || []).map(exam => ({ id: exam.id, exam }));
+ const requestedExamId = new URLSearchParams(location.search).get("examId");
+ if (requestedExamId) publishedExamsForDisplay = publishedExamsForDisplay.filter(item => item.id === requestedExamId);
  renderExamCards();
  if (availabilityRefreshTimer) window.clearInterval(availabilityRefreshTimer);
  availabilityRefreshTimer = window.setInterval(() => { if (!document.hidden) renderExamCards(); }, 15000);
