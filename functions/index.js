@@ -1539,3 +1539,122 @@ exports.adminGetExamAttemptAudit = onCall({ region: REGION }, async (request) =>
   return { attemptId, events };
 });
 
+
+
+// Test Series v1: series metadata maps existing Secure CBT exam IDs.
+// Client access to these collections remains denied by the default Firestore rule;
+// all reads/writes below use trusted callable functions.
+function normalizeTestSeriesTests(input) {
+  if (!Array.isArray(input) || input.length > 200) {
+    throw new HttpsError('invalid-argument', 'Add between 1 and 200 examination mappings.');
+  }
+  const seen = new Set();
+  return input.map((item, index) => {
+    const examId = String(item?.examId || '').trim();
+    const category = String(item?.category || '').trim();
+    const order = Number(item?.order ?? index + 1);
+    if (!examId || !category || category.length > 80 || !Number.isInteger(order) || order < 1 || order > 500) {
+      throw new HttpsError('invalid-argument', 'Each mapped test needs an examination, category and valid order.');
+    }
+    if (seen.has(examId)) throw new HttpsError('invalid-argument', 'An examination can appear only once in a test series.');
+    seen.add(examId);
+    return { examId, category, order };
+  }).sort((a, b) => a.category.localeCompare(b.category) || a.order - b.order);
+}
+
+exports.adminListTestSeriesExams = onCall({ region: REGION }, async (request) => {
+  requireAdmin(request);
+  const snapshot = await db.collection('exams').get();
+  const exams = snapshot.docs.map(doc => {
+    const exam = doc.data();
+    return {
+      id: doc.id,
+      title: String(exam.title || 'Untitled examination'),
+      targetClass: String(exam.targetClass || ''),
+      status: String(exam.status || 'draft'),
+      subjects: Array.isArray(exam.subjects) ? exam.subjects : [],
+      totalQuestions: Number(exam.totalQuestions || exam.questions?.length || 0),
+      durationMinutes: Number(exam.durationMinutes || 0)
+    };
+  }).sort((a, b) => a.title.localeCompare(b.title));
+  return { exams };
+});
+
+exports.adminListTestSeries = onCall({ region: REGION }, async (request) => {
+  requireAdmin(request);
+  const snapshot = await db.collection('testSeries').get();
+  const series = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+    .sort((a, b) => String(a.title || '').localeCompare(String(b.title || '')));
+  return { series };
+});
+
+exports.adminSaveTestSeries = onCall({ region: REGION }, async (request) => {
+  const adminUid = requireAdmin(request);
+  const data = request.data || {};
+  const title = String(data.title || '').trim();
+  const description = String(data.description || '').trim();
+  const subject = String(data.subject || '').trim();
+  if (!title || title.length > 120 || !subject || subject.length > 50 || description.length > 1000) {
+    throw new HttpsError('invalid-argument', 'Enter a title, subject and a description under 1,000 characters.');
+  }
+  const tests = normalizeTestSeriesTests(data.tests);
+  const examSnapshots = await Promise.all(tests.map(test => db.doc('exams/' + test.examId).get()));
+  examSnapshots.forEach((snapshot, index) => {
+    if (!snapshot.exists) throw new HttpsError('not-found', 'Mapped examination ' + tests[index].examId + ' was not found.');
+    const exam = snapshot.data();
+    if (!Array.isArray(exam.subjects) || !exam.subjects.includes(subject)) {
+      throw new HttpsError('failed-precondition', 'Mapped examination "' + String(exam.title || tests[index].examId) + '" does not include the selected subject.');
+    }
+  });
+  const seriesRef = data.seriesId
+    ? db.doc('testSeries/' + String(data.seriesId))
+    : db.collection('testSeries').doc();
+  const now = FieldValue.serverTimestamp();
+  const record = {
+    title, description, subject, tests,
+    active: data.active === true,
+    updatedAt: now,
+    updatedBy: adminUid,
+    ...(data.seriesId ? {} : { createdAt: now, createdBy: adminUid })
+  };
+  await seriesRef.set(record, { merge: true });
+  return { seriesId: seriesRef.id, active: record.active, mappedTests: tests.length };
+});
+
+exports.getMyTestSeries = onCall({ region: REGION }, async (request) => {
+  const uid = requireAuth(request);
+  const student = await requireApprovedStudent(uid);
+  const [seriesSnapshot, examSnapshot] = await Promise.all([
+    db.collection('testSeries').where('active', '==', true).get(),
+    db.collection('exams').where('targetClass', '==', String(student.class || '')).where('status', '==', 'published').get()
+  ]);
+  const availableExams = new Map(examSnapshot.docs.map(doc => [doc.id, doc.data()]));
+  const series = seriesSnapshot.docs.map(doc => {
+    const record = doc.data();
+    const tests = (Array.isArray(record.tests) ? record.tests : [])
+      .filter(item => {
+        const exam = availableExams.get(String(item.examId));
+        return exam && (exam.assignmentMode !== 'selected'
+          || (Array.isArray(exam.assignedStudentUids) && exam.assignedStudentUids.includes(uid)));
+      })
+      .map(item => {
+        const exam = availableExams.get(String(item.examId));
+        return {
+          examId: String(item.examId),
+          category: String(item.category || 'Other'),
+          order: Number(item.order || 1),
+          title: String(exam.title || 'Secure examination'),
+          totalQuestions: Number(exam.totalQuestions || exam.questions?.length || 0),
+          durationMinutes: Number(exam.durationMinutes || 0)
+        };
+      }).sort((a, b) => a.category.localeCompare(b.category) || a.order - b.order);
+    return {
+      id: doc.id,
+      title: String(record.title || 'Test Series'),
+      description: String(record.description || ''),
+      subject: String(record.subject || ''),
+      tests
+    };
+  }).filter(item => item.tests.length > 0);
+  return { series };
+});
