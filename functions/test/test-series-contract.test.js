@@ -32,7 +32,7 @@ test('Student portal links to My Test Series without replacing existing learning
   assert.match(portal, /my-test-series\.html/);
   assert.match(portal, /student-resources\.html/);
   assert.match(portal, /practice-dashboard\.html/);
-  assert.match(portal, /secure-exam\\.html/);
+  assert.match(portal, /secure-exam\.html/);
   const examPage = read('src/public/secure-exam.html');
   assert.match(examPage, /new URLSearchParams\(location\.search\)\.get\("examId"\)/);
   assert.match(examPage, /filter\(item => item\.id === requestedExamId\)/);
