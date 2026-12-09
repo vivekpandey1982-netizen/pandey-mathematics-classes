@@ -1,12 +1,16 @@
 const XLSX_CDN = "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js";
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_QUESTIONS = 300;
+const MULTIPLE_RULE_HEADERS = Array.from({ length: 16 }, (_, mask) => {
+    const selected = [0, 1, 2, 3].filter(index => mask & (1 << index)).map(index => String.fromCharCode(65 + index));
+    return "Multiple Rule " + mask + " (" + (selected.length ? selected.join("+") : "None") + ")";
+});
 const HEADERS = [
     "Question Type", "Subject", "Question",
     "Option A", "Option B", "Option C", "Option D",
     "Correct Answer", "Tolerance", "Correct Marks", "Incorrect Marks",
     "Multiple Max Marks", "Multiple Marking Mode", "Allow Negative Score",
-    "Explanation"
+    ...MULTIPLE_RULE_HEADERS, "Explanation"
 ];
 
 let xlsxPromise = null;
@@ -158,14 +162,18 @@ function questionFromRow(getValue) {
     const maxMarks = parsePositiveMark(getValue("Multiple Max Marks"), "Multiple Max Marks", "4");
     const mode = parseMultipleMode(getValue("Multiple Marking Mode"));
     const allowNegativeScore = parseBoolean(getValue("Allow Negative Score"), "Allow Negative Score", false);
-    return {
-        questionType, subject, text, explanation, options, correctIndices, maxMarks,
-        markingRules: {
-            mode,
-            allowNegativeScore,
-            rules: buildMultipleRules(correctIndices, maxMarks, mode)
-        }
-    };
+    const suppliedRuleValues = MULTIPLE_RULE_HEADERS.map(header => cellText(getValue(header)));
+    const hasCustomRuleValues = suppliedRuleValues.some(value => value !== "");
+    let rules = buildMultipleRules(correctIndices, maxMarks, mode);
+    if (hasCustomRuleValues) {
+        if (suppliedRuleValues.some(value => value === "")) throw new Error("If you provide custom multiple marking rules, fill all 16 Multiple Rule columns (use 0 where appropriate).");
+        rules = suppliedRuleValues.map((value, mask) => ({
+            selectedIndices: [0, 1, 2, 3].filter(index => mask & (1 << index)),
+            marks: Number(parseDecimal(value, MULTIPLE_RULE_HEADERS[mask]))
+        }));
+        if (rules[0].marks !== 0) throw new Error("Multiple Rule 0 (None) must be 0.");
+    }
+    return { questionType, subject, text, explanation, options, correctIndices, maxMarks, markingRules: { mode, allowNegativeScore, rules } };
 }
 
 function formatMatches(questionFormat, questions) {
@@ -194,15 +202,34 @@ function renderErrors(host, errors) {
     host.hidden = false;
 }
 
-async function renderQuestionPreview(host, questions) {
+function duplicateKey(question) {
+    const normalizedText = cellText(question.text).toLowerCase().replace(/\\s+/g, " ").replace(/[\\u200B-\\u200D\\uFEFF]/g, "").trim();
+    return [question.questionType || "single", cellText(question.subject).toLowerCase(), normalizedText].join("::");
+}
+
+async function renderQuestionPreview(host, questions, existingQuestions) {
     if (window.MathJax?.typesetClear) window.MathJax.typesetClear([host]);
     host.replaceChildren();
     const heading = makeElement("h4", "", "Import preview (" + questions.length + " questions)");
     const note = makeElement("p", "hint", "Review the question text, options, answers and explanations. Correct answers remain private when the exam is saved.");
     host.append(heading, note);
 
+    const existingKeys = new Set((existingQuestions || []).map(duplicateKey));
+    const seenKeys = new Set();
     questions.forEach((question, index) => {
+        const key = duplicateKey(question);
+        const duplicate = existingKeys.has(key) || seenKeys.has(key);
+        seenKeys.add(key);
         const card = makeElement("article", "quiz-question-row");
+        const choiceLabel = makeElement("label", "hint");
+        const choice = document.createElement("input");
+        choice.type = "checkbox";
+        choice.checked = !duplicate;
+        choice.dataset.importIndex = String(index);
+        choice.setAttribute("aria-label", "Import question " + (index + 1));
+        choiceLabel.append(choice, document.createTextNode(duplicate ? " Import this question (possible duplicate — review before selecting)" : " Import this question"));
+        card.appendChild(choiceLabel);
+        if (duplicate) card.appendChild(makeElement("p", "message", "Possible duplicate: same question type, subject and normalized question text already appears in the draft or this workbook."));
         const typeLabel = question.questionType === "single" ? "Single Correct" :
             question.questionType === "multiple" ? "Multiple Correct" : "Numerical Answer";
         card.appendChild(makeElement("strong", "", "Q" + (index + 1) + " · " + question.subject + " · " + typeLabel));
@@ -238,13 +265,8 @@ async function renderQuestionPreview(host, questions) {
 function makeWorkbook(XLSX) {
     const workbook = XLSX.utils.book_new();
     const questionSheet = XLSX.utils.aoa_to_sheet([HEADERS]);
-    questionSheet["!cols"] = [
-        { wch: 20 }, { wch: 18 }, { wch: 52 },
-        { wch: 24 }, { wch: 24 }, { wch: 24 }, { wch: 24 },
-        { wch: 18 }, { wch: 12 }, { wch: 14 }, { wch: 16 },
-        { wch: 18 }, { wch: 24 }, { wch: 20 }, { wch: 48 }
-    ];
-    questionSheet["!autofilter"] = { ref: "A1:O1" };
+    questionSheet["!cols"] = HEADERS.map((header, index) => ({ wch: index === 2 || header === "Explanation" ? 48 : header.startsWith("Multiple Rule") ? 18 : index < 8 ? 20 : 16 }));
+    questionSheet["!autofilter"] = { ref: "A1:" + XLSX.utils.encode_col(HEADERS.length - 1) + "1" };
     XLSX.utils.book_append_sheet(workbook, questionSheet, "Questions");
 
     const instructions = [
@@ -262,6 +284,7 @@ function makeWorkbook(XLSX) {
         ["Multiple Max Marks", "Multiple-correct questions only. Defaults to 4."],
         ["Multiple Marking Mode", "Use Custom or JEE-Advanced-style. Custom awards full marks for all correct options, half marks for a correct subset and zero for incorrect combinations. JEE-Advanced-style assigns -maxMarks/4 to combinations containing a wrong option; set Allow Negative Score to Yes to retain negative marks."],
         ["Allow Negative Score", "Multiple-correct questions only. Enter Yes or No. Defaults to No."],
+        ["Multiple Rule 0–15", "Optional exact marking table for multiple-correct questions. If you fill any Multiple Rule column, fill all 16. Rule number is a bitmask: A=1, B=2, C=4, D=8; add values for selected options. Rule 0 (None selected) must be 0. These columns preserve every custom combination score exactly during export and re-import."],
         ["Explanation", "Optional. LaTeX is supported."],
         ["Important", "Do not use formulas in cells. Enter values directly. Do not rename or remove required columns."],
         ["Import process", "Upload this .xlsx file in PMC Admin, validate the rows, review the preview and then confirm Import Questions."],
@@ -276,6 +299,7 @@ function makeWorkbook(XLSX) {
 export function initializeSecureExamExcelImport(options) {
     const fileInput = document.getElementById("examQuestionExcelFile");
     const downloadButton = document.getElementById("downloadExamQuestionTemplate");
+    const exportButton = document.getElementById("exportExamQuestionsExcel");
     const previewButton = document.getElementById("previewExamQuestionImport");
     const importButton = document.getElementById("confirmExamQuestionImport");
     const message = document.getElementById("examQuestionImportMessage");
@@ -299,6 +323,52 @@ export function initializeSecureExamExcelImport(options) {
         } finally {
             downloadButton.disabled = false;
         }
+    });
+
+    if (exportButton) exportButton.addEventListener("click", async () => {
+        const questions = options.getQuestions() || [];
+        if (!questions.length) { setMessage("There are no draft questions to export.", true); return; }
+        exportButton.disabled = true;
+        try {
+            const XLSX = await loadXlsx();
+            const rows = questions.map(question => {
+                const type = question.questionType || "single";
+                const row = {
+                    "Question Type": type === "single" ? "Single" : type === "multiple" ? "Multiple" : "Numerical",
+                    "Subject": question.subject || "Mathematics", "Question": question.text || "",
+                    "Option A": question.options?.[0] || "", "Option B": question.options?.[1] || "",
+                    "Option C": question.options?.[2] || "", "Option D": question.options?.[3] || "",
+                    "Correct Answer": type === "single" ? String.fromCharCode(65 + Number(question.correctIndex)) :
+                        type === "multiple" ? (question.correctIndices || []).map(index => String.fromCharCode(65 + index)).join(",") : question.correctAnswer,
+                    "Tolerance": type === "numerical" ? question.tolerance ?? 0 : "",
+                    "Correct Marks": type === "numerical" ? question.numericalMarking?.correct ?? 4 : "",
+                    "Incorrect Marks": type === "numerical" ? question.numericalMarking?.incorrect ?? 0 : "",
+                    "Multiple Max Marks": type === "multiple" ? question.maxMarks ?? 4 : "",
+                    "Multiple Marking Mode": type === "multiple" ? question.markingRules?.mode || "custom" : "",
+                    "Allow Negative Score": type === "multiple" ? (question.markingRules?.allowNegativeScore ? "Yes" : "No") : "",
+                    "Explanation": question.explanation || ""
+                };
+                if (type === "multiple") {
+                    const rules = question.markingRules?.rules;
+                    if (!Array.isArray(rules) || rules.length !== 16) throw new Error("A multiple-correct question is missing its complete 16-combination marking table. Export stopped to prevent changing its marking behaviour.");
+                    rules.forEach((rule, mask) => {
+                        const expected = [0, 1, 2, 3].filter(index => mask & (1 << index));
+                        if (!Array.isArray(rule.selectedIndices) || expected.join(",") !== rule.selectedIndices.join(",") || !Number.isFinite(Number(rule.marks))) throw new Error("A multiple-correct question has an invalid marking rule at combination " + mask + ". Export stopped.");
+                        row[MULTIPLE_RULE_HEADERS[mask]] = Number(rule.marks);
+                    });
+                }
+                return HEADERS.map(header => row[header] ?? "");
+            });
+            const workbook = makeWorkbook(XLSX);
+            const sheet = XLSX.utils.aoa_to_sheet([HEADERS, ...rows]);
+            sheet["!cols"] = workbook.Sheets.Questions["!cols"];
+            sheet["!autofilter"] = { ref: "A1:" + XLSX.utils.encode_col(HEADERS.length - 1) + (rows.length + 1) };
+            workbook.Sheets.Questions = sheet;
+            const title = String(options.getExamTitle?.() || "PMC-CBT").replace(/[^a-z0-9-_]+/gi, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "PMC-CBT";
+            XLSX.writeFile(workbook, title + "-Questions.xlsx", { compression: true });
+            setMessage(questions.length + " draft question(s) exported. The full multiple-correct marking tables are included.", false);
+        } catch (error) { setMessage(error.message || "Could not export the draft questions.", true); }
+        finally { exportButton.disabled = false; }
     });
 
     fileInput.addEventListener("change", () => {
@@ -394,12 +464,11 @@ export function initializeSecureExamExcelImport(options) {
             pendingQuestions = imported;
             const summary = makeElement("p", "hint",
                 imported.length + " question(s) validated. Existing draft questions: " + options.getQuestions().length +
-                ". Total after import: " + combined.length + ". Import will append; existing questions will not be replaced.");
-            preview.appendChild(summary);
-            await renderQuestionPreview(preview, imported);
+                ". Select the questions you want to import. Possible duplicates are unchecked by default; you can review and re-select them.");
+            await renderQuestionPreview(preview, imported, options.getQuestions());
             preview.prepend(summary);
             importButton.hidden = false;
-            setMessage("Validation successful. Review the preview, then confirm the import.", false);
+            setMessage("Validation successful. Review duplicate warnings and select the questions to import.", false);
         } catch (error) {
             setMessage(error.message || "Could not read this Excel workbook.", true);
         } finally {
@@ -412,8 +481,11 @@ export function initializeSecureExamExcelImport(options) {
             setMessage("Validate an Excel file before importing.", true);
             return;
         }
-        const count = pendingQuestions.length;
-        options.addQuestions(pendingQuestions);
+        const selectedIndexes = new Set(Array.from(preview.querySelectorAll("input[data-import-index]:checked")).map(input => Number(input.dataset.importIndex)));
+        const selectedQuestions = pendingQuestions.filter((question, index) => selectedIndexes.has(index));
+        if (!selectedQuestions.length) { setMessage("No questions are selected. Select at least one question to import.", true); return; }
+        const count = selectedQuestions.length;
+        options.addQuestions(selectedQuestions);
         pendingQuestions = null;
         importButton.hidden = true;
         preview.hidden = true;
