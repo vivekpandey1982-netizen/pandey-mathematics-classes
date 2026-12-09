@@ -24,7 +24,7 @@ test('Student Test Series discovery preserves existing class and selected-studen
   assert.match(source, /where\('targetClass', '==', String\(student\.class \|\| ''\)\)/);
   assert.match(source, /exam\.assignmentMode !== 'selected'/);
   assert.match(source, /exam\.assignedStudentUids\.includes\(uid\)/);
-  assert.match(source, /exam\.status === 'published'/);
+  assert.match(source, /where\\('status', '==', 'published'\\)/);
 });
 
 test('Student portal links to My Test Series without replacing existing learning routes', () => {
