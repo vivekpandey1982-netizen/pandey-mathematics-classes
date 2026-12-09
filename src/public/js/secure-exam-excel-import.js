@@ -203,7 +203,7 @@ function renderErrors(host, errors) {
 }
 
 function duplicateKey(question) {
-    const normalizedText = cellText(question.text).toLowerCase().replace(/\\s+/g, " ").replace(/[\\u200B-\\u200D\\uFEFF]/g, "").trim();
+    const normalizedText = cellText(question.text).toLowerCase().replace(/\s+/g, " ").replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
     return [question.questionType || "single", cellText(question.subject).toLowerCase(), normalizedText].join("::");
 }
 
