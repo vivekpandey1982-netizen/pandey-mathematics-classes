@@ -1545,7 +1545,7 @@ exports.adminGetExamAttemptAudit = onCall({ region: REGION }, async (request) =>
 // Client access to these collections remains denied by the default Firestore rule;
 // all reads/writes below use trusted callable functions.
 function normalizeTestSeriesTests(input) {
-  if (!Array.isArray(input) || input.length > 200) {
+  if (!Array.isArray(input) || input.length < 1 || input.length > 200) {
     throw new HttpsError('invalid-argument', 'Add between 1 and 200 examination mappings.');
   }
   const seen = new Set();
@@ -1574,7 +1574,10 @@ exports.adminListTestSeriesExams = onCall({ region: REGION }, async (request) =>
       status: String(exam.status || 'draft'),
       subjects: Array.isArray(exam.subjects) ? exam.subjects : [],
       totalQuestions: Number(exam.totalQuestions || exam.questions?.length || 0),
-      durationMinutes: Number(exam.durationMinutes || 0)
+      durationMinutes: Number(exam.durationMinutes || 0),
+      scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
+      scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null,
+      manuallyClosed: exam.manuallyClosed === true
     };
   }).sort((a, b) => a.title.localeCompare(b.title));
   return { exams };
@@ -1645,7 +1648,10 @@ exports.getMyTestSeries = onCall({ region: REGION }, async (request) => {
           order: Number(item.order || 1),
           title: String(exam.title || 'Secure examination'),
           totalQuestions: Number(exam.totalQuestions || exam.questions?.length || 0),
-          durationMinutes: Number(exam.durationMinutes || 0)
+          durationMinutes: Number(exam.durationMinutes || 0),
+          scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
+          scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null,
+          manuallyClosed: exam.manuallyClosed === true
         };
       }).sort((a, b) => a.category.localeCompare(b.category) || a.order - b.order);
     return {
