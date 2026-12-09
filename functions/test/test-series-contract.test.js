@@ -12,7 +12,7 @@ test('Test Series administration is server-authorized and maps existing Secure C
   assert.match(source, /exports\.adminListTestSeries\s*=\s*onCall/);
   assert.match(source, /exports\.adminSaveTestSeries\s*=\s*onCall/);
   assert.match(source, /const adminUid = requireAdmin\(request\)/);
-  assert.match(source, /db\.doc\('exams\/' \+ tests\[index\]\.examId\)/);
+  assert.match(source, /db\.doc\('exams\/' \+ test\.examId\)/);
   assert.match(source, /does not include the selected subject/);
   assert.match(source, /normalizeTestSeriesTests/);
 });
@@ -22,9 +22,9 @@ test('Student Test Series discovery preserves existing class and selected-studen
   assert.match(source, /exports\.getMyTestSeries\s*=\s*onCall/);
   assert.match(source, /const student = await requireApprovedStudent\(uid\)/);
   assert.match(source, /where\('targetClass', '==', String\(student\.class \|\| ''\)\)/);
+  assert.match(source, /where\('status', '==', 'published'\)/);
   assert.match(source, /exam\.assignmentMode !== 'selected'/);
   assert.match(source, /exam\.assignedStudentUids\.includes\(uid\)/);
-  assert.match(source, /where\\('status', '==', 'published'\\)/);
 });
 
 test('Student portal links to My Test Series without replacing existing learning routes', () => {
