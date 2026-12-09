@@ -33,6 +33,9 @@ test('Admin Test Series filters exams by subject and displays schedule metadata'
   const admin = read('src/public/test-series-admin.html');
   assert.match(admin, /exams\.filter\(e=>Array\.isArray\(e\.subjects\)&&e\.subjects\.includes\(subject\)\)/);
   assert.match(admin, /examScheduleLabel/);
+  assert.match(admin, /function examStatusLabel\(exam\)/);
+  assert.match(admin, /closed by Admin/);
+  assert.match(admin, /\"scheduled\"/);
   assert.match(admin, /addEventListener\("change",refreshMappingOptions\)/);
 });
 
