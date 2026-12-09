@@ -495,6 +495,21 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
     <div class="exam-question-editor" style="border:1px solid var(--border);border-radius:10px;padding:16px;margin:18px 0;background:#f8fafc">
         <h3>Exam Question Builder</h3>
         <p class="hint">Build single-correct, multiple-correct and numerical questions. Correct answers, tolerances and marking rules remain private on the server.</p>
+        <div class="exam-question-import" style="border:1px dashed var(--border);border-radius:10px;padding:14px;margin:14px 0;background:#fff">
+            <h4 style="margin:0 0 6px">Bulk Import Questions from Excel</h4>
+            <p class="hint">Import Single Correct, Multiple Correct and Numerical questions together. LaTeX is supported in questions, options and explanations. Existing questions are preserved; imports are appended.</p>
+            <div class="form-actions" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
+                <button type="button" class="secondary-button" id="downloadExamQuestionTemplate">Download Excel Template</button>
+                <div style="flex:1;min-width:220px">
+                    <label for="examQuestionExcelFile">Select Excel workbook (.xlsx)</label>
+                    <input type="file" id="examQuestionExcelFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+                </div>
+                <button type="button" class="secondary-button" id="previewExamQuestionImport">Validate &amp; Preview</button>
+                <button type="button" id="confirmExamQuestionImport" hidden>Import Questions</button>
+            </div>
+            <p id="examQuestionImportMessage" class="message" role="status" aria-live="polite"></p>
+            <div id="examQuestionImportPreview" hidden style="max-height:560px;overflow:auto;border-top:1px solid var(--border);padding-top:10px"></div>
+        </div>
         <label for="examQuestionSubject">Question subject</label>
         <select id="examQuestionSubject"><option>Mathematics</option><option>Physics</option><option>Chemistry</option></select>
         <label for="examQuestionType">Question type</label>
@@ -639,6 +654,7 @@ import { auth, db, functions } from "./js/firebase-client.js";
 import { browserSessionPersistence, setPersistence, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
 import { collection, getDocs } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
+import { initializeSecureExamExcelImport } from "./js/secure-exam-excel-import.js";
 
 
 
@@ -1112,6 +1128,19 @@ function renderExamQuestionDrafts() {
     });
     $("examQuestionDraftMessage").textContent = `${examDraftQuestions.length} question(s) added.`;
 }
+
+initSecureExamExcelImport({
+    getQuestions: () => examDraftQuestions,
+    getSelectedSubjects: () => ["examMaths", "examPhysics", "examChemistry"].filter(id => $(id).checked).map(id => $(id) === $("examMaths") ? "Mathematics" : $(id) === $("examPhysics") ? "Physics" : "Chemistry"),
+    getQuestionFormat: () => $("examFormat").value,
+    addQuestions: questions => {
+        examDraftQuestions.push(...questions);
+        $("examTotalQuestions").value = String(examDraftQuestions.length);
+        latestExamConfiguration = null;
+        $("examConfigPreview").hidden = true;
+        renderExamQuestionDrafts();
+    }
+});
 $("addExamQuestionButton").addEventListener("click", () => {
     const text = $("examQuestionText").value.trim(), type=$("examQuestionType").value, subject=$("examQuestionSubject").value;
     if(!text){$("examQuestionDraftMessage").textContent="Enter the question text.";return;}
