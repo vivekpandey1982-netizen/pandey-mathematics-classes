@@ -500,6 +500,7 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
             <p class="hint">Import Single Correct, Multiple Correct and Numerical questions together. LaTeX is supported in questions, options and explanations. Existing questions are preserved; imports are appended.</p>
             <div class="form-actions" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
                 <button type="button" class="secondary-button" id="downloadExamQuestionTemplate">Download Excel Template</button>
+                <button type="button" class="secondary-button" id="exportExamQuestionsExcel">Export Current Questions to Excel</button>
                 <div style="flex:1;min-width:220px">
                     <label for="examQuestionExcelFile">Select Excel workbook (.xlsx)</label>
                     <input type="file" id="examQuestionExcelFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
@@ -1133,6 +1134,7 @@ initializeSecureExamExcelImport({
     getQuestions: () => examDraftQuestions,
     getSelectedSubjects: () => [ $("examMaths").checked ? "Mathematics" : null, $("examPhysics").checked ? "Physics" : null, $("examChemistry").checked ? "Chemistry" : null ].filter(Boolean),
     getQuestionFormat: () => $("examFormat").value,
+    getExamTitle: () => $("examTitle").value,
     addQuestions: questions => {
         examDraftQuestions.push(...questions);
         $("examTotalQuestions").value = String(examDraftQuestions.length);
