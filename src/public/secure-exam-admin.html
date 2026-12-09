@@ -1129,9 +1129,9 @@ function renderExamQuestionDrafts() {
     $("examQuestionDraftMessage").textContent = `${examDraftQuestions.length} question(s) added.`;
 }
 
-initSecureExamExcelImport({
+initializeSecureExamExcelImport({
     getQuestions: () => examDraftQuestions,
-    getSelectedSubjects: () => ["examMaths", "examPhysics", "examChemistry"].filter(id => $(id).checked).map(id => $(id) === $("examMaths") ? "Mathematics" : $(id) === $("examPhysics") ? "Physics" : "Chemistry"),
+    getSelectedSubjects: () => [ $("examMaths").checked ? "Mathematics" : null, $("examPhysics").checked ? "Physics" : null, $("examChemistry").checked ? "Chemistry" : null ].filter(Boolean),
     getQuestionFormat: () => $("examFormat").value,
     addQuestions: questions => {
         examDraftQuestions.push(...questions);
