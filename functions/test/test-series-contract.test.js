@@ -17,6 +17,34 @@ test('Test Series administration is server-authorized and maps existing Secure C
   assert.match(source, /normalizeTestSeriesTests/);
 });
 
+test('Test Series mappings require at least one examination', () => {
+  const source = read('functions/index.js');
+  assert.match(source, /!Array\.isArray\(input\) \|\| input\.length < 1 \|\| input\.length > 200/);
+});
+
+test('Test Series exposes schedule and manual-closure metadata without changing exam authorization', () => {
+  const source = read('functions/index.js');
+  assert.match(source, /scheduledStart: exam\.scheduledStart\?\.toDate/);
+  assert.match(source, /scheduledEnd: exam\.scheduledEnd\?\.toDate/);
+  assert.match(source, /manuallyClosed: exam\.manuallyClosed === true/);
+});
+
+test('Admin Test Series filters exams by subject and displays schedule metadata', () => {
+  const admin = read('src/public/test-series-admin.html');
+  assert.match(admin, /exams\.filter\(e=>Array\.isArray\(e\.subjects\)&&e\.subjects\.includes\(subject\)\)/);
+  assert.match(admin, /examScheduleLabel/);
+  assert.match(admin, /addEventListener\("change",refreshMappingOptions\)/);
+});
+
+test('Student Test Series labels upcoming, available and closed exams', () => {
+  const student = read('src/public/my-test-series.html');
+  assert.match(student, /function getAvailability\(test\)/);
+  assert.match(student, /"Upcoming"/);
+  assert.match(student, /"Available"/);
+  assert.match(student, /"Closed"/);
+  assert.match(student, /aria-disabled/);
+});
+
 test('Student Test Series discovery preserves existing class and selected-student access checks', () => {
   const source = read('functions/index.js');
   assert.match(source, /exports\.getMyTestSeries\s*=\s*onCall/);
