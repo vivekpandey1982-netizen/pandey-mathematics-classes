@@ -260,7 +260,7 @@ function makeWorkbook(XLSX) {
         ["Tolerance", "Numerical questions only. Leave blank for zero tolerance."],
         ["Correct Marks / Incorrect Marks", "Numerical questions only. Defaults are 4 and 0. Incorrect marks must be zero or negative."],
         ["Multiple Max Marks", "Multiple-correct questions only. Defaults to 4."],
-        ["Multiple Marking Mode", "Use Custom or JEE-Advanced-style. Custom awards full marks for all correct options, half marks for a correct subset and zero for incorrect combinations. JEE-Advanced-style applies a negative mark to combinations containing a wrong option."],
+        ["Multiple Marking Mode", "Use Custom or JEE-Advanced-style. Custom awards full marks for all correct options, half marks for a correct subset and zero for incorrect combinations. JEE-Advanced-style assigns -maxMarks/4 to combinations containing a wrong option; set Allow Negative Score to Yes to retain negative marks."],
         ["Allow Negative Score", "Multiple-correct questions only. Enter Yes or No. Defaults to No."],
         ["Explanation", "Optional. LaTeX is supported."],
         ["Important", "Do not use formulas in cells. Enter values directly. Do not rename or remove required columns."],
