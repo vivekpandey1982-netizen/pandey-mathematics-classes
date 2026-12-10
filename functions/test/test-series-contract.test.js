@@ -50,3 +50,37 @@ test('Admin CBT creator supports exam audience and commercial duplication', () =
   assert.match(admin, /Duplicate for Commercial Test Series/);
   assert.match(admin, /copyMode \? "commercial"/);
 });
+
+test('Test Series Manager offers only published, open exams and backend enforces the same rule', () => {
+  const admin = read('src/public/test-series-admin.html');
+  const source = read('functions/index.js');
+  assert.match(admin, /e\.status==="published"/);
+  assert.match(admin, /e\.manuallyClosed!==true/);
+  const saveCallable = source.slice(source.indexOf('exports.adminSaveTestSeries'), source.indexOf('exports.getPublicTestSeries'));
+  assert.match(saveCallable, /exam\.status !== 'published'/);
+  assert.match(saveCallable, /exam\.manuallyClosed === true/);
+});
+
+test('Audience restrictions are applied to both V1 and V2 saves and locked after attempts', () => {
+  const source = read('functions/index.js');
+  const saveCallable = source.slice(source.indexOf('exports.adminSaveExam'), source.indexOf('exports.adminGetExam'));
+  assert.equal((saveCallable.match(/accessType,/g) || []).length, 2);
+  assert.equal((saveCallable.match(/existing\.accessType\) \? existing\.accessType : 'pmc'\) === publicData\.accessType/g) || []).length, 2);
+  assert.match(source, /audience === 'commercial' \|\| exam\.status !== 'published'/);
+});
+
+test('Commercial mapping rejects duplicate exam IDs and mismatched subjects', () => {
+  const source = read('functions/index.js');
+  const saveCallable = source.slice(source.indexOf('exports.adminSaveTestSeries'), source.indexOf('exports.getPublicTestSeries'));
+  assert.match(saveCallable, /seen\.has\(examId\)/);
+  assert.match(saveCallable, /exam\.subjects\.includes\(subject\)/);
+  assert.match(saveCallable, /between 1 and 200 examination mappings/);
+});
+
+test('PMC student Test Series exposure is limited to Both-audience exams and assigned students', () => {
+  const source = read('functions/index.js');
+  const callable = source.slice(source.indexOf('exports.getMyTestSeries'), source.length);
+  assert.match(callable, /audience === 'both'/);
+  assert.match(callable, /exam\.assignedStudentUids\.includes\(uid\)/);
+  assert.match(callable, /requireApprovedStudent\(uid\)/);
+});
