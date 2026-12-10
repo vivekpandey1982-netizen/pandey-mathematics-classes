@@ -1264,9 +1264,11 @@ async function saveSecureExam(action) {
         const response = await adminSaveExamCallable(payload);
         savedExamId = response.data.examId;
         if (isDraft) message.textContent = `Draft saved securely. Exam ID: ${savedExamId}`;
-        else if (config.availability === "scheduled") message.textContent = `Examination scheduled. Students will see it as Upcoming until its opening time. Exam ID: ${savedExamId}`;
+        else if (config.availability === "scheduled") message.textContent = config.accessType === "commercial" ? `Commercial examination scheduled and eligible for Test Series mapping when published. Exam ID: ${savedExamId}` : `Examination scheduled. Eligible students will see it as Upcoming. Exam ID: ${savedExamId}`;
         else if (config.availability === "inactive") message.textContent = `Examination saved as inactive and is not visible to students. Exam ID: ${savedExamId}`;
-        else message.textContent = `Examination published and available to students. Exam ID: ${savedExamId}`;
+        else if (config.accessType === "commercial") message.textContent = `Commercial examination published and eligible for Test Series mapping. External purchase and test access are not enabled in this preview. Exam ID: ${savedExamId}`;
+        else if (config.accessType === "both") message.textContent = `Examination published for its assigned PMC students and eligible for commercial Test Series mapping. Exam ID: ${savedExamId}`;
+        else message.textContent = `Examination published and available to eligible PMC students. Exam ID: ${savedExamId}`;
         await loadSecureExams();
     } catch (error) { console.error("Secure exam save error:", error); message.textContent = error?.message || "Could not save the exam. Check admin access and Cloud Functions deployment."; }
     finally { button.disabled = false; }
@@ -1403,7 +1405,7 @@ async function loadSecureExams() {
             const hiddenByControl = isExamHiddenByAvailabilityControl(exam);
             const availableToStudents = exam.status === "published";
             const detail = document.createElement("p"); detail.className = "resource-meta";
-            detail.textContent = `Class ${exam.targetClass} · ${exam.totalQuestions} questions · ${exam.durationMinutes} min · ${examAdminAvailabilityLabel(exam)}`;
+            detail.textContent = `Class ${exam.targetClass} · ${exam.accessType || "pmc"} audience · ${exam.totalQuestions} questions · ${exam.durationMinutes} min · ${examAdminAvailabilityLabel(exam)}`;
 
             const selectionLabel = document.createElement("label"); selectionLabel.className = "resource-meta";
             const selection = document.createElement("input"); selection.type = "checkbox";
