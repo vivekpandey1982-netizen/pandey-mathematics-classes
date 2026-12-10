@@ -177,7 +177,9 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
     }
 
     const examRef = d.examId ? db.doc(`exams/${String(d.examId)}`) : db.collection('exams').doc();
-    const assignment = normalizeExamAssignment(d, targetClass);
+    const assignment = accessType === 'commercial'
+      ? { assignmentMode: 'class', assignedStudentUids: [] }
+      : normalizeExamAssignment(d, targetClass);
     await validateExamAssignment(assignment, targetClass);
     const publicData = {
       ...assignment,
@@ -222,6 +224,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
             existing.schemaVersion === 2 &&
             existing.title === publicData.title &&
             existing.targetClass === publicData.targetClass &&
+            (['pmc','commercial','both'].includes(existing.accessType) ? existing.accessType : 'pmc') === publicData.accessType &&
             (existing.assignmentMode || 'class') === publicData.assignmentMode &&
             JSON.stringify(existing.assignedStudentUids || []) === JSON.stringify(publicData.assignedStudentUids) &&
             existing.examType === publicData.examType &&
@@ -288,7 +291,9 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
     correctIndex: Number(q.correctIndex),
     explanation: String(q.explanation || '')
   }));
-  const assignment = normalizeExamAssignment(d, targetClass);
+  const assignment = accessType === 'commercial'
+    ? { assignmentMode: 'class', assignedStudentUids: [] }
+    : normalizeExamAssignment(d, targetClass);
   await validateExamAssignment(assignment, targetClass);
   const publicData = {
     ...assignment,
@@ -326,6 +331,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
       const immutableUnchanged =
         existing.title === publicData.title &&
         existing.targetClass === publicData.targetClass &&
+        (['pmc','commercial','both'].includes(existing.accessType) ? existing.accessType : 'pmc') === publicData.accessType &&
         (existing.assignmentMode || 'class') === publicData.assignmentMode &&
         JSON.stringify(existing.assignedStudentUids || []) === JSON.stringify(publicData.assignedStudentUids) &&
         existing.examType === publicData.examType &&
