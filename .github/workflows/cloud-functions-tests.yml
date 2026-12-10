@@ -1,4 +1,4 @@
-name: PMC Cloud Functions Tests
+name: PMC Cloud Functions Tests and Staging Build
 
 on:
   pull_request:
@@ -9,12 +9,18 @@ on:
       - feature/mathematical-performance-profile-v1
     paths:
       - "functions/**"
+      - "tools/**"
+      - "config/**"
+      - "src/**"
       - ".github/workflows/cloud-functions-tests.yml"
   push:
     branches-ignore:
       - main
     paths:
       - "functions/**"
+      - "tools/**"
+      - "config/**"
+      - "src/**"
       - ".github/workflows/cloud-functions-tests.yml"
 
 permissions:
@@ -22,7 +28,7 @@ permissions:
 
 jobs:
   functions-tests:
-    name: Node.js 22 test suite
+    name: Node.js 22 tests and PMC staging build
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -38,8 +44,17 @@ jobs:
           cache: npm
           cache-dependency-path: functions/package-lock.json
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
       - name: Install locked dependencies
         run: npm ci
 
       - name: Run Cloud Functions tests
         run: npm test
+
+      - name: Build PMC for Firebase Staging
+        working-directory: .
+        run: python3 tools/build.py --target staging
