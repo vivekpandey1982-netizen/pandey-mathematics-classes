@@ -952,6 +952,8 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
       studentUid: uid, studentName: session.studentName, studentClass: session.studentClass,
       examId: session.examId, examTitle: session.examTitle, sessionId,
       score: Math.round(score * 100) / 100, maxScore: Math.round(maxScore * 100) / 100, percentage,
+      elapsedSeconds: Math.max(0, Math.round((now.toMillis() - session.startedAt.toMillis()) / 1000)),
+      averageSecondsPerQuestion: session.questionCount > 0 ? Math.round((now.toMillis() - session.startedAt.toMillis()) / 1000 / session.questionCount) : 0,
       totalQuestions: session.questionCount, correctCount, incorrectCount, unattemptedCount,
       ...(isSchemaV2 ? { partialCount, responses } : {}),
       answers, visited, marked, questionSnapshot: review, subjectBreakdown, chapterBreakdown, questionTypeBreakdown,
