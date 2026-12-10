@@ -1574,6 +1574,7 @@ exports.adminListTestSeriesExams = onCall({ region: REGION }, async (request) =>
     const exam = doc.data();
     return {
       id: doc.id,
+      accessType: ['pmc','commercial','both'].includes(exam.accessType) ? exam.accessType : 'pmc',
       title: String(exam.title || 'Untitled examination'),
       targetClass: String(exam.targetClass || ''),
       status: String(exam.status || 'draft'),
