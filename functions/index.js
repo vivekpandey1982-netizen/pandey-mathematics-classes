@@ -886,12 +886,16 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
     let score = 0, correctCount = 0, incorrectCount = 0, unattemptedCount = 0, partialCount = 0;
     const isSchemaV2 = exam.schemaVersion === 2;
     const subjectBreakdown = {};
+    const chapterBreakdown = {};
+    const questionTypeBreakdown = {};
     const review = session.questionOrder.map((originalIndex, displayIndex) => {
       const q = exam.questions[originalIndex];
       const k = key[originalIndex];
       const selected = answers[displayIndex];
       const response = responses[displayIndex];
       const subject = q.subject || 'Other';
+      const chapter = String(q.chapter || '').trim();
+      const questionType = q.questionType || 'single';
       let grade;
       try {
         grade = gradeQuestionResponse(q, k, selected, response, session.markingScheme);
@@ -914,17 +918,26 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
       subjectBreakdown[subject].score += earned;
       subjectBreakdown[subject].total++;
       subjectBreakdown[subject][status]++;
+      if (chapter) {
+        if (!chapterBreakdown[chapter]) chapterBreakdown[chapter] = { score: 0, correct: 0, incorrect: 0, partial: 0, unattempted: 0, total: 0 };
+        chapterBreakdown[chapter].score += earned;
+        chapterBreakdown[chapter].total++;
+        chapterBreakdown[chapter][status]++;
+      }
+      if (!questionTypeBreakdown[questionType]) questionTypeBreakdown[questionType] = { correct: 0, incorrect: 0, partial: 0, unattempted: 0, total: 0 };
+      questionTypeBreakdown[questionType].total++;
+      questionTypeBreakdown[questionType][status]++;
       if (!isSchemaV2 || (q.questionType || 'single') === 'single') {
-        return { text: q.text, options: q.options, subject, selectedIndex: selected,
+        return { text: q.text, options: q.options, subject, ...(chapter ? { chapter } : {}), questionType, selectedIndex: selected,
           correctIndex: Number(k.correctIndex), explanation: String(k.explanation || ''),
           status, marksAwarded: earned };
       }
       if (q.questionType === 'multiple') {
-        return { questionType: 'multiple', text: q.text, options: q.options, subject,
+        return { questionType: 'multiple', text: q.text, options: q.options, subject, ...(chapter ? { chapter } : {}),
           selectedIndices: response?.selectedIndices || [], correctIndices: k.correctIndices,
           explanation: String(k.explanation || ''), status, marksAwarded: earned };
       }
-      return { questionType: 'numerical', text: q.text, subject,
+      return { questionType: 'numerical', text: q.text, subject, ...(chapter ? { chapter } : {}),
         response: response?.value || '', correctAnswer: k.correctAnswer, tolerance: k.tolerance,
         explanation: String(k.explanation || ''), status, marksAwarded: earned };
     });
@@ -941,7 +954,7 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
       score: Math.round(score * 100) / 100, maxScore: Math.round(maxScore * 100) / 100, percentage,
       totalQuestions: session.questionCount, correctCount, incorrectCount, unattemptedCount,
       ...(isSchemaV2 ? { partialCount, responses } : {}),
-      answers, visited, marked, questionSnapshot: review, subjectBreakdown,
+      answers, visited, marked, questionSnapshot: review, subjectBreakdown, chapterBreakdown, questionTypeBreakdown,
       durationMinutes: session.durationMinutes, startedAt: session.startedAt, submittedAt: now,
       tabSwitchCount: savedTabSwitchCount, tabSwitchReviewFlag, autoSubmitted: expired
     };
