@@ -5,6 +5,8 @@ on:
     branches:
       - develop
       - cloudflare-preview
+      - feature/pmc-website-mvp-v1
+      - feature/mathematical-performance-profile-v1
     paths:
       - "functions/**"
       - ".github/workflows/cloud-functions-tests.yml"
