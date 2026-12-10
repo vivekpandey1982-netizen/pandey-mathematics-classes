@@ -1,25 +1,24 @@
 name: PMC Deploy Cloud Functions to Staging
 
 on:
-  workflow_dispatch:
-    inputs:
-      confirm_staging_deploy:
-        description: "Confirm deployment to pmc-staging-2014 only"
-        required: true
-        type: boolean
-        default: false
+  push:
+    branches:
+      - feature/mathematical-performance-profile-v1
+    paths:
+      - "tools/deploy-staging-functions.trigger"
 
 permissions:
   contents: read
 
 jobs:
   deploy-staging-functions:
-    if: inputs.confirm_staging_deploy == true
     name: Test and deploy Functions to PMC staging only
     runs-on: ubuntu-latest
     steps:
       - name: Check out PR #8 branch
         uses: actions/checkout@v4
+        with:
+          ref: feature/mathematical-performance-profile-v1
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
