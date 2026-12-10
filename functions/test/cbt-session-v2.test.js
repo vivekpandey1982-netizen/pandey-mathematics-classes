@@ -104,8 +104,8 @@ function seedMixedSession({ expired = false, responses } = {}) {
     schemaVersion: 2, title: 'Phase 3 Mixed Test', targetClass: '10', durationMinutes: 30,
     markingScheme: { correct: 4, incorrect: -1, unattempted: 0 },
     questions: [
-      { questionType: 'single', text: '2 + 2?', options: ['1', '2', '3', '4'], subject: 'Maths' },
-      { questionType: 'multiple', text: 'Select primes', options: ['2', '4', '5', '9'], subject: 'Maths' },
+      { questionType: 'single', text: '2 + 2?', options: ['1', '2', '3', '4'], subject: 'Maths', chapter: 'Algebra' },
+      { questionType: 'multiple', text: 'Select primes', options: ['2', '4', '5', '9'], subject: 'Maths', chapter: 'Number Theory' },
       { questionType: 'numerical', text: '5/2?', subject: 'Maths' }
     ]
   });
@@ -245,6 +245,13 @@ test('manual submission grades multiple, numerical and legacy single responses o
   assert.equal(result.maxScore, 12);
   assert.equal(result.correctCount, 3);
   assert.equal(result.partialCount, 0);
+  assert.equal(result.chapterBreakdown['Algebra'].total, 1);
+  assert.equal(result.chapterBreakdown['Number Theory'].total, 1);
+  assert.equal(result.questionTypeBreakdown.multiple.correct, 1);
+  assert.equal(result.questionTypeBreakdown.numerical.correct, 1);
+  assert.equal(result.questionTypeBreakdown.single.correct, 1);
+  assert.ok(result.elapsedSeconds >= 0);
+  assert.ok(result.averageSecondsPerQuestion >= 0);
   assert.deepEqual(result.questionSnapshot.map(q => q.questionType), ['multiple', 'numerical', undefined]);
   assert.equal(result.questionSnapshot[0].marksAwarded, 4);
   assert.equal(result.questionSnapshot[1].response, '2.51');
@@ -918,17 +925,4 @@ test('Student reactivation restores access and clears a pending deletion request
   assert.equal('deletionRequestReason' in saved, false);
   const access = await functions.getActiveExamSession(auth);
   assert.equal(access.active, false);
-});
-
-
-test('Mathematical Performance Report V1 exposes safe subject, chapter, question-type and pace metrics', () => {
-  assert.match(indexSource, /const chapterBreakdown = \{\}/);
-  assert.match(indexSource, /const questionTypeBreakdown = \{\}/);
-  assert.match(indexSource, /averageSecondsPerQuestion/);
-  assert.match(indexSource, /chapterBreakdown, questionTypeBreakdown/);
-  const playerSource = fs.readFileSync(path.join(__dirname, '../../src/public/js/exam-player.js'), 'utf8');
-  const adminSource = fs.readFileSync(path.join(__dirname, '../../src/public/secure-exam-admin.html'), 'utf8');
-  assert.match(playerSource, /Mathematical Performance Report/);
-  assert.match(playerSource, /Chapter \/ topic performance/);
-  assert.match(adminSource, /id="examQuestionChapter"/);
 });
