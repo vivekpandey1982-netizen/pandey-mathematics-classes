@@ -919,3 +919,16 @@ test('Student reactivation restores access and clears a pending deletion request
   const access = await functions.getActiveExamSession(auth);
   assert.equal(access.active, false);
 });
+
+
+test('Mathematical Performance Report V1 exposes safe subject, chapter, question-type and pace metrics', () => {
+  assert.match(indexSource, /const chapterBreakdown = \{\}/);
+  assert.match(indexSource, /const questionTypeBreakdown = \{\}/);
+  assert.match(indexSource, /averageSecondsPerQuestion/);
+  assert.match(indexSource, /chapterBreakdown, questionTypeBreakdown/);
+  const playerSource = fs.readFileSync(path.join(__dirname, '../../src/public/js/exam-player.js'), 'utf8');
+  const adminSource = fs.readFileSync(path.join(__dirname, '../../src/public/secure-exam-admin.html'), 'utf8');
+  assert.match(playerSource, /Mathematical Performance Report/);
+  assert.match(playerSource, /Chapter \/ topic performance/);
+  assert.match(adminSource, /id="examQuestionChapter"/);
+});
