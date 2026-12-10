@@ -1274,6 +1274,18 @@ async function saveSecureExam(action) {
 
 $("examAssignmentMode").value = "class";
 $("examStudentAssignmentPanel").hidden = true;
+function syncExamAudienceControls() {
+    const commercialOnly = $("examAccessType").value === "commercial";
+    $("examAssignmentMode").disabled = commercialOnly;
+    if (commercialOnly) {
+        $("examAssignmentMode").value = "class";
+        selectedExamStudentUids = new Set();
+        $("examStudentAssignmentPanel").hidden = true;
+        renderExamAssignmentRoster();
+    }
+}
+$("examAccessType").addEventListener("change", syncExamAudienceControls);
+syncExamAudienceControls();
 updateExamAssignmentCount();
 $("saveExamDraftButton").addEventListener("click", () => saveSecureExam("draft"));
 $("publishExamButton").addEventListener("click", () => saveSecureExam("apply"));
@@ -1342,6 +1354,7 @@ async function populateExamCreator(fullExam, examId, copyMode = false) {
     $("examClass").value = String(fullExam.targetClass || "");
     $("examAccessType").value = copyMode ? "commercial" : (["pmc","commercial","both"].includes(fullExam.accessType) ? fullExam.accessType : "pmc");
     $("examAssignmentMode").value = copyMode ? "class" : (fullExam.assignmentMode === "selected" ? "selected" : "class");
+    syncExamAudienceControls();
     selectedExamStudentUids = new Set(copyMode ? [] : (Array.isArray(fullExam.assignedStudentUids) ? fullExam.assignedStudentUids : []));
     await loadExamAssignmentRoster();
     renderExamAssignmentRoster();
