@@ -118,6 +118,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
   const totalQuestions = Number(d.totalQuestions);
   const subjects = Array.isArray(d.subjects) ? d.subjects.map(String) : [];
   const marking = d.markingScheme || {};
+  const accessType = ['pmc', 'commercial', 'both'].includes(d.accessType) ? d.accessType : 'pmc';
   if (!title || !targetClass || !Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 600) {
     throw new HttpsError('invalid-argument', 'Exam title, target class and valid duration are required.');
   }
@@ -184,6 +185,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
       quizMode: 'exam',
       title,
       targetClass,
+      accessType,
       examType: String(d.examType || 'coaching-test'),
       questionFormat: prepared.questionFormat,
       subjects,
@@ -294,6 +296,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
     quizMode: 'exam',
     title,
     targetClass,
+    accessType,
     examType: String(d.examType || 'coaching-test'),
     questionFormat: 'mcq',
     subjects,
@@ -374,7 +377,7 @@ exports.adminGetExam = onCall({ region: REGION }, async (request) => {
   return {
     exam: {
       schemaVersion: Number(exam.schemaVersion) || 1,
-      title: exam.title, targetClass: exam.targetClass, examType: exam.examType,
+      title: exam.title, targetClass: exam.targetClass, accessType: ['pmc','commercial','both'].includes(exam.accessType) ? exam.accessType : 'pmc', examType: exam.examType,
       questionFormat: exam.questionFormat, subjects: exam.subjects, durationMinutes: exam.durationMinutes,
       totalQuestions: exam.totalQuestions, markingScheme: exam.markingScheme,
       attemptsAllowed: exam.attemptsAllowed, questionOrder: exam.questionOrder,
@@ -620,8 +623,9 @@ exports.getAvailableSecureExams = onCall({ region: REGION }, async (request) => 
   const exams = snapshot.docs
     .filter(doc => {
       const exam = doc.data();
-      return exam.assignmentMode !== 'selected'
-        || (Array.isArray(exam.assignedStudentUids) && exam.assignedStudentUids.includes(uid));
+      const audience = ['pmc', 'commercial', 'both'].includes(exam.accessType) ? exam.accessType : 'pmc';
+      return (audience === 'pmc' || audience === 'both') && (exam.assignmentMode !== 'selected'
+        || (Array.isArray(exam.assignedStudentUids) && exam.assignedStudentUids.includes(uid)));
     })
     .map(doc => {
       const exam = doc.data();
@@ -655,7 +659,8 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
     }
     const exam = examSnap.data();
     const studentRecord = studentSnap.data();
-    if (exam.status !== 'published' || exam.targetClass !== String(studentRecord.class)) {
+    const audience = ['pmc', 'commercial', 'both'].includes(exam.accessType) ? exam.accessType : 'pmc';
+    if (audience === 'commercial' || exam.status !== 'published' || exam.targetClass !== String(studentRecord.class)) {
       throw new HttpsError('permission-denied', 'This exam is not available for your class.');
     }
     if (exam.assignmentMode === 'selected'
@@ -1605,6 +1610,10 @@ exports.adminSaveTestSeries = onCall({ region: REGION }, async (request) => {
   examSnapshots.forEach((snapshot, index) => {
     if (!snapshot.exists) throw new HttpsError('not-found', 'Mapped examination ' + tests[index].examId + ' was not found.');
     const exam = snapshot.data();
+    const audience = ['pmc', 'commercial', 'both'].includes(exam.accessType) ? exam.accessType : 'pmc';
+    if (audience !== 'commercial' && audience !== 'both') {
+      throw new HttpsError('failed-precondition', 'Only Commercial or Both-audience examinations can be mapped into a commercial Test Series. Duplicate an internal PMC examination for commercial use.');
+    }
     if (!Array.isArray(exam.subjects) || !exam.subjects.includes(subject)) {
       throw new HttpsError('failed-precondition', 'Mapped examination "' + String(exam.title || tests[index].examId) + '" does not include the selected subject.');
     }
@@ -1624,6 +1633,31 @@ exports.adminSaveTestSeries = onCall({ region: REGION }, async (request) => {
   return { seriesId: seriesRef.id, active: record.active, mappedTests: tests.length };
 });
 
+// Public catalogue returns metadata only; question papers and answer keys remain private.
+exports.getPublicTestSeries = onCall({ region: REGION }, async () => {
+  const [seriesSnapshot, examSnapshot] = await Promise.all([
+    db.collection('testSeries').where('active', '==', true).get(),
+    db.collection('exams').where('status', '==', 'published').get()
+  ]);
+  const exams = new Map(examSnapshot.docs.map(doc => [doc.id, doc.data()]));
+  const series = seriesSnapshot.docs.map(doc => {
+    const record = doc.data();
+    const tests = (Array.isArray(record.tests) ? record.tests : []).map(item => {
+      const exam = exams.get(String(item.examId));
+      const audience = ['pmc', 'commercial', 'both'].includes(exam?.accessType) ? exam.accessType : 'pmc';
+      if (!exam || (audience !== 'commercial' && audience !== 'both')) return null;
+      return { category: String(item.category || 'Other'), order: Number(item.order || 1),
+        title: String(exam.title || 'Secure examination'), targetClass: String(exam.targetClass || ''),
+        totalQuestions: Number(exam.totalQuestions || exam.questions?.length || 0),
+        durationMinutes: Number(exam.durationMinutes || 0) };
+    }).filter(Boolean).sort((x,y) => x.category.localeCompare(y.category) || x.order-y.order);
+    if (!tests.length) return null;
+    return { id: doc.id, title: String(record.title || 'Test Series'),
+      description: String(record.description || ''), subject: String(record.subject || ''), tests };
+  }).filter(Boolean);
+  return { series };
+});
+
 exports.getMyTestSeries = onCall({ region: REGION }, async (request) => {
   const uid = requireAuth(request);
   const student = await requireApprovedStudent(uid);
@@ -1637,8 +1671,10 @@ exports.getMyTestSeries = onCall({ region: REGION }, async (request) => {
     const tests = (Array.isArray(record.tests) ? record.tests : [])
       .filter(item => {
         const exam = availableExams.get(String(item.examId));
-        return exam && (exam.assignmentMode !== 'selected'
-          || (Array.isArray(exam.assignedStudentUids) && exam.assignedStudentUids.includes(uid)));
+        const audience = ['pmc', 'commercial', 'both'].includes(exam?.accessType) ? exam.accessType : 'pmc';
+        return exam && (audience === 'commercial' || audience === 'both')
+          && (exam.assignmentMode !== 'selected'
+            || (Array.isArray(exam.assignedStudentUids) && exam.assignedStudentUids.includes(uid)));
       })
       .map(item => {
         const exam = availableExams.get(String(item.examId));
