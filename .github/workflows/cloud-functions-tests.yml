@@ -58,3 +58,11 @@ jobs:
       - name: Build PMC for Firebase Staging
         working-directory: .
         run: python3 tools/build.py --target staging
+
+      - name: Upload PMC staging build
+        uses: actions/upload-artifact@v4
+        with:
+          name: pmc-staging-build-${{ github.sha }}
+          path: dist/staging/
+          if-no-files-found: error
+          retention-days: 7
