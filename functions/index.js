@@ -1617,6 +1617,12 @@ exports.adminSaveTestSeries = onCall({ region: REGION }, async (request) => {
   examSnapshots.forEach((snapshot, index) => {
     if (!snapshot.exists) throw new HttpsError('not-found', 'Mapped examination ' + tests[index].examId + ' was not found.');
     const exam = snapshot.data();
+    if (exam.status !== 'published') {
+      throw new HttpsError('failed-precondition', 'Only published examinations can be mapped into a commercial Test Series. Publish the examination first.');
+    }
+    if (exam.manuallyClosed === true) {
+      throw new HttpsError('failed-precondition', 'A manually closed examination cannot be mapped into a commercial Test Series.');
+    }
     const audience = ['pmc', 'commercial', 'both'].includes(exam.accessType) ? exam.accessType : 'pmc';
     if (audience !== 'commercial' && audience !== 'both') {
       throw new HttpsError('failed-precondition', 'Only Commercial or Both-audience examinations can be mapped into a commercial Test Series. Duplicate an internal PMC examination for commercial use.');
