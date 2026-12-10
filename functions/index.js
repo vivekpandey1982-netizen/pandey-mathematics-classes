@@ -924,7 +924,8 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
         chapterBreakdown[chapter].total++;
         chapterBreakdown[chapter][status]++;
       }
-      if (!questionTypeBreakdown[questionType]) questionTypeBreakdown[questionType] = { correct: 0, incorrect: 0, partial: 0, unattempted: 0, total: 0 };
+      if (!questionTypeBreakdown[questionType]) questionTypeBreakdown[questionType] = { score: 0, correct: 0, incorrect: 0, partial: 0, unattempted: 0, total: 0 };
+      questionTypeBreakdown[questionType].score += earned;
       questionTypeBreakdown[questionType].total++;
       questionTypeBreakdown[questionType][status]++;
       if (!isSchemaV2 || (q.questionType || 'single') === 'single') {
