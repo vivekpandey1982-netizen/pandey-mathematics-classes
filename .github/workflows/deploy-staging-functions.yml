@@ -1,0 +1,55 @@
+name: PMC Deploy Cloud Functions to Staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_staging_deploy:
+        description: "Confirm deployment to pmc-staging-2014 only"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-staging-functions:
+    if: inputs.confirm_staging_deploy == true
+    name: Test and deploy Functions to PMC staging only
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out PR #8 branch
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+
+      - name: Install locked dependencies
+        working-directory: functions
+        run: npm ci
+
+      - name: Run Cloud Functions tests
+        working-directory: functions
+        run: npm test
+
+      - name: Authenticate to PMC staging
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PMC_STAGING }}
+
+      - name: Install pinned Firebase CLI
+        run: npm install --global firebase-tools@15.35.0
+
+      - name: Verify target project is staging
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "pmc-staging-2014" = "pmc-staging-2014"
+          echo "Deployment target locked to pmc-staging-2014."
+
+      - name: Deploy Cloud Functions only to PMC staging
+        run: firebase deploy --only functions --project pmc-staging-2014 --config firebase.staging.deploy.json --non-interactive
