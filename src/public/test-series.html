@@ -1,96 +1,59 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Explore the upcoming Pandey Mathematics Classes online test series, beginning with JEE Main Mathematics and designed to expand to Physics, Chemistry and PCM.">
-    <title>Online Test Series | Pandey Mathematics Classes, Rohtak</title>
-    <link rel="stylesheet" href="style.css">
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Explore online mathematics and JEE test series from Pandey Mathematics Classes.">
+  <title>Online Test Series | Pandey Mathematics Classes</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <header>
-        <h1>Pandey Mathematics Classes</h1>
-        <p>From Basics to Brilliance</p>
-        <p>Rohtak, Haryana</p>
-    </header>
-
-    <nav aria-label="Main navigation">
-        <a href="index.html">Home</a>
-        <a href="index.html#about">About Us</a>
-        <a href="courses.html">Courses</a>
-        <a href="test-series.html" aria-current="page">Test Series</a>
-        <a href="faculty.html">Faculty</a>
-        <a href="contact.html">Contact</a>
-        <a href="student-login.html">Student Portal</a>
-    </nav>
-
-    <main class="test-series-page">
-        <section class="test-series-hero">
-            <h2>Prepare Smarter. Perform Better.</h2>
-            <p>
-                PMC Online Test Series is being planned to give students a focused
-                examination experience, quality questions and useful solutions.
-                We are beginning with Mathematics and designing the platform to
-                grow towards complete JEE Main preparation.
-            </p>
-        </section>
-
-        <h2 class="test-series-section-title">Explore Test Series</h2>
-        <p class="test-series-intro">
-            Mathematics will be the first offering. Physics and Chemistry are part
-            of the planned expansion.
-        </p>
-
-        <section class="test-series-grid" aria-label="Planned subject test series">
-            <article class="test-series-card">
-                <span class="test-series-status">First launch</span>
-                <h3>JEE Main Mathematics</h3>
-                <p>
-                    A focused Mathematics test series, with a planned free sample
-                    test and paid practice and mock-test options.
-                </p>
-                <a class="main-button" href="contact.html">Enquire about launch</a>
-            </article>
-
-            <article class="test-series-card">
-                <span class="test-series-status future">Future expansion</span>
-                <h3>JEE Main Physics</h3>
-                <p>
-                    Physics test preparation is planned as part of the wider
-                    JEE Main subject offering.
-                </p>
-            </article>
-
-            <article class="test-series-card">
-                <span class="test-series-status future">Future expansion</span>
-                <h3>JEE Main Chemistry</h3>
-                <p>
-                    Chemistry test preparation is planned for a later expansion
-                    of the PMC platform.
-                </p>
-            </article>
-        </section>
-
-        <section class="test-series-note">
-            <strong>Designed to grow:</strong>
-            The long-term platform plan includes individual tests, subject-wise
-            packages and a complete Physics–Chemistry–Mathematics (PCM) package.
-            These products will be introduced in stages; package contents,
-            schedules and prices will be announced when finalized.
-        </section>
-
-        <section class="test-series-cta">
-            <h2>Interested in the first Mathematics test series?</h2>
-            <p>Contact PMC to express your interest in the upcoming launch.</p>
-            <a class="main-button" href="https://wa.me/919177018610?text=I%20am%20interested%20in%20the%20PMC%20JEE%20Main%20Mathematics%20Test%20Series." target="_blank" rel="noopener noreferrer">Register your interest</a>
-            <a class="main-button test-series-button" href="student-login.html">Student Portal</a>
-        </section>
-    </main>
-
-    <footer>
-        <p>Pandey Mathematics Classes, Rohtak</p>
-        <p>From Basics to Brilliance</p>
-        <p>© 2026 Pandey Mathematics Classes. All Rights Reserved.</p>
-    </footer>
+  <header><h1>Pandey Mathematics Classes</h1><p>From Basics to Brilliance</p><p>Rohtak, Haryana</p></header>
+  <nav aria-label="Main navigation">
+    <a href="index.html">Home</a><a href="courses.html">Courses</a><a href="test-series.html" aria-current="page">Test Series</a>
+    <a href="faculty.html">Faculty</a><a href="contact.html">Contact</a><a href="student-login.html">Student Portal</a>
+  </nav>
+  <main class="test-series-page">
+    <section class="test-series-hero"><h2>Online Test Series for Serious Aspirants</h2>
+      <p>Explore structured online examinations from Pandey Mathematics Classes, powered by the PMC Secure CBT platform.</p>
+    </section>
+    <h2 class="test-series-section-title">Available Test Series</h2>
+    <p class="test-series-intro" id="catalogueStatus" role="status">Loading published test series…</p>
+    <section class="test-series-grid" id="publicSeriesList" aria-live="polite"></section>
+    <section class="test-series-note"><strong>For PMC students:</strong> Your existing student portal and internal examination arrangements remain unchanged. Selected students may be granted access to specific commercial tests separately.</section>
+    <section class="test-series-cta"><h2>Need help choosing a test series?</h2><p>Contact Pandey Mathematics Classes, Rohtak.</p>
+      <a class="main-button" href="https://wa.me/919177018610?text=I%20am%20interested%20in%20PMC%20online%20test%20series." target="_blank" rel="noopener noreferrer">Enquire on WhatsApp</a>
+    </section>
+  </main>
+  <footer><p>Pandey Mathematics Classes, Rohtak</p><p>From Basics to Brilliance</p><p>© 2026 Pandey Mathematics Classes. All Rights Reserved.</p></footer>
+  <script type="module">
+    import { functions } from "./js/firebase-client.js";
+    import { httpsCallable } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
+    const getPublicTestSeries = httpsCallable(functions, "getPublicTestSeries");
+    const host = document.getElementById("publicSeriesList");
+    const status = document.getElementById("catalogueStatus");
+    const make = (tag, value, cls) => { const node=document.createElement(tag); if(value!==undefined) node.textContent=value; if(cls) node.className=cls; return node; };
+    try {
+      const response = await getPublicTestSeries();
+      const series = response.data && Array.isArray(response.data.series) ? response.data.series : [];
+      host.replaceChildren();
+      if (!series.length) status.textContent = "New test series will appear here as soon as they are published.";
+      else {
+        status.textContent = "Choose a test series to enquire about access and availability.";
+        series.forEach(item => {
+          const card=make("article",undefined,"test-series-card");
+          card.append(make("span","Available","test-series-status"),make("h3",item.title),make("p",item.description || item.subject));
+          const list=make("ul");
+          item.tests.forEach(test => list.append(make("li",test.title+" · Class "+test.targetClass+" · "+test.totalQuestions+" questions · "+test.durationMinutes+" min")));
+          card.append(list);
+          const link=make("a","Enquire about this series","main-button");
+          link.href="https://wa.me/919177018610?text="+encodeURIComponent("I am interested in "+item.title+".");
+          link.target="_blank"; link.rel="noopener noreferrer"; card.append(link); host.append(card);
+        });
+      }
+    } catch(error) {
+      console.error(error);
+      status.textContent="The test series catalogue is temporarily unavailable. Please contact PMC for assistance.";
+    }
+  </script>
 </body>
 </html>
