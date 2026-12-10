@@ -928,7 +928,7 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
       questionTypeBreakdown[questionType].total++;
       questionTypeBreakdown[questionType][status]++;
       if (!isSchemaV2 || (q.questionType || 'single') === 'single') {
-        return { text: q.text, options: q.options, subject, ...(chapter ? { chapter } : {}), questionType, selectedIndex: selected,
+        return { text: q.text, options: q.options, subject, ...(chapter ? { chapter } : {}), selectedIndex: selected,
           correctIndex: Number(k.correctIndex), explanation: String(k.explanation || ''),
           status, marksAwarded: earned };
       }
