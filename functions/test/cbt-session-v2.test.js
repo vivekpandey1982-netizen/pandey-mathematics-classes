@@ -250,6 +250,9 @@ test('manual submission grades multiple, numerical and legacy single responses o
   assert.equal(result.questionTypeBreakdown.multiple.correct, 1);
   assert.equal(result.questionTypeBreakdown.numerical.correct, 1);
   assert.equal(result.questionTypeBreakdown.single.correct, 1);
+  assert.equal(result.questionTypeBreakdown.multiple.score, 4);
+  assert.equal(result.questionTypeBreakdown.numerical.score, 4);
+  assert.equal(result.questionTypeBreakdown.single.score, 4);
   assert.ok(result.elapsedSeconds >= 0);
   assert.ok(result.averageSecondsPerQuestion >= 0);
   assert.deepEqual(result.questionSnapshot.map(q => q.questionType), ['multiple', 'numerical', undefined]);
