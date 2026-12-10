@@ -16,16 +16,19 @@
 <div><button type="submit" id="save">Save series</button><button type="button" class="secondary" id="reset">Clear form</button></div><p id="message" class="message" role="status"></p>
 </form></section>
 <section class="panel"><h2>Existing series</h2><div id="seriesList" class="meta">Loading…</div></section>
-<p><a href="admin-portal.html">← Administration Portal</a></p>
+<p><a href="admin-portal.html">← Administration Portal</a> <button type="button" class="secondary" id="logoutButton">Logout</button></p>
+</div>
 </main>
 <script type="module">
 import {auth,functions} from "./js/firebase-client.js";
-import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
+import {browserSessionPersistence,onAuthStateChanged,setPersistence,signInWithEmailAndPassword,signOut} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
 import {httpsCallable} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
 const $=id=>document.getElementById(id);
 const listExams=httpsCallable(functions,"adminListTestSeriesExams");
 const listSeries=httpsCallable(functions,"adminListTestSeries");
 const saveSeries=httpsCallable(functions,"adminSaveTestSeries");
+const ADMIN_UID="6Z7MBdLK3HT4HDlXGiCXmQFron42";
+const loginSection=$( "loginSection" ),dashboardSection=$( "dashboardSection" );
 let exams=[],series=[];
 function setMessage(text,error=false){$("message").textContent=text;$("message").style.color=error?"#b42318":"#287a50";}
 function examScheduleLabel(exam){const parts=[];if(exam.scheduledStart)parts.push("Starts "+new Date(exam.scheduledStart).toLocaleString());if(exam.scheduledEnd)parts.push("Ends "+new Date(exam.scheduledEnd).toLocaleString());return parts.length?" · "+parts.join(" · "):"";}
@@ -41,5 +44,8 @@ $("addMapping").addEventListener("click",()=>addMapping());
 $("subject").addEventListener("change",refreshMappingOptions);
 $("reset").addEventListener("click",clearForm);
 $("seriesForm").addEventListener("submit",async event=>{event.preventDefault();const rows=[...$("mappings").querySelectorAll(".row")];const tests=rows.map(row=>({examId:row.querySelector(".examId").value,category:row.querySelector(".category").value.trim(),order:Number(row.querySelector(".order").value)}));$("save").disabled=true;try{const payload={seriesId:$("seriesId").value||undefined,title:$("title").value.trim(),subject:$("subject").value,description:$("description").value.trim(),active:$("active").checked,tests};const result=await saveSeries(payload);setMessage("Saved. "+result.data.mappedTests+" examination(s) mapped.");clearForm();await refresh();}catch(error){setMessage(error.message||"Unable to save this series.",true);}finally{$("save").disabled=false;}});
-onAuthStateChanged(auth,async user=>{if(!user){location.replace("student-login.html");return;}try{await refresh();}catch(error){setMessage(error.message||"Unable to load Test Series Manager.",true);}});
+async function openAdminWorkspace(user){if(!user||user.uid!==ADMIN_UID){loginSection.hidden=false;dashboardSection.hidden=true;return;}loginSection.hidden=true;dashboardSection.hidden=false;try{await user.getIdToken();await refresh();}catch(error){setMessage(error.message||"Unable to load Test Series Manager.",true);}}
+$("adminLoginForm").addEventListener("submit",async event=>{event.preventDefault();const email=$("adminEmail").value.trim(),password=$("adminPassword").value;const message=$("loginMessage");message.textContent="Checking admin account...";try{await setPersistence(auth,browserSessionPersistence);const result=await signInWithEmailAndPassword(auth,email,password);if(result.user.uid!==ADMIN_UID){await signOut(auth);message.textContent="Access denied. This account is not an administrator.";return;}$("adminLoginForm").reset();await openAdminWorkspace(result.user);}catch(error){console.error(error);message.textContent="Login failed. Please check your email and password.";}});
+$("logoutButton").addEventListener("click",async()=>{await signOut(auth);dashboardSection.hidden=true;loginSection.hidden=false;});
+onAuthStateChanged(auth,user=>{openAdminWorkspace(user);});
 </script></body></html>
