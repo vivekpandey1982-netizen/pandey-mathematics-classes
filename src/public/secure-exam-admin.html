@@ -436,7 +436,14 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
                 </select>
             </div>
             <div class="full-width">
-                <label for="examAssignmentMode">Assign examination to</label>
+                <label for="examAccessType">Exam audience</label>
+                <select id="examAccessType">
+                    <option value="pmc">PMC Internal Examination</option>
+                    <option value="commercial">Commercial Test Series</option>
+                    <option value="both">Both PMC and Commercial</option>
+                </select>
+                <p class="hint">Academic class is independent of PMC membership. Existing exams without this setting remain PMC Internal by default.</p>
+                <label for="examAssignmentMode">PMC student assignment</label>
                 <select id="examAssignmentMode">
                     <option value="class">All active students in this class</option>
                     <option value="selected">Selected students only</option>
@@ -887,6 +894,7 @@ function collectExamConfiguration() {
         mode: "exam",
         title: $("examTitle").value.trim(),
         targetClass: $("examClass").value,
+        accessType: $("examAccessType").value || "pmc",
         assignmentMode: $("examAssignmentMode").value,
         assignedStudentUids: $("examAssignmentMode").value === "selected" ? [...selectedExamStudentUids] : [],
         examType: $("examType").value,
@@ -1332,6 +1340,7 @@ async function populateExamCreator(fullExam, examId, copyMode = false) {
     savedExamId = copyMode ? null : examId;
     $("examTitle").value = copyMode ? `Copy of ${fullExam.title || "Examination"}` : (fullExam.title || "");
     $("examClass").value = String(fullExam.targetClass || "");
+    $("examAccessType").value = copyMode ? "commercial" : (["pmc","commercial","both"].includes(fullExam.accessType) ? fullExam.accessType : "pmc");
     $("examAssignmentMode").value = copyMode ? "class" : (fullExam.assignmentMode === "selected" ? "selected" : "class");
     selectedExamStudentUids = new Set(copyMode ? [] : (Array.isArray(fullExam.assignedStudentUids) ? fullExam.assignedStudentUids : []));
     await loadExamAssignmentRoster();
@@ -1406,7 +1415,7 @@ async function loadSecureExams() {
                 } finally { edit.disabled = false; }
             });
             const copy = document.createElement("button");
-            copy.type = "button"; copy.className = "secondary-button"; copy.textContent = "Copy as New Draft";
+            copy.type = "button"; copy.className = "secondary-button"; copy.textContent = "Duplicate for Commercial Test Series";
             copy.addEventListener("click", async () => {
                 const destinationClass = window.prompt("Destination class (6–12):", String(exam.targetClass || ""));
                 if (destinationClass === null) return;
