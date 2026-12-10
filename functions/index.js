@@ -1679,7 +1679,7 @@ exports.getMyTestSeries = onCall({ region: REGION }, async (request) => {
       .filter(item => {
         const exam = availableExams.get(String(item.examId));
         const audience = ['pmc', 'commercial', 'both'].includes(exam?.accessType) ? exam.accessType : 'pmc';
-        return exam && (audience === 'commercial' || audience === 'both')
+        return exam && audience === 'both'
           && (exam.assignmentMode !== 'selected'
             || (Array.isArray(exam.assignedStudentUids) && exam.assignedStudentUids.includes(uid)));
       })
