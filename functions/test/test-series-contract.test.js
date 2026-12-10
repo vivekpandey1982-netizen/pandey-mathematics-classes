@@ -71,10 +71,10 @@ test('Audience restrictions are applied to both V1 and V2 saves and locked after
 
 test('Commercial mapping rejects duplicate exam IDs and mismatched subjects', () => {
   const source = read('functions/index.js');
-  const saveCallable = source.slice(source.indexOf('exports.adminSaveTestSeries'), source.indexOf('exports.getPublicTestSeries'));
-  assert.match(saveCallable, /seen\.has\(examId\)/);
-  assert.match(saveCallable, /exam\.subjects\.includes\(subject\)/);
-  assert.match(saveCallable, /between 1 and 200 examination mappings/);
+  const mappingCode = source.slice(source.indexOf('function normalizeTestSeriesTests'), source.indexOf('exports.getPublicTestSeries'));
+  assert.match(mappingCode, /seen\.has\(examId\)/);
+  assert.match(mappingCode, /exam\.subjects\.includes\(subject\)/);
+  assert.match(mappingCode, /between 1 and 200 examination mappings/);
 });
 
 test('PMC student Test Series exposure is limited to Both-audience exams and assigned students', () => {
