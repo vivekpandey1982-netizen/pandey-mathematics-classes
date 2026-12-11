@@ -192,7 +192,7 @@ function validateAndNormalizeQuestion(question, index, subjects) {
   const maxMarks = finiteMark(question.maxMarks ?? 4, `${label} maximum marks`, { min: Number.MIN_VALUE, max: MAX_MARKS });
   const markingRules = normalizeMultipleMarkingRules(question.markingRules, maxMarks);
   return {
-    publicQuestion: { questionId: `q${index + 1}`, questionType, text, options, subject },
+    publicQuestion: { questionId: `q${index + 1}`, questionType, text, options, subject, ...(chapter ? { chapter } : {}) },
     privateQuestion: { correctIndices, maxMarks, markingRules, explanation }
   };
 }
