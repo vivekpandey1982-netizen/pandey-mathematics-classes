@@ -520,6 +520,8 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
         </div>
         <label for="examQuestionSubject">Question subject</label>
         <select id="examQuestionSubject"><option>Mathematics</option><option>Physics</option><option>Chemistry</option></select>
+        <label for="examQuestionChapter">Chapter / Topic (optional)</label>
+        <input id="examQuestionChapter" maxlength="100" placeholder="e.g. Probability, Integration, Matrices">
         <label for="examQuestionType">Question type</label>
         <select id="examQuestionType"><option value="single">Single Correct MCQ</option><option value="multiple">Multiple Correct MCQ</option><option value="numerical">Numerical Answer</option></select>
         <label for="examQuestionText">Question</label><textarea id="examQuestionText" placeholder="Enter question text"></textarea>
@@ -1063,6 +1065,7 @@ function clearExamQuestionEditor() {
     editingQuestionIndex = null;
     $("examQuestionType").value = "single";
     $("examQuestionSubject").value = "Mathematics";
+    $("examQuestionChapter").value = "";
     $("examQuestionText").value = "";
     [0,1,2,3].forEach(i => { $("examOption"+i).value = ""; $("examCorrect"+i).checked = false; });
     $("examCorrectOption").value = "0";
@@ -1082,6 +1085,7 @@ function loadQuestionIntoEditor(question, index) {
     editingQuestionIndex = index;
     $("examQuestionType").value = question.questionType || "single";
     $("examQuestionSubject").value = question.subject || "Mathematics";
+    $("examQuestionChapter").value = question.chapter || "";
     $("examQuestionText").value = question.text || "";
     [0,1,2,3].forEach(i => { $("examOption"+i).value = question.options?.[i] || ""; });
     $("examQuestionExplanation").value = question.explanation || "";
@@ -1110,7 +1114,7 @@ function renderExamQuestionDrafts() {
     examDraftQuestions.forEach((q, index) => {
         const card = document.createElement("div"); card.className = "quiz-question-row";
         const title = document.createElement("strong"); title.textContent = `Q${index + 1}. ${q.text}`;
-        let detailText = `${q.subject} · ${q.questionType || "single"}`;
+        let detailText = `${q.subject}${q.chapter ? " · " + q.chapter : ""} · ${q.questionType || "single"}`;
         if(q.questionType==="single") detailText += ` · Correct: ${["A","B","C","D"][q.correctIndex]}`;
         if(q.questionType==="multiple") detailText += ` · Correct: ${q.correctIndices.map(i=>["A","B","C","D"][i]).join(", ")} · ${q.markingRules.mode} · ${q.maxMarks} max marks`;
         if(q.questionType==="numerical") detailText += ` · Answer: ${q.correctAnswer} ± ${q.tolerance} · ${q.numericalMarking.correct} marks`;
@@ -1152,9 +1156,9 @@ initializeSecureExamExcelImport({
     }
 });
 $("addExamQuestionButton").addEventListener("click", () => {
-    const text = $("examQuestionText").value.trim(), type=$("examQuestionType").value, subject=$("examQuestionSubject").value;
+    const text = $("examQuestionText").value.trim(), type=$("examQuestionType").value, subject=$("examQuestionSubject").value, chapter=$("examQuestionChapter").value.trim();
     if(!text){$("examQuestionDraftMessage").textContent="Enter the question text.";return;}
-    let question={questionType:type,text,subject,explanation:$("examQuestionExplanation").value.trim()};
+    let question={questionType:type,text,subject,...(chapter?{chapter}:{}),explanation:$("examQuestionExplanation").value.trim()};
     try {
         if(type==="single") {
             const options=[0,1,2,3].map(i=>$("examOption"+i).value.trim());
@@ -1188,6 +1192,7 @@ function normalizeExamQuestionForSave(question) {
         questionType,
         text: question?.text,
         subject: question?.subject,
+        ...(question?.chapter ? { chapter: question.chapter } : {}),
         explanation: question?.explanation || ""
     };
     if (questionType === "numerical") {

@@ -84,6 +84,9 @@ service cloud.firestore {
       allow read: if isAdmin() || (isApprovedStudent()
         && resource.data.status == "published"
         && resource.data.targetClass == studentClass()
+        && (!('accessType' in resource.data)
+          || resource.data.accessType == "pmc"
+          || resource.data.accessType == "both")
         && ( !('assignmentMode' in resource.data)
           || resource.data.assignmentMode == "class"
           || (resource.data.assignmentMode == "selected"

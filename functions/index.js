@@ -886,12 +886,16 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
     let score = 0, correctCount = 0, incorrectCount = 0, unattemptedCount = 0, partialCount = 0;
     const isSchemaV2 = exam.schemaVersion === 2;
     const subjectBreakdown = {};
+    const chapterBreakdown = {};
+    const questionTypeBreakdown = {};
     const review = session.questionOrder.map((originalIndex, displayIndex) => {
       const q = exam.questions[originalIndex];
       const k = key[originalIndex];
       const selected = answers[displayIndex];
       const response = responses[displayIndex];
       const subject = q.subject || 'Other';
+      const chapter = String(q.chapter || '').trim();
+      const questionType = q.questionType || 'single';
       let grade;
       try {
         grade = gradeQuestionResponse(q, k, selected, response, session.markingScheme);
@@ -914,17 +918,27 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
       subjectBreakdown[subject].score += earned;
       subjectBreakdown[subject].total++;
       subjectBreakdown[subject][status]++;
+      if (chapter) {
+        if (!chapterBreakdown[chapter]) chapterBreakdown[chapter] = { score: 0, correct: 0, incorrect: 0, partial: 0, unattempted: 0, total: 0 };
+        chapterBreakdown[chapter].score += earned;
+        chapterBreakdown[chapter].total++;
+        chapterBreakdown[chapter][status]++;
+      }
+      if (!questionTypeBreakdown[questionType]) questionTypeBreakdown[questionType] = { score: 0, correct: 0, incorrect: 0, partial: 0, unattempted: 0, total: 0 };
+      questionTypeBreakdown[questionType].score += earned;
+      questionTypeBreakdown[questionType].total++;
+      questionTypeBreakdown[questionType][status]++;
       if (!isSchemaV2 || (q.questionType || 'single') === 'single') {
-        return { text: q.text, options: q.options, subject, selectedIndex: selected,
+        return { text: q.text, options: q.options, subject, ...(chapter ? { chapter } : {}), selectedIndex: selected,
           correctIndex: Number(k.correctIndex), explanation: String(k.explanation || ''),
           status, marksAwarded: earned };
       }
       if (q.questionType === 'multiple') {
-        return { questionType: 'multiple', text: q.text, options: q.options, subject,
+        return { questionType: 'multiple', text: q.text, options: q.options, subject, ...(chapter ? { chapter } : {}),
           selectedIndices: response?.selectedIndices || [], correctIndices: k.correctIndices,
           explanation: String(k.explanation || ''), status, marksAwarded: earned };
       }
-      return { questionType: 'numerical', text: q.text, subject,
+      return { questionType: 'numerical', text: q.text, subject, ...(chapter ? { chapter } : {}),
         response: response?.value || '', correctAnswer: k.correctAnswer, tolerance: k.tolerance,
         explanation: String(k.explanation || ''), status, marksAwarded: earned };
     });
@@ -939,9 +953,11 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
       studentUid: uid, studentName: session.studentName, studentClass: session.studentClass,
       examId: session.examId, examTitle: session.examTitle, sessionId,
       score: Math.round(score * 100) / 100, maxScore: Math.round(maxScore * 100) / 100, percentage,
+      elapsedSeconds: Math.max(0, Math.round((now.toMillis() - session.startedAt.toMillis()) / 1000)),
+      averageSecondsPerQuestion: session.questionCount > 0 ? Math.round((now.toMillis() - session.startedAt.toMillis()) / 1000 / session.questionCount) : 0,
       totalQuestions: session.questionCount, correctCount, incorrectCount, unattemptedCount,
       ...(isSchemaV2 ? { partialCount, responses } : {}),
-      answers, visited, marked, questionSnapshot: review, subjectBreakdown,
+      answers, visited, marked, questionSnapshot: review, subjectBreakdown, chapterBreakdown, questionTypeBreakdown,
       durationMinutes: session.durationMinutes, startedAt: session.startedAt, submittedAt: now,
       tabSwitchCount: savedTabSwitchCount, tabSwitchReviewFlag, autoSubmitted: expired
     };
@@ -1024,6 +1040,8 @@ exports.adminRegradeExamAttempt = onCall({ region: REGION }, async (request) => 
     const nextSnapshot = [];
     const changes = [];
     const subjectBreakdown = {};
+    const chapterBreakdown = {};
+    const questionTypeBreakdown = {};
     let score = 0;
     let correctCount = 0;
     let partialCount = 0;
@@ -1072,12 +1090,24 @@ exports.adminRegradeExamAttempt = onCall({ region: REGION }, async (request) => 
       const nextQuestion = { ...oldQuestion, status, marksAwarded };
       nextSnapshot.push(nextQuestion);
       const subject = String(oldQuestion.subject || question.subject || 'Other');
+      const chapter = String(oldQuestion.chapter || question.chapter || '').trim();
+      const questionType = question.questionType || 'single';
       if (!subjectBreakdown[subject]) {
         subjectBreakdown[subject] = { score: 0, correct: 0, partial: 0, incorrect: 0, unattempted: 0, total: 0 };
       }
       subjectBreakdown[subject].score += marksAwarded;
       subjectBreakdown[subject].total += 1;
       subjectBreakdown[subject][status] += 1;
+      if (chapter) {
+        if (!chapterBreakdown[chapter]) chapterBreakdown[chapter] = { score: 0, correct: 0, partial: 0, incorrect: 0, unattempted: 0, total: 0 };
+        chapterBreakdown[chapter].score += marksAwarded;
+        chapterBreakdown[chapter].total += 1;
+        chapterBreakdown[chapter][status] += 1;
+      }
+      if (!questionTypeBreakdown[questionType]) questionTypeBreakdown[questionType] = { score: 0, correct: 0, partial: 0, incorrect: 0, unattempted: 0, total: 0 };
+      questionTypeBreakdown[questionType].score += marksAwarded;
+      questionTypeBreakdown[questionType].total += 1;
+      questionTypeBreakdown[questionType][status] += 1;
       score += marksAwarded;
 
       if (oldQuestion.status !== status || Number(oldQuestion.marksAwarded || 0) !== marksAwarded) {
@@ -1117,6 +1147,8 @@ exports.adminRegradeExamAttempt = onCall({ region: REGION }, async (request) => 
       ...nextSummary,
       questionSnapshot: nextSnapshot,
       subjectBreakdown,
+      chapterBreakdown,
+      questionTypeBreakdown,
       regradeCount: regradeCount + 1,
       lastRegradedAt: now,
       lastRegradedBy: adminUid,
@@ -1261,6 +1293,8 @@ function calculateSubmittedAttemptResult(exam, answerKey, session, attempt) {
   let incorrectCount = 0;
   let unattemptedCount = 0;
   const subjectBreakdown = {};
+  const chapterBreakdown = {};
+  const questionTypeBreakdown = {};
 
   const questionSnapshot = order.map((originalIndex, displayIndex) => {
     const question = exam.questions[originalIndex];
@@ -1269,6 +1303,8 @@ function calculateSubmittedAttemptResult(exam, answerKey, session, attempt) {
     const selected = answers[displayIndex];
     const response = responses[displayIndex];
     const subject = question.subject || 'Other';
+    const chapter = String(question.chapter || '').trim();
+    const questionType = question.questionType || 'single';
     let grade;
     try {
       grade = gradeQuestionResponse(question, key, selected, response, markingScheme);
@@ -1296,23 +1332,33 @@ function calculateSubmittedAttemptResult(exam, answerKey, session, attempt) {
     subjectBreakdown[subject].score += earned;
     subjectBreakdown[subject].total += 1;
     subjectBreakdown[subject][status] += 1;
+    if (chapter) {
+      if (!chapterBreakdown[chapter]) chapterBreakdown[chapter] = { score: 0, correct: 0, partial: 0, incorrect: 0, unattempted: 0, total: 0 };
+      chapterBreakdown[chapter].score += earned;
+      chapterBreakdown[chapter].total += 1;
+      chapterBreakdown[chapter][status] += 1;
+    }
+    if (!questionTypeBreakdown[questionType]) questionTypeBreakdown[questionType] = { score: 0, correct: 0, partial: 0, incorrect: 0, unattempted: 0, total: 0 };
+    questionTypeBreakdown[questionType].score += earned;
+    questionTypeBreakdown[questionType].total += 1;
+    questionTypeBreakdown[questionType][status] += 1;
 
     if (!isSchemaV2 || (question.questionType || 'single') === 'single') {
       return {
-        text: question.text, options: question.options, subject, selectedIndex: selected,
+        text: question.text, options: question.options, subject, ...(chapter ? { chapter } : {}), selectedIndex: selected,
         correctIndex: Number(key.correctIndex), explanation: String(key.explanation || ''),
         status, marksAwarded: earned
       };
     }
     if (question.questionType === 'multiple') {
       return {
-        questionType: 'multiple', text: question.text, options: question.options, subject,
+        questionType: 'multiple', text: question.text, options: question.options, subject, ...(chapter ? { chapter } : {}),
         selectedIndices: response?.selectedIndices || [], correctIndices: key.correctIndices,
         explanation: String(key.explanation || ''), status, marksAwarded: earned
       };
     }
     return {
-      questionType: 'numerical', text: question.text, subject,
+      questionType: 'numerical', text: question.text, subject, ...(chapter ? { chapter } : {}),
       response: response?.value || '', correctAnswer: key.correctAnswer, tolerance: key.tolerance,
       explanation: String(key.explanation || ''), status, marksAwarded: earned
     };
@@ -1338,7 +1384,9 @@ function calculateSubmittedAttemptResult(exam, answerKey, session, attempt) {
     ...(isSchemaV2 ? { partialCount, responses } : {}),
     answers,
     questionSnapshot,
-    subjectBreakdown
+    subjectBreakdown,
+    chapterBreakdown,
+    questionTypeBreakdown
   };
 }
 
@@ -1658,7 +1706,7 @@ exports.getPublicTestSeries = onCall({ region: REGION }, async () => {
     const tests = (Array.isArray(record.tests) ? record.tests : []).map(item => {
       const exam = exams.get(String(item.examId));
       const audience = ['pmc', 'commercial', 'both'].includes(exam?.accessType) ? exam.accessType : 'pmc';
-      if (!exam || (audience !== 'commercial' && audience !== 'both')) return null;
+      if (!exam || exam.manuallyClosed === true || (audience !== 'commercial' && audience !== 'both')) return null;
       return { category: String(item.category || 'Other'), order: Number(item.order || 1),
         title: String(exam.title || 'Secure examination'), targetClass: String(exam.targetClass || ''),
         totalQuestions: Number(exam.totalQuestions || exam.questions?.length || 0),

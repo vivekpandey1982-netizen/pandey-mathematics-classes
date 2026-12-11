@@ -32,6 +32,19 @@
     const host = document.getElementById("publicSeriesList");
     const status = document.getElementById("catalogueStatus");
     const make = (tag, value, cls) => { const node=document.createElement(tag); if(value!==undefined) node.textContent=value; if(cls) node.className=cls; return node; };
+    // Prevent rapid repeated clicks from opening duplicate WhatsApp enquiry drafts.
+    let lastWhatsAppLaunchAt = 0;
+    document.addEventListener("click", event => {
+      const link = event.target.closest('a[href^="https://wa.me/"]');
+      if (!link) return;
+      const now = Date.now();
+      if (now - lastWhatsAppLaunchAt < 1500) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      lastWhatsAppLaunchAt = now;
+    }, true);
     try {
       const response = await getPublicTestSeries();
       const series = response.data && Array.isArray(response.data.series) ? response.data.series : [];

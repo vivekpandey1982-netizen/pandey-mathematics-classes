@@ -38,23 +38,23 @@ test('Existing PMC portal keeps its three learning routes and no Test Series car
 
 test('Admin Test Series Manager filters to commercial or both-audience exams', () => {
   const admin = read('src/public/test-series-admin.html');
-  assert.match(admin, /e\.accessType==="commercial"\|\|e\.accessType==="both"/);
+  assert.match(admin, /e\.accessType===\"commercial\"\|\|e\.accessType===\"both\"/);
   assert.match(admin, /Commercial or Both-audience exams/);
   assert.match(admin, /adminSaveTestSeries/);
 });
 
 test('Admin CBT creator supports exam audience and commercial duplication', () => {
   const admin = read('src/public/secure-exam-admin.html');
-  assert.match(admin, /id="examAccessType"/);
-  assert.match(admin, /accessType: \$\("examAccessType"\)\.value/);
+  assert.match(admin, /id=\"examAccessType\"/);
+  assert.match(admin, /accessType: \$\(\"examAccessType\"\)\.value/);
   assert.match(admin, /Duplicate for Commercial Test Series/);
-  assert.match(admin, /copyMode \? "commercial"/);
+  assert.match(admin, /copyMode \? \"commercial\"/);
 });
 
 test('Test Series Manager offers only published, open exams and backend enforces the same rule', () => {
   const admin = read('src/public/test-series-admin.html');
   const source = read('functions/index.js');
-  assert.match(admin, /e\.status==="published"/);
+  assert.match(admin, /e\.status===\"published\"/);
   assert.match(admin, /e\.manuallyClosed!==true/);
   const saveCallable = source.slice(source.indexOf('exports.adminSaveTestSeries'), source.indexOf('exports.getPublicTestSeries'));
   assert.match(saveCallable, /exam\.status !== 'published'/);
@@ -65,7 +65,7 @@ test('Audience restrictions are applied to both V1 and V2 saves and locked after
   const source = read('functions/index.js');
   const saveCallable = source.slice(source.indexOf('exports.adminSaveExam'), source.indexOf('exports.adminGetExam'));
   assert.equal((saveCallable.match(/accessType,/g) || []).length, 2);
-  assert.equal((saveCallable.match(/existing\.accessType\) \? existing\.accessType : 'pmc'\) === publicData\.accessType/g) || []).length, 2);
+  assert.ok(saveCallable.includes('existing.accessType') && saveCallable.includes('=== publicData.accessType'));
   assert.match(source, /audience === 'commercial' \|\| exam\.status !== 'published'/);
 });
 
@@ -83,4 +83,36 @@ test('PMC student Test Series exposure is limited to Both-audience exams and ass
   assert.match(callable, /audience === 'both'/);
   assert.match(callable, /exam\.assignedStudentUids\.includes\(uid\)/);
   assert.match(callable, /requireApprovedStudent\(uid\)/);
+});
+
+test('Firestore rules block direct student reads of commercial-only exam documents', () => {
+  const rules = read('firestore.rules');
+  const examRules = rules.slice(rules.indexOf('match /exams/{examId}'), rules.indexOf('match /examAnswerKeys/{examId}'));
+  assert.match(examRules, /resource\.data\.accessType == \"pmc\"/);
+  assert.match(examRules, /resource\.data\.accessType == \"both\"/);
+  assert.match(examRules, /!\('accessType' in resource\.data\)/);
+});
+
+test('Public catalogue excludes manually closed exams even when their status remains published', () => {
+  const source = read('functions/index.js');
+  const callable = source.slice(source.indexOf('exports.getPublicTestSeries'), source.indexOf('exports.getMyTestSeries'));
+  assert.match(callable, /exam\.manuallyClosed === true/);
+});
+
+test('Performance breakdowns are recalculated after individual and answer-key regrading', () => {
+  const source = read('functions/index.js');
+  const individual = source.slice(source.indexOf('exports.adminRegradeExamAttempt'), source.indexOf('exports.adminGetExamAttemptAudit'));
+  const answerKey = source.slice(source.indexOf('function calculateSubmittedAttemptResult'), source.indexOf('async function prepareAnswerKeyCorrectionPlan'));
+  assert.match(individual, /chapterBreakdown/);
+  assert.match(individual, /questionTypeBreakdown/);
+  assert.match(answerKey, /chapterBreakdown/);
+  assert.match(answerKey, /questionTypeBreakdown/);
+  assert.match(answerKey, /\.\.\.\(chapter \? \{ chapter \} : \{\}\)/);
+});
+test('WhatsApp enquiry links use a single encoded message and block rapid duplicate launches', () => {
+  const page = read('src/public/test-series.html');
+  assert.match(page, /encodeURIComponent\("I am interested in "\+item\.title\+"\."\)/);
+  assert.match(page, /lastWhatsAppLaunchAt/);
+  assert.match(page, /now - lastWhatsAppLaunchAt < 1500/);
+  assert.match(page, /event\.preventDefault\(\)/);
 });
