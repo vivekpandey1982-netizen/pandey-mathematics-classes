@@ -1789,6 +1789,7 @@ exports.completeCommercialStudentRegistration = onCall({ region: REGION }, async
   const profileRef = db.doc('commercialStudents/' + uid);
   const now = FieldValue.serverTimestamp();
   let result;
+  let created = false;
   await db.runTransaction(async tx => {
     const existingSnap = await tx.get(profileRef);
     if (existingSnap.exists) {
@@ -1820,9 +1821,10 @@ exports.completeCommercialStudentRegistration = onCall({ region: REGION }, async
       updatedAt: now
     };
     tx.create(profileRef, record);
+    created = true;
     result = { uid, fullName: profile.fullName, email, class: profile.class, accountStatus: 'active' };
   });
-  return { profile: result, created: result !== undefined };
+  return { profile: result, created };
 });
 
 exports.getCommercialStudentProfile = onCall({ region: REGION }, async (request) => {
