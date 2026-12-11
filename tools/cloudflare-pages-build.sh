@@ -1,19 +1,27 @@
 #!/usr/bin/env bash
-# Cloudflare Pages build entry point.
-# PR #8 preview uses isolated staging Firebase; all other branches retain production build.
+# PR9 preview must use the isolated PMC staging Firebase project.
 set -euo pipefail
 
 BRANCH="${CF_PAGES_BRANCH:-}"
+EXPECTED_BRANCH="feature/performance-report-history-admin-v1"
 
-if [[ "$BRANCH" == "feature/mathematical-performance-profile-v1" ]]; then
-  echo "Building PR #8 preview against PMC staging Firebase."
-  python3 tools/build.py --target staging
-  rm -rf dist/production/public
-  mkdir -p dist/production
-  cp -a dist/staging/public dist/production/public
-else
-  echo "Building production Firebase target for branch: ${BRANCH:-unknown}"
-  python3 tools/build.py --target production --confirm-production-build
+if [[ "$BRANCH" != "$EXPECTED_BRANCH" ]]; then
+  echo "BUILD ERROR: refusing to build branch '${BRANCH:-unknown}' with this PR9 preview script."
+  exit 1
 fi
+
+python3 tools/build.py --target staging
+rm -rf dist/production/public
+mkdir -p dist/production
+cp -a dist/staging/public dist/production/public
+
+python3 - <<'PY'
+import json
+from pathlib import Path
+manifest = json.loads(Path("dist/staging/build-manifest.json").read_text())
+if manifest.get("target") != "staging" or manifest.get("firebaseProjectId") != "pmc-staging-2014":
+    raise SystemExit("BUILD ERROR: staging manifest verification failed")
+print("Verified Firebase staging project:", manifest["firebaseProjectId"])
+PY
 
 echo "Cloudflare Pages output: dist/production/public"
