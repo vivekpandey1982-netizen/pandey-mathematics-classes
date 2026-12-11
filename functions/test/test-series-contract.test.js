@@ -109,3 +109,10 @@ test('Performance breakdowns are recalculated after individual and answer-key re
   assert.match(answerKey, /questionTypeBreakdown/);
   assert.match(answerKey, /\.\.\.\(chapter \? \{ chapter \} : \{\}\)/);
 });
+test('WhatsApp enquiry links use a single encoded message and block rapid duplicate launches', () => {
+  const page = read('src/public/test-series.html');
+  assert.match(page, /encodeURIComponent\("I am interested in "\+item\.title\+"\."\)/);
+  assert.match(page, /lastWhatsAppLaunchAt/);
+  assert.match(page, /now - lastWhatsAppLaunchAt < 1500/);
+  assert.match(page, /event\.preventDefault\(\)/);
+});
