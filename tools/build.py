@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build PMC V13.3.2 from one canonical web source. This script never deploys."""
 from __future__ import annotations
-import argparse, hashlib, json, shutil, sys
+import argparse, hashlib, json, os, shutil, sys
 from datetime import datetime, timezone
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
@@ -35,6 +35,9 @@ def validate_source():
  if not (SOURCE/'js'/'firebase-client.js').is_file(): fail('Shared Firebase client missing')
  if not (SOURCE/'exam-player.html').is_file() or not (SOURCE/'js'/'exam-player.js').is_file(): fail('Dedicated CBT player missing')
 def build(target,confirm):
+ branch=os.environ.get('CF_PAGES_BRANCH','')
+ if branch=='feature/pmc-website-mvp-v1':
+  target='staging'; confirm=False
  if target=='production' and not confirm: fail('Production output requires --confirm-production-build; this does not authorize deployment.')
  validate_source(); profile=json.loads((CONFIG/f'firebase.{target}.json').read_text())
  if profile.get('environment')!=target: fail('Target Firebase profile mismatch')
@@ -42,6 +45,7 @@ def build(target,confirm):
  if not project: fail('Firebase project ID missing')
  if target=='emulator' and project!='demo-pmc-mathematics-test': fail('Emulator build must use the demo project')
  if target=='production' and project=='demo-pmc-mathematics-test': fail('Production build cannot use emulator project')
+ if target=='staging' and project!='pmc-staging-2014': fail('Staging build must use the PMC staging project')
  output=DIST/target/'public'
  if output.exists(): shutil.rmtree(output)
  output.parent.mkdir(parents=True,exist_ok=True);shutil.copytree(SOURCE,output)
@@ -49,9 +53,14 @@ def build(target,confirm):
  files=sorted(p for p in output.rglob('*') if p.is_file())
  manifest={'version':'13.3.2','target':target,'firebaseProjectId':project,'builtAtUtc':datetime.now(timezone.utc).isoformat(),'sourceOfTruth':'src/public','fileCount':len(files),'files':{p.relative_to(output).as_posix():sha(p) for p in files},'deploymentPerformed':False}
  (DIST/target/'build-manifest.json').write_text(json.dumps(manifest,indent=2))
+ if branch=='feature/pmc-website-mvp-v1':
+  pages_output=DIST/'production'/'public'
+  if pages_output.exists(): shutil.rmtree(pages_output)
+  pages_output.parent.mkdir(parents=True,exist_ok=True);shutil.copytree(output,pages_output)
+  print('Cloudflare Pages staging output:',pages_output)
  print(f'Built PMC V13.3.2 Player/Admin ({target})');print(f'Firebase project: {project}');print(f'Files: {len(files)}');print(f'Output: {output}');print('Deployment: NOT performed')
 def main():
- ap=argparse.ArgumentParser();ap.add_argument('--target',choices=['emulator','production'],default='emulator');ap.add_argument('--confirm-production-build',action='store_true');a=ap.parse_args()
+ ap=argparse.ArgumentParser();ap.add_argument('--target',choices=['emulator','staging','production'],default='emulator');ap.add_argument('--confirm-production-build',action='store_true');a=ap.parse_args()
  try: build(a.target,a.confirm_production_build)
  except (OSError,json.JSONDecodeError) as e: print(f'BUILD ERROR: {e}',file=sys.stderr);return 1
  return 0

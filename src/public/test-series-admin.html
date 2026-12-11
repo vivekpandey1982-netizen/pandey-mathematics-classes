@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Test Series Manager | PMC</title>
+<style>
+:root{--navy:#102a56;--blue:#183d73;--light:#f3f7fc;--border:#dbe4f0;--muted:#64748b;--green:#287a50}*{box-sizing:border-box}body{margin:0;padding:20px;background:var(--light);font-family:Arial,sans-serif;color:var(--navy)}main{max-width:1050px;margin:auto}header{padding:22px;background:linear-gradient(135deg,#102a56,#24528b);color:#fff;border-radius:14px}header p{color:#dbeafe}.panel{background:#fff;border:1px solid var(--border);border-radius:12px;padding:20px;margin:18px 0}label{display:block;font-weight:700;margin:12px 0 5px}input,textarea,select{width:100%;padding:11px;border:1px solid #cbd5e1;border-radius:7px;font:inherit}textarea{min-height:75px}button{border:0;border-radius:7px;padding:10px 14px;background:var(--blue);color:#fff;font-weight:700;cursor:pointer;margin:5px 6px 5px 0}button:disabled{opacity:.55}.secondary{background:#64748b}.row{display:grid;grid-template-columns:2fr 1fr 90px auto;gap:8px;align-items:end;padding:10px 0;border-bottom:1px solid var(--border)}.hint,.meta{color:var(--muted);font-size:13px;line-height:1.5}.series-card{padding:14px;border:1px solid var(--border);border-radius:9px;margin:10px 0;background:#fff}.message{min-height:20px;font-weight:700;color:var(--green)}@media(max-width:700px){body{padding:10px}.row{grid-template-columns:1fr 1fr}.row .exam{grid-column:1/-1}}
+</style></head><body><main>
+<header><h1>Test Series Management</h1><p>Organise existing Secure CBT examinations into reusable series.</p></header>
+<section class="panel" id="loginSection"><h2>Admin Login</h2><form id="adminLoginForm"><label for="adminEmail">Admin Email</label><input type="email" id="adminEmail" required placeholder="Admin Email"><label for="adminPassword">Password</label><input type="password" id="adminPassword" required placeholder="Admin Password"><button type="submit">Login as Admin</button></form><p id="loginMessage" class="message" role="status"></p></section>
+<div id="dashboardSection" hidden>
+<section class="panel"><h2>Create or edit a series</h2><p class="hint">This manager links existing Secure CBT exam IDs. It does not create, copy or change examination papers.</p>
+<form id="seriesForm">
+<input type="hidden" id="seriesId">
+<label for="title">Series title</label><input id="title" maxlength="120" required placeholder="JEE Main Mathematics Test Series">
+<label for="subject">Subject</label><select id="subject"><option>Mathematics</option><option>Physics</option><option>Chemistry</option></select>
+<label for="description">Description</label><textarea id="description" maxlength="1000" placeholder="Short description for students"></textarea>
+<label><input type="checkbox" id="active" style="width:auto"> Make this series visible to eligible students</label>
+<h3>Map existing examinations</h3><p class="hint">Only Commercial or Both-audience exams containing the selected subject can be mapped. PMC Internal exams remain in the existing internal examination workflow.</p>
+<div id="mappings"></div><button type="button" class="secondary" id="addMapping">+ Add examination</button>
+<div><button type="submit" id="save">Save series</button><button type="button" class="secondary" id="reset">Clear form</button></div><p id="message" class="message" role="status"></p>
+</form></section>
+<section class="panel"><h2>Existing series</h2><div id="seriesList" class="meta">Loading…</div></section>
+<p><a href="admin-portal.html">← Administration Portal</a> <button type="button" class="secondary" id="logoutButton">Logout</button></p>
+</div>
+</main>
+<script type="module">
+import {auth,functions} from "./js/firebase-client.js";
+import {browserSessionPersistence,onAuthStateChanged,setPersistence,signInWithEmailAndPassword,signOut} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
+import {httpsCallable} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
+const $=id=>document.getElementById(id);
+const listExams=httpsCallable(functions,"adminListTestSeriesExams");
+const listSeries=httpsCallable(functions,"adminListTestSeries");
+const saveSeries=httpsCallable(functions,"adminSaveTestSeries");
+const ADMIN_UID="6Z7MBdLK3HT4HDlXGiCXmQFron42";
+const loginSection=$( "loginSection" ),dashboardSection=$( "dashboardSection" );
+let exams=[],series=[];
+function setMessage(text,error=false){$("message").textContent=text;$("message").style.color=error?"#b42318":"#287a50";}
+function examScheduleLabel(exam){const parts=[];if(exam.scheduledStart)parts.push("Starts "+new Date(exam.scheduledStart).toLocaleString());if(exam.scheduledEnd)parts.push("Ends "+new Date(exam.scheduledEnd).toLocaleString());return parts.length?" · "+parts.join(" · "):"";}
+function examStatusLabel(exam){if(exam.status!=="published")return exam.status||"draft";if(exam.manuallyClosed===true)return "closed by Admin";const now=Date.now();if(exam.scheduledStart&&now<new Date(exam.scheduledStart).getTime())return "scheduled";if(exam.scheduledEnd&&now>=new Date(exam.scheduledEnd).getTime())return "window ended";return "published";}
+function examOptions(selected=""){const subject=$("subject").value;return '<option value="">Choose an existing exam</option>'+exams.filter(e=>(e.accessType==="commercial"||e.accessType==="both")&&e.status==="published"&&e.manuallyClosed!==true&&Array.isArray(e.subjects)&&e.subjects.includes(subject)).map(e=>'<option value="'+e.id.replaceAll('"','&quot;')+'" '+(e.id===selected?'selected':'')+'>'+escapeHtml(e.title)+' · Class '+escapeHtml(e.targetClass)+' · '+escapeHtml(examStatusLabel(e))+escapeHtml(examScheduleLabel(e))+'</option>').join("");}
+function refreshMappingOptions(){[...$("mappings").querySelectorAll(".row")].forEach(row=>{const select=row.querySelector(".examId");const selected=select.value;select.innerHTML=examOptions(selected);if(select.value!==selected)select.value="";});}
+function escapeHtml(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function addMapping(value={}){const row=document.createElement("div");row.className="row";row.innerHTML='<div class="exam"><label>Examination</label><select class="examId">'+examOptions(value.examId||"")+'</select></div><div><label>Category</label><input class="category" maxlength="80" placeholder="Chapter Tests" value="'+escapeHtml(value.category||"")+'"></div><div><label>Order</label><input class="order" type="number" min="1" max="500" value="'+Number(value.order||1)+'"></div><div><button type="button" class="secondary remove">Remove</button></div>';$("mappings").append(row);row.querySelector(".remove").addEventListener("click",()=>row.remove());}
+function clearForm(){ $("seriesId").value="";$("title").value="";$("subject").value="Mathematics";$("description").value="";$("active").checked=false;$("mappings").replaceChildren();addMapping();setMessage("");}
+async function refresh(){const [a,b]=await Promise.all([listExams(),listSeries()]);exams=a.data.exams||[];series=b.data.series||[];renderSeries();}
+function renderSeries(){const host=$("seriesList");host.replaceChildren();if(!series.length){host.textContent="No test series created yet.";return;}series.forEach(s=>{const card=document.createElement("article");card.className="series-card";const title=document.createElement("strong");title.textContent=s.title;const meta=document.createElement("p");meta.className="meta";meta.textContent=s.subject+" · "+(s.tests||[]).length+" mapped tests · "+(s.active?"Visible to eligible students":"Inactive");const edit=document.createElement("button");edit.textContent="Edit";edit.addEventListener("click",()=>{ $("seriesId").value=s.id;$("title").value=s.title||"";$("subject").value=s.subject||"Mathematics";$("description").value=s.description||"";$("active").checked=s.active===true;$("mappings").replaceChildren();(s.tests||[]).forEach(addMapping);if(!(s.tests||[]).length)addMapping();$("seriesForm").scrollIntoView({behavior:"smooth"});});card.append(title,meta,edit);host.append(card);});}
+$("addMapping").addEventListener("click",()=>addMapping());
+$("subject").addEventListener("change",refreshMappingOptions);
+$("reset").addEventListener("click",clearForm);
+$("seriesForm").addEventListener("submit",async event=>{event.preventDefault();const rows=[...$("mappings").querySelectorAll(".row")];const tests=rows.map(row=>({examId:row.querySelector(".examId").value,category:row.querySelector(".category").value.trim(),order:Number(row.querySelector(".order").value)}));$("save").disabled=true;try{const payload={seriesId:$("seriesId").value||undefined,title:$("title").value.trim(),subject:$("subject").value,description:$("description").value.trim(),active:$("active").checked,tests};const result=await saveSeries(payload);setMessage("Saved. "+result.data.mappedTests+" examination(s) mapped.");clearForm();await refresh();}catch(error){setMessage(error.message||"Unable to save this series.",true);}finally{$("save").disabled=false;}});
+async function openAdminWorkspace(user){if(!user||user.uid!==ADMIN_UID){loginSection.hidden=false;dashboardSection.hidden=true;return;}loginSection.hidden=true;dashboardSection.hidden=false;try{await user.getIdToken();await refresh();}catch(error){setMessage(error.message||"Unable to load Test Series Manager.",true);}}
+$("adminLoginForm").addEventListener("submit",async event=>{event.preventDefault();const email=$("adminEmail").value.trim(),password=$("adminPassword").value;const message=$("loginMessage");message.textContent="Checking admin account...";try{await setPersistence(auth,browserSessionPersistence);const result=await signInWithEmailAndPassword(auth,email,password);if(result.user.uid!==ADMIN_UID){await signOut(auth);message.textContent="Access denied. This account is not an administrator.";return;}$("adminLoginForm").reset();$("loginMessage").textContent="Admin verified. Opening Test Series Manager…";}catch(error){console.error(error);message.textContent="Login failed. Please check your email and password.";}});
+$("logoutButton").addEventListener("click",async()=>{await signOut(auth);dashboardSection.hidden=true;loginSection.hidden=false;});
+onAuthStateChanged(auth,user=>{openAdminWorkspace(user);});
+</script></body></html>

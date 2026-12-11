@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# PR7 preview must use the isolated PMC staging Firebase project.
+set -euo pipefail
+
+BRANCH="${CF_PAGES_BRANCH:-}"
+EXPECTED_BRANCH="feature/pmc-website-mvp-v1"
+
+if [[ "$BRANCH" != "$EXPECTED_BRANCH" ]]; then
+  echo "BUILD ERROR: refusing to build branch '${BRANCH:-unknown}' with this PR7 preview script."
+  exit 1
+fi
+
+python3 tools/build.py --target staging
+rm -rf dist/production/public
+mkdir -p dist/production
+cp -a dist/staging/public dist/production/public
+
+python3 - <<'PY'
+import json
+from pathlib import Path
+manifest = json.loads(Path("dist/staging/build-manifest.json").read_text())
+if manifest.get("target") != "staging" or manifest.get("firebaseProjectId") != "pmc-staging-2014":
+    raise SystemExit("BUILD ERROR: staging manifest verification failed")
+print("Verified Firebase staging project:", manifest["firebaseProjectId"])
+PY
+
+echo "Cloudflare Pages output: dist/production/public"

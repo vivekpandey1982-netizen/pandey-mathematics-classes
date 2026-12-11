@@ -118,6 +118,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
   const totalQuestions = Number(d.totalQuestions);
   const subjects = Array.isArray(d.subjects) ? d.subjects.map(String) : [];
   const marking = d.markingScheme || {};
+  const accessType = ['pmc', 'commercial', 'both'].includes(d.accessType) ? d.accessType : 'pmc';
   if (!title || !targetClass || !Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 600) {
     throw new HttpsError('invalid-argument', 'Exam title, target class and valid duration are required.');
   }
@@ -176,7 +177,9 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
     }
 
     const examRef = d.examId ? db.doc(`exams/${String(d.examId)}`) : db.collection('exams').doc();
-    const assignment = normalizeExamAssignment(d, targetClass);
+    const assignment = accessType === 'commercial'
+      ? { assignmentMode: 'class', assignedStudentUids: [] }
+      : normalizeExamAssignment(d, targetClass);
     await validateExamAssignment(assignment, targetClass);
     const publicData = {
       ...assignment,
@@ -184,6 +187,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
       quizMode: 'exam',
       title,
       targetClass,
+      accessType,
       examType: String(d.examType || 'coaching-test'),
       questionFormat: prepared.questionFormat,
       subjects,
@@ -220,6 +224,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
             existing.schemaVersion === 2 &&
             existing.title === publicData.title &&
             existing.targetClass === publicData.targetClass &&
+            (['pmc','commercial','both'].includes(existing.accessType) ? existing.accessType : 'pmc') === publicData.accessType &&
             (existing.assignmentMode || 'class') === publicData.assignmentMode &&
             JSON.stringify(existing.assignedStudentUids || []) === JSON.stringify(publicData.assignedStudentUids) &&
             existing.examType === publicData.examType &&
@@ -286,7 +291,9 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
     correctIndex: Number(q.correctIndex),
     explanation: String(q.explanation || '')
   }));
-  const assignment = normalizeExamAssignment(d, targetClass);
+  const assignment = accessType === 'commercial'
+    ? { assignmentMode: 'class', assignedStudentUids: [] }
+    : normalizeExamAssignment(d, targetClass);
   await validateExamAssignment(assignment, targetClass);
   const publicData = {
     ...assignment,
@@ -294,6 +301,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
     quizMode: 'exam',
     title,
     targetClass,
+    accessType,
     examType: String(d.examType || 'coaching-test'),
     questionFormat: 'mcq',
     subjects,
@@ -323,6 +331,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
       const immutableUnchanged =
         existing.title === publicData.title &&
         existing.targetClass === publicData.targetClass &&
+        (['pmc','commercial','both'].includes(existing.accessType) ? existing.accessType : 'pmc') === publicData.accessType &&
         (existing.assignmentMode || 'class') === publicData.assignmentMode &&
         JSON.stringify(existing.assignedStudentUids || []) === JSON.stringify(publicData.assignedStudentUids) &&
         existing.examType === publicData.examType &&
@@ -374,7 +383,7 @@ exports.adminGetExam = onCall({ region: REGION }, async (request) => {
   return {
     exam: {
       schemaVersion: Number(exam.schemaVersion) || 1,
-      title: exam.title, targetClass: exam.targetClass, examType: exam.examType,
+      title: exam.title, targetClass: exam.targetClass, accessType: ['pmc','commercial','both'].includes(exam.accessType) ? exam.accessType : 'pmc', examType: exam.examType,
       questionFormat: exam.questionFormat, subjects: exam.subjects, durationMinutes: exam.durationMinutes,
       totalQuestions: exam.totalQuestions, markingScheme: exam.markingScheme,
       attemptsAllowed: exam.attemptsAllowed, questionOrder: exam.questionOrder,
@@ -620,8 +629,9 @@ exports.getAvailableSecureExams = onCall({ region: REGION }, async (request) => 
   const exams = snapshot.docs
     .filter(doc => {
       const exam = doc.data();
-      return exam.assignmentMode !== 'selected'
-        || (Array.isArray(exam.assignedStudentUids) && exam.assignedStudentUids.includes(uid));
+      const audience = ['pmc', 'commercial', 'both'].includes(exam.accessType) ? exam.accessType : 'pmc';
+      return (audience === 'pmc' || audience === 'both') && (exam.assignmentMode !== 'selected'
+        || (Array.isArray(exam.assignedStudentUids) && exam.assignedStudentUids.includes(uid)));
     })
     .map(doc => {
       const exam = doc.data();
@@ -655,7 +665,8 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
     }
     const exam = examSnap.data();
     const studentRecord = studentSnap.data();
-    if (exam.status !== 'published' || exam.targetClass !== String(studentRecord.class)) {
+    const audience = ['pmc', 'commercial', 'both'].includes(exam.accessType) ? exam.accessType : 'pmc';
+    if (audience === 'commercial' || exam.status !== 'published' || exam.targetClass !== String(studentRecord.class)) {
       throw new HttpsError('permission-denied', 'This exam is not available for your class.');
     }
     if (exam.assignmentMode === 'selected'
@@ -1539,3 +1550,166 @@ exports.adminGetExamAttemptAudit = onCall({ region: REGION }, async (request) =>
   return { attemptId, events };
 });
 
+
+
+// Test Series v1: series metadata maps existing Secure CBT exam IDs.
+// Client access to these collections remains denied by the default Firestore rule;
+// all reads/writes below use trusted callable functions.
+function normalizeTestSeriesTests(input) {
+  if (!Array.isArray(input) || input.length < 1 || input.length > 200) {
+    throw new HttpsError('invalid-argument', 'Add between 1 and 200 examination mappings.');
+  }
+  const seen = new Set();
+  return input.map((item, index) => {
+    const examId = String(item?.examId || '').trim();
+    const category = String(item?.category || '').trim();
+    const order = Number(item?.order ?? index + 1);
+    if (!examId || !category || category.length > 80 || !Number.isInteger(order) || order < 1 || order > 500) {
+      throw new HttpsError('invalid-argument', 'Each mapped test needs an examination, category and valid order.');
+    }
+    if (seen.has(examId)) throw new HttpsError('invalid-argument', 'An examination can appear only once in a test series.');
+    seen.add(examId);
+    return { examId, category, order };
+  }).sort((a, b) => a.category.localeCompare(b.category) || a.order - b.order);
+}
+
+exports.adminListTestSeriesExams = onCall({ region: REGION }, async (request) => {
+  requireAdmin(request);
+  const snapshot = await db.collection('exams').get();
+  const exams = snapshot.docs.map(doc => {
+    const exam = doc.data();
+    return {
+      id: doc.id,
+      accessType: ['pmc','commercial','both'].includes(exam.accessType) ? exam.accessType : 'pmc',
+      title: String(exam.title || 'Untitled examination'),
+      targetClass: String(exam.targetClass || ''),
+      status: String(exam.status || 'draft'),
+      subjects: Array.isArray(exam.subjects) ? exam.subjects : [],
+      totalQuestions: Number(exam.totalQuestions || exam.questions?.length || 0),
+      durationMinutes: Number(exam.durationMinutes || 0),
+      scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
+      scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null,
+      manuallyClosed: exam.manuallyClosed === true
+    };
+  }).sort((a, b) => a.title.localeCompare(b.title));
+  return { exams };
+});
+
+exports.adminListTestSeries = onCall({ region: REGION }, async (request) => {
+  requireAdmin(request);
+  const snapshot = await db.collection('testSeries').get();
+  const series = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+    .sort((a, b) => String(a.title || '').localeCompare(String(b.title || '')));
+  return { series };
+});
+
+exports.adminSaveTestSeries = onCall({ region: REGION }, async (request) => {
+  const adminUid = requireAdmin(request);
+  const data = request.data || {};
+  const title = String(data.title || '').trim();
+  const description = String(data.description || '').trim();
+  const subject = String(data.subject || '').trim();
+  if (!title || title.length > 120 || !subject || subject.length > 50 || description.length > 1000) {
+    throw new HttpsError('invalid-argument', 'Enter a title, subject and a description under 1,000 characters.');
+  }
+  const tests = normalizeTestSeriesTests(data.tests);
+  const examSnapshots = await Promise.all(tests.map(test => db.doc('exams/' + test.examId).get()));
+  examSnapshots.forEach((snapshot, index) => {
+    if (!snapshot.exists) throw new HttpsError('not-found', 'Mapped examination ' + tests[index].examId + ' was not found.');
+    const exam = snapshot.data();
+    if (exam.status !== 'published') {
+      throw new HttpsError('failed-precondition', 'Only published examinations can be mapped into a commercial Test Series. Publish the examination first.');
+    }
+    if (exam.manuallyClosed === true) {
+      throw new HttpsError('failed-precondition', 'A manually closed examination cannot be mapped into a commercial Test Series.');
+    }
+    const audience = ['pmc', 'commercial', 'both'].includes(exam.accessType) ? exam.accessType : 'pmc';
+    if (audience !== 'commercial' && audience !== 'both') {
+      throw new HttpsError('failed-precondition', 'Only Commercial or Both-audience examinations can be mapped into a commercial Test Series. Duplicate an internal PMC examination for commercial use.');
+    }
+    if (!Array.isArray(exam.subjects) || !exam.subjects.includes(subject)) {
+      throw new HttpsError('failed-precondition', 'Mapped examination "' + String(exam.title || tests[index].examId) + '" does not include the selected subject.');
+    }
+  });
+  const seriesRef = data.seriesId
+    ? db.doc('testSeries/' + String(data.seriesId))
+    : db.collection('testSeries').doc();
+  const now = FieldValue.serverTimestamp();
+  const record = {
+    title, description, subject, tests,
+    active: data.active === true,
+    updatedAt: now,
+    updatedBy: adminUid,
+    ...(data.seriesId ? {} : { createdAt: now, createdBy: adminUid })
+  };
+  await seriesRef.set(record, { merge: true });
+  return { seriesId: seriesRef.id, active: record.active, mappedTests: tests.length };
+});
+
+// Public catalogue returns metadata only; question papers and answer keys remain private.
+exports.getPublicTestSeries = onCall({ region: REGION }, async () => {
+  const [seriesSnapshot, examSnapshot] = await Promise.all([
+    db.collection('testSeries').where('active', '==', true).get(),
+    db.collection('exams').where('status', '==', 'published').get()
+  ]);
+  const exams = new Map(examSnapshot.docs.map(doc => [doc.id, doc.data()]));
+  const series = seriesSnapshot.docs.map(doc => {
+    const record = doc.data();
+    const tests = (Array.isArray(record.tests) ? record.tests : []).map(item => {
+      const exam = exams.get(String(item.examId));
+      const audience = ['pmc', 'commercial', 'both'].includes(exam?.accessType) ? exam.accessType : 'pmc';
+      if (!exam || (audience !== 'commercial' && audience !== 'both')) return null;
+      return { category: String(item.category || 'Other'), order: Number(item.order || 1),
+        title: String(exam.title || 'Secure examination'), targetClass: String(exam.targetClass || ''),
+        totalQuestions: Number(exam.totalQuestions || exam.questions?.length || 0),
+        durationMinutes: Number(exam.durationMinutes || 0) };
+    }).filter(Boolean).sort((x,y) => x.category.localeCompare(y.category) || x.order-y.order);
+    if (!tests.length) return null;
+    return { id: doc.id, title: String(record.title || 'Test Series'),
+      description: String(record.description || ''), subject: String(record.subject || ''), tests };
+  }).filter(Boolean);
+  return { series };
+});
+
+exports.getMyTestSeries = onCall({ region: REGION }, async (request) => {
+  const uid = requireAuth(request);
+  const student = await requireApprovedStudent(uid);
+  const [seriesSnapshot, examSnapshot] = await Promise.all([
+    db.collection('testSeries').where('active', '==', true).get(),
+    db.collection('exams').where('targetClass', '==', String(student.class || '')).where('status', '==', 'published').get()
+  ]);
+  const availableExams = new Map(examSnapshot.docs.map(doc => [doc.id, doc.data()]));
+  const series = seriesSnapshot.docs.map(doc => {
+    const record = doc.data();
+    const tests = (Array.isArray(record.tests) ? record.tests : [])
+      .filter(item => {
+        const exam = availableExams.get(String(item.examId));
+        const audience = ['pmc', 'commercial', 'both'].includes(exam?.accessType) ? exam.accessType : 'pmc';
+        return exam && audience === 'both'
+          && (exam.assignmentMode !== 'selected'
+            || (Array.isArray(exam.assignedStudentUids) && exam.assignedStudentUids.includes(uid)));
+      })
+      .map(item => {
+        const exam = availableExams.get(String(item.examId));
+        return {
+          examId: String(item.examId),
+          category: String(item.category || 'Other'),
+          order: Number(item.order || 1),
+          title: String(exam.title || 'Secure examination'),
+          totalQuestions: Number(exam.totalQuestions || exam.questions?.length || 0),
+          durationMinutes: Number(exam.durationMinutes || 0),
+          scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
+          scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null,
+          manuallyClosed: exam.manuallyClosed === true
+        };
+      }).sort((a, b) => a.category.localeCompare(b.category) || a.order - b.order);
+    return {
+      id: doc.id,
+      title: String(record.title || 'Test Series'),
+      description: String(record.description || ''),
+      subject: String(record.subject || ''),
+      tests
+    };
+  }).filter(item => item.tests.length > 0);
+  return { series };
+});

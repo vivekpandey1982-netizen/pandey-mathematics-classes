@@ -436,7 +436,14 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
                 </select>
             </div>
             <div class="full-width">
-                <label for="examAssignmentMode">Assign examination to</label>
+                <label for="examAccessType">Exam audience</label>
+                <select id="examAccessType">
+                    <option value="pmc">PMC Internal Examination</option>
+                    <option value="commercial">Commercial Test Series</option>
+                    <option value="both">Both PMC and Commercial</option>
+                </select>
+                <p class="hint">Academic class is independent of PMC membership. Existing exams without this setting remain PMC Internal by default.</p>
+                <label for="examAssignmentMode">PMC student assignment</label>
                 <select id="examAssignmentMode">
                     <option value="class">All active students in this class</option>
                     <option value="selected">Selected students only</option>
@@ -887,6 +894,7 @@ function collectExamConfiguration() {
         mode: "exam",
         title: $("examTitle").value.trim(),
         targetClass: $("examClass").value,
+        accessType: $("examAccessType").value || "pmc",
         assignmentMode: $("examAssignmentMode").value,
         assignedStudentUids: $("examAssignmentMode").value === "selected" ? [...selectedExamStudentUids] : [],
         examType: $("examType").value,
@@ -1256,9 +1264,11 @@ async function saveSecureExam(action) {
         const response = await adminSaveExamCallable(payload);
         savedExamId = response.data.examId;
         if (isDraft) message.textContent = `Draft saved securely. Exam ID: ${savedExamId}`;
-        else if (config.availability === "scheduled") message.textContent = `Examination scheduled. Students will see it as Upcoming until its opening time. Exam ID: ${savedExamId}`;
+        else if (config.availability === "scheduled") message.textContent = config.accessType === "commercial" ? `Commercial examination scheduled and eligible for Test Series mapping when published. Exam ID: ${savedExamId}` : `Examination scheduled. Eligible students will see it as Upcoming. Exam ID: ${savedExamId}`;
         else if (config.availability === "inactive") message.textContent = `Examination saved as inactive and is not visible to students. Exam ID: ${savedExamId}`;
-        else message.textContent = `Examination published and available to students. Exam ID: ${savedExamId}`;
+        else if (config.accessType === "commercial") message.textContent = `Commercial examination published and eligible for Test Series mapping. External purchase and test access are not enabled in this preview. Exam ID: ${savedExamId}`;
+        else if (config.accessType === "both") message.textContent = `Examination published for its assigned PMC students and eligible for commercial Test Series mapping. Exam ID: ${savedExamId}`;
+        else message.textContent = `Examination published and available to eligible PMC students. Exam ID: ${savedExamId}`;
         await loadSecureExams();
     } catch (error) { console.error("Secure exam save error:", error); message.textContent = error?.message || "Could not save the exam. Check admin access and Cloud Functions deployment."; }
     finally { button.disabled = false; }
@@ -1266,6 +1276,18 @@ async function saveSecureExam(action) {
 
 $("examAssignmentMode").value = "class";
 $("examStudentAssignmentPanel").hidden = true;
+function syncExamAudienceControls() {
+    const commercialOnly = $("examAccessType").value === "commercial";
+    $("examAssignmentMode").disabled = commercialOnly;
+    if (commercialOnly) {
+        $("examAssignmentMode").value = "class";
+        selectedExamStudentUids = new Set();
+        $("examStudentAssignmentPanel").hidden = true;
+        renderExamAssignmentRoster();
+    }
+}
+$("examAccessType").addEventListener("change", syncExamAudienceControls);
+syncExamAudienceControls();
 updateExamAssignmentCount();
 $("saveExamDraftButton").addEventListener("click", () => saveSecureExam("draft"));
 $("publishExamButton").addEventListener("click", () => saveSecureExam("apply"));
@@ -1332,7 +1354,9 @@ async function populateExamCreator(fullExam, examId, copyMode = false) {
     savedExamId = copyMode ? null : examId;
     $("examTitle").value = copyMode ? `Copy of ${fullExam.title || "Examination"}` : (fullExam.title || "");
     $("examClass").value = String(fullExam.targetClass || "");
+    $("examAccessType").value = copyMode ? "commercial" : (["pmc","commercial","both"].includes(fullExam.accessType) ? fullExam.accessType : "pmc");
     $("examAssignmentMode").value = copyMode ? "class" : (fullExam.assignmentMode === "selected" ? "selected" : "class");
+    syncExamAudienceControls();
     selectedExamStudentUids = new Set(copyMode ? [] : (Array.isArray(fullExam.assignedStudentUids) ? fullExam.assignedStudentUids : []));
     await loadExamAssignmentRoster();
     renderExamAssignmentRoster();
@@ -1381,7 +1405,7 @@ async function loadSecureExams() {
             const hiddenByControl = isExamHiddenByAvailabilityControl(exam);
             const availableToStudents = exam.status === "published";
             const detail = document.createElement("p"); detail.className = "resource-meta";
-            detail.textContent = `Class ${exam.targetClass} · ${exam.totalQuestions} questions · ${exam.durationMinutes} min · ${examAdminAvailabilityLabel(exam)}`;
+            detail.textContent = `Class ${exam.targetClass} · ${exam.accessType || "pmc"} audience · ${exam.totalQuestions} questions · ${exam.durationMinutes} min · ${examAdminAvailabilityLabel(exam)}`;
 
             const selectionLabel = document.createElement("label"); selectionLabel.className = "resource-meta";
             const selection = document.createElement("input"); selection.type = "checkbox";
@@ -1406,7 +1430,7 @@ async function loadSecureExams() {
                 } finally { edit.disabled = false; }
             });
             const copy = document.createElement("button");
-            copy.type = "button"; copy.className = "secondary-button"; copy.textContent = "Copy as New Draft";
+            copy.type = "button"; copy.className = "secondary-button"; copy.textContent = "Duplicate for Commercial Test Series";
             copy.addEventListener("click", async () => {
                 const destinationClass = window.prompt("Destination class (6–12):", String(exam.targetClass || ""));
                 if (destinationClass === null) return;
