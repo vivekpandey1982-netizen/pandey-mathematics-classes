@@ -109,6 +109,36 @@ function formatDateTimeIST(value) {
  if (!date || !Number.isFinite(date.getTime())) return "Submitted";
  return new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "long", timeStyle: "short" }).format(date) + " IST";
 }
+function renderPerformanceReport(container, attempt) {
+ const report = document.createElement("details"); report.className = "performance-report-history";
+ const summary = document.createElement("summary"); summary.textContent = "View Mathematical Performance Report"; report.appendChild(summary);
+ const intro = document.createElement("p"); intro.className = "meta";
+ intro.textContent = "Saved analysis from this submitted attempt."; report.appendChild(intro);
+ if (Number.isFinite(Number(attempt.elapsedSeconds))) {
+  const pace = document.createElement("p"); const elapsed = Math.max(0, Number(attempt.elapsedSeconds));
+  pace.textContent = "Elapsed time: " + Math.floor(elapsed / 60) + "m " + (elapsed % 60) + "s · Average pace: " + (Number(attempt.averageSecondsPerQuestion) || 0) + "s per question";
+  report.appendChild(pace);
+ }
+ const addBreakdown = (title, data) => {
+  if (!data || !Object.keys(data).length) return;
+  const heading = document.createElement("h4"); heading.textContent = title; report.appendChild(heading);
+  const table = document.createElement("table"); table.style.cssText = "width:100%;border-collapse:collapse;margin:8px 0 16px;font-size:13px";
+  const body = document.createElement("tbody");
+  [["Area","Questions","Marks","Correct","Incorrect","Partial","Unattempted"], ...Object.entries(data).sort((x,y)=>x[0].localeCompare(y[0])).map(([name,item])=>[name,item.total??0,item.score??"—",item.correct??0,item.incorrect??0,item.partial??0,item.unattempted??0])].forEach((values,index)=>{
+   const row=document.createElement("tr"); values.forEach(value=>{const cell=document.createElement(index===0?"th":"td");cell.textContent=String(value);cell.style.cssText="text-align:left;padding:7px;border-bottom:1px solid #dbe4f0";row.appendChild(cell);});body.appendChild(row);
+  });
+  table.appendChild(body); report.appendChild(table);
+ };
+ addBreakdown("Subject-wise performance", attempt.subjectBreakdown);
+ addBreakdown("Chapter / topic performance", attempt.chapterBreakdown);
+ const labels={single:"Single-correct MCQ",multiple:"Multiple-correct MCQ",numerical:"Numerical"};
+ const typed={}; Object.entries(attempt.questionTypeBreakdown||{}).forEach(([key,value])=>typed[labels[key]||key]=value);
+ addBreakdown("Question-type performance", typed);
+ if (!attempt.subjectBreakdown && !attempt.chapterBreakdown && !attempt.questionTypeBreakdown && !Number.isFinite(Number(attempt.elapsedSeconds))) {
+  const unavailable=document.createElement("p"); unavailable.textContent="A detailed performance report is not available for this older attempt."; report.appendChild(unavailable);
+ }
+ container.appendChild(report);
+}
 function renderReview(container, attempt) {
  const card = document.createElement("article"); card.className = "history-card";
  if (attempt.attemptId) card.id = "exam-attempt-" + attempt.attemptId;
@@ -128,6 +158,7 @@ function renderReview(container, attempt) {
   if (q.explanation) { const explanation = document.createElement("p"); explanation.textContent = `Explanation: ${q.explanation}`; row.appendChild(explanation); }
   details.appendChild(row);
  });
+ renderPerformanceReport(card, attempt);
  card.append(heading, meta, result, details); container.appendChild(card);
 }
 function examDateValue(value) {
