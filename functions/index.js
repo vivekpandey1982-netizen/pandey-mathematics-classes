@@ -1761,3 +1761,85 @@ exports.getMyTestSeries = onCall({ region: REGION }, async (request) => {
   }).filter(item => item.tests.length > 0);
   return { series };
 });
+
+
+// Commercial student identity is deliberately separate from PMC enrolment.
+// This profile does not grant access to exams; paid entitlements are a later phase.
+function normalizeCommercialStudentProfile(data) {
+  const fullName = String(data?.fullName || '').trim().replace(/\\s+/g, ' ');
+  const studentClass = String(data?.class || '').trim();
+  if (fullName.length < 2 || fullName.length > 100) {
+    throw new HttpsError('invalid-argument', 'Enter a name between 2 and 100 characters.');
+  }
+  if (!/^(6|7|8|9|10|11|12)$/.test(studentClass)) {
+    throw new HttpsError('invalid-argument', 'Choose a class from 6 to 12.');
+  }
+  return { fullName, class: studentClass };
+}
+
+exports.completeCommercialStudentRegistration = onCall({ region: REGION }, async (request) => {
+  const uid = requireAuth(request);
+  const token = request.auth.token || {};
+  if (token.email_verified !== true) {
+    throw new HttpsError('failed-precondition', 'Verify your email address before completing commercial registration.');
+  }
+  const email = String(token.email || '').trim().toLowerCase();
+  if (!email) throw new HttpsError('failed-precondition', 'A verified email address is required.');
+  const profile = normalizeCommercialStudentProfile(request.data || {});
+  const profileRef = db.doc('commercialStudents/' + uid);
+  const now = FieldValue.serverTimestamp();
+  let result;
+  await db.runTransaction(async tx => {
+    const existingSnap = await tx.get(profileRef);
+    if (existingSnap.exists) {
+      const existing = existingSnap.data();
+      if (existing.accountStatus === 'suspended') {
+        throw new HttpsError('permission-denied', 'This commercial account is suspended. Please contact PMC.');
+      }
+      if (String(existing.email || '').toLowerCase() !== email) {
+        throw new HttpsError('failed-precondition', 'The authenticated email does not match this commercial profile.');
+      }
+      result = {
+        uid,
+        fullName: String(existing.fullName || profile.fullName),
+        email,
+        class: String(existing.class || profile.class),
+        accountStatus: 'active'
+      };
+      return;
+    }
+    const record = {
+      uid,
+      fullName: profile.fullName,
+      email,
+      class: profile.class,
+      accountStatus: 'active',
+      emailVerified: true,
+      profileVersion: 1,
+      createdAt: now,
+      updatedAt: now
+    };
+    tx.create(profileRef, record);
+    result = { uid, fullName: profile.fullName, email, class: profile.class, accountStatus: 'active' };
+  });
+  return { profile: result, created: result !== undefined };
+});
+
+exports.getCommercialStudentProfile = onCall({ region: REGION }, async (request) => {
+  const uid = requireAuth(request);
+  const snapshot = await db.doc('commercialStudents/' + uid).get();
+  if (!snapshot.exists) throw new HttpsError('not-found', 'Commercial profile not found. Complete commercial registration first.');
+  const profile = snapshot.data();
+  if (profile.accountStatus !== 'active') {
+    throw new HttpsError('permission-denied', 'This commercial account is not active. Please contact PMC.');
+  }
+  return {
+    profile: {
+      uid,
+      fullName: String(profile.fullName || ''),
+      email: String(profile.email || ''),
+      class: String(profile.class || ''),
+      accountStatus: 'active'
+    }
+  };
+});
