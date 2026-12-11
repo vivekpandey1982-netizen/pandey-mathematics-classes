@@ -216,3 +216,15 @@ test('chapter/topic tags are optional and length-limited', () => {
   assert.equal('chapter' in withoutTag.publicQuestions[0], false);
   assert.throws(() => engine.validateAndNormalizeQuestionSet([{ ...base, chapter: 'x'.repeat(101) }], 1, ['Maths']), /100 characters or fewer/);
 });
+
+
+test('multiple-correct questions preserve optional chapter/topic tags in public metadata', () => {
+  const result = engine.validateAndNormalizeQuestionSet([{
+    questionType: 'multiple', text: 'Select the prime numbers.', options: ['2', '4', '5', '9'],
+    correctIndices: [0, 2], maxMarks: 4,
+    markingRules: { mode: 'custom', allowNegativeScore: true, rules: allCombinationRules(() => 0) },
+    subject: 'Maths', chapter: 'Number Theory'
+  }], 1, ['Maths']);
+  assert.equal(result.publicQuestions[0].chapter, 'Number Theory');
+  assert.equal('chapter' in result.privateQuestions[0], false);
+});
