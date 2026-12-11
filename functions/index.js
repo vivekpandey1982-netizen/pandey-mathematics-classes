@@ -1766,7 +1766,7 @@ exports.getMyTestSeries = onCall({ region: REGION }, async (request) => {
 // Commercial student identity is deliberately separate from PMC enrolment.
 // This profile does not grant access to exams; paid entitlements are a later phase.
 function normalizeCommercialStudentProfile(data) {
-  const fullName = String(data?.fullName || '').trim().replace(/\\s+/g, ' ');
+  const fullName = String(data?.fullName || '').trim().replace(/\s+/g, ' ');
   const studentClass = String(data?.class || '').trim();
   if (fullName.length < 2 || fullName.length > 100) {
     throw new HttpsError('invalid-argument', 'Enter a name between 2 and 100 characters.');
