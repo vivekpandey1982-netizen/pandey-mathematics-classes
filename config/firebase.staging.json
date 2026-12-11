@@ -1,0 +1,13 @@
+{
+  "environment": "staging",
+  "firebaseConfig": {
+    "apiKey": "AIzaSyAhYIMDUETeHSE6Ldkg5WCxSI8yCcoeX0k",
+    "authDomain": "pmc-staging-2014.firebaseapp.com",
+    "projectId": "pmc-staging-2014",
+    "storageBucket": "pmc-staging-2014.firebasestorage.app",
+    "messagingSenderId": "734321133606",
+    "appId": "1:734321133606:web:9abe0b95c70e6d5384bee7"
+  },
+  "emulators": {},
+  "functionsRegion": "asia-south2"
+}
