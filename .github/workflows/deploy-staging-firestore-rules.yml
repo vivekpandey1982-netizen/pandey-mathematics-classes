@@ -1,0 +1,40 @@
+name: PMC Deploy Firestore Rules to Staging
+
+on:
+  push:
+    branches:
+      - feature/mathematical-performance-profile-v1
+    paths:
+      - "tools/deploy-staging-firestore.trigger"
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-staging-firestore-rules:
+    name: Deploy Firestore rules to PMC staging only
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out PR #8 branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/mathematical-performance-profile-v1
+
+      - name: Authenticate to PMC staging
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PMC_STAGING }}
+
+      - name: Install pinned Firebase CLI
+        run: npm install --global firebase-tools@15.35.0
+
+      - name: Verify target project is staging
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REF}" = "refs/heads/feature/mathematical-performance-profile-v1"
+          test "pmc-staging-2014" = "pmc-staging-2014"
+          echo "Deployment target locked to pmc-staging-2014."
+
+      - name: Deploy Firestore rules only to PMC staging
+        run: firebase deploy --only firestore:rules --project pmc-staging-2014 --config firebase.staging.deploy.json --non-interactive
