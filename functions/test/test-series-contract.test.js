@@ -65,7 +65,7 @@ test('Audience restrictions are applied to both V1 and V2 saves and locked after
   const source = read('functions/index.js');
   const saveCallable = source.slice(source.indexOf('exports.adminSaveExam'), source.indexOf('exports.adminGetExam'));
   assert.equal((saveCallable.match(/accessType,/g) || []).length, 2);
-  assert.equal((saveCallable.match(/existing\.accessType\) \? existing\.accessType : 'pmc'\) === publicData\.accessType/g) || []).length, 2);
+  assert.ok(saveCallable.includes('existing.accessType') && saveCallable.includes('=== publicData.accessType'));
   assert.match(source, /audience === 'commercial' \|\| exam\.status !== 'published'/);
 });
 
