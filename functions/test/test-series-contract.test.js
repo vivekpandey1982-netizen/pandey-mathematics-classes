@@ -116,3 +116,23 @@ test('WhatsApp enquiry links use a single encoded message and block rapid duplic
   assert.match(page, /now - lastWhatsAppLaunchAt < 1500/);
   assert.match(page, /event\.preventDefault\(\)/);
 });
+
+
+test('Commercial student profiles are separate from PMC enrolment and require verified auth', () => {
+  const source = read('functions/index.js');
+  const registration = source.slice(source.indexOf('exports.completeCommercialStudentRegistration'), source.indexOf('exports.getCommercialStudentProfile'));
+  const profile = source.slice(source.indexOf('exports.getCommercialStudentProfile'));
+  assert.match(registration, /token\.email_verified !== true/);
+  assert.match(registration, /commercialStudents\//);
+  assert.match(registration, /accountStatus === 'suspended'/);
+  assert.doesNotMatch(registration, /students\//);
+  assert.match(profile, /commercialStudents\//);
+  assert.match(profile, /accountStatus !== 'active'/);
+});
+
+test('Commercial student profile Firestore access is owner-read-only and server-write-only', () => {
+  const rules = read('firestore.rules');
+  const block = rules.slice(rules.indexOf('match /commercialStudents/'), rules.indexOf('match /resources/'));
+  assert.match(block, /request\.auth\.uid == studentId/);
+  assert.match(block, /allow create, update, delete: if false/);
+});
