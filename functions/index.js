@@ -1706,7 +1706,7 @@ exports.getPublicTestSeries = onCall({ region: REGION }, async () => {
     const tests = (Array.isArray(record.tests) ? record.tests : []).map(item => {
       const exam = exams.get(String(item.examId));
       const audience = ['pmc', 'commercial', 'both'].includes(exam?.accessType) ? exam.accessType : 'pmc';
-      if (!exam || (audience !== 'commercial' && audience !== 'both')) return null;
+      if (!exam || exam.manuallyClosed === true || (audience !== 'commercial' && audience !== 'both')) return null;
       return { category: String(item.category || 'Other'), order: Number(item.order || 1),
         title: String(exam.title || 'Secure examination'), targetClass: String(exam.targetClass || ''),
         totalQuestions: Number(exam.totalQuestions || exam.questions?.length || 0),
