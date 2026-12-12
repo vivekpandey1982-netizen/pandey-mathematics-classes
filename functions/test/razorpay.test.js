@@ -46,6 +46,7 @@ test('Payment endpoints are server-authoritative, verified and do not grant enti
   assert.match(create, /requireVerifiedCommercialIdentity/);
   assert.match(create, /commercialStudents\//);
   assert.match(create, /series\.pricePaise/);
+  assert.match(source, /keyId\.startsWith\('rzp_test_'\)/);
   assert.doesNotMatch(create, /request\.data\?\.amount/);
   assert.match(verify, /verifyCheckoutSignature/);
   assert.match(verify, /gatewayPayment\.status !== 'captured'/);
