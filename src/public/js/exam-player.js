@@ -270,10 +270,10 @@ function initializeExam(data) {
   showTabSwitchWarning();
 }
 async function initializeForUser(user){
-  if(!user){location.replace("commercial-login.html");return;}if(initializedUid===user.uid)return;initializedUid=user.uid;
+  if(!user){let commercial=false;try{commercial=sessionStorage.getItem("pmc-cbt-commercial-entry")==="1";}catch(_){}location.replace(commercial?"commercial-login.html":"student-login.html");return;}if(initializedUid===user.uid)return;
   ui.loadingMessage.textContent="Verifying your examination account…";
   const response=await getActiveExamSession();
-  if(!response.data?.active){location.replace("secure-exam.html");return;}
+  if(!response.data?.active){location.replace(response.data?.candidateType==="commercial"?"commercial-dashboard.html":"secure-exam.html");return;}
   const activeData=response.data;
   student={uid:user.uid,name:String(activeData.studentName||"Student"),class:String(activeData.studentClass||"")};
   let instructions="";
