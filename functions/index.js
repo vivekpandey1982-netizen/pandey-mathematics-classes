@@ -1884,6 +1884,18 @@ exports.createRazorpayOrder = onCall({ region: REGION, secrets: [RAZORPAY_KEY_ID
   if (series.active !== true || !Number.isSafeInteger(amountPaise) || amountPaise < 100 || amountPaise > MAX_SERIES_PRICE_PAISE) {
     throw new HttpsError('failed-precondition', 'This test series is not currently available for online purchase.');
   }
+  const mappedTests = Array.isArray(series.tests) ? series.tests : [];
+  if (!mappedTests.length) throw new HttpsError('failed-precondition', 'This test series has no available examinations.');
+  const mappedSnapshots = await Promise.all(mappedTests.map(item => db.doc('exams/' + String(item.examId || '')).get()));
+  const nowMillis = Date.now();
+  const hasAvailableExam = mappedSnapshots.some(snapshot => {
+    if (!snapshot.exists) return false;
+    const exam = snapshot.data();
+    const audience = ['commercial', 'both'].includes(exam.accessType);
+    const ended = exam.scheduledEnd?.toMillis?.() && exam.scheduledEnd.toMillis() <= nowMillis;
+    return audience && exam.status === 'published' && exam.manuallyClosed !== true && !ended;
+  });
+  if (!hasAvailableExam) throw new HttpsError('failed-precondition', 'This test series has no currently available examinations.');
   const { keyId, keySecret } = razorpayCredentials();
   const paymentRef = db.collection('commercialPayments').doc();
   const receipt = 'pmc_' + paymentRef.id.slice(0, 32);
