@@ -7,6 +7,7 @@ on:
       - cloudflare-preview
       - feature/pmc-website-mvp-v1
       - feature/mathematical-performance-profile-v1
+      - feature/performance-report-history-admin-v1
     paths:
       - "functions/**"
       - "tools/**"
@@ -69,7 +70,7 @@ jobs:
         run: npm install --no-save --package-lock=false @firebase/rules-unit-testing@4.0.1 firebase@11.10.0 firebase-tools@15.35.0
 
       - name: Run Firestore Rules Unit Tests in the Emulator
-        working-directory: .
+        working-directory: . 
         env:
           RUN_FIRESTORE_RULES_TESTS: "1"
         run: ./functions/node_modules/.bin/firebase emulators:exec --only firestore --project demo-pmc-commercial-rules --config firebase.staging.deploy.json "node functions/test/commercial-student-firestore-rules.test.js"
