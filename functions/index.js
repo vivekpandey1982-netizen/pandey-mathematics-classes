@@ -2114,7 +2114,29 @@ exports.verifyRazorpayPayment = onCall({ region: REGION, secrets: [RAZORPAY_KEY_
     throw new HttpsError('permission-denied', 'This payment order does not belong to your account.');
   }
   const record = snap.data();
-  if (record.status === 'paid') return { verified: true, status: 'paid', paymentId };
+  if (record.status === 'paid') {
+    // Backfill an entitlement for payments already marked paid before PR12,
+    // while keeping a same-payment revocation intact.
+    await db.runTransaction(async tx => {
+      const latest = await tx.get(ref);
+      if (!latest.exists || latest.data().status !== 'paid') {
+        throw new HttpsError('failed-precondition', 'Payment is no longer marked as paid.');
+      }
+      const paidPaymentId = String(latest.data().razorpayPaymentId || paymentGatewayId);
+      if (!paidPaymentId) throw new HttpsError('failed-precondition', 'The verified payment reference is missing.');
+      const prepared = await preparePaymentEntitlement(tx, ref, latest.data(), paidPaymentId, 'checkout');
+      if (!prepared.samePayment) {
+        tx.set(prepared.entitlementRef, prepared.entitlement, { merge: true });
+        tx.create(db.collection('commercialEntitlementAuditLogs').doc(), {
+          entitlementId: prepared.entitlementRef.id, uid: prepared.uid, seriesId: prepared.seriesId,
+          action: 'payment_grant', actorUid: uid, source: 'checkout',
+          paymentId: paidPaymentId, previousStatus: prepared.existing?.status || null,
+          newStatus: prepared.entitlement.status, createdAt: prepared.now
+        });
+      }
+    });
+    return { verified: true, status: 'paid', paymentId };
+  }
   if (record.status !== 'created') throw new HttpsError('failed-precondition', 'This payment order is no longer pending.');
   const { keyId, keySecret } = razorpayCredentials();
   if (!verifyCheckoutSignature(orderId, paymentGatewayId, signature, keySecret)) {
