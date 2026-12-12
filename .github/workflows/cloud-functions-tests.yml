@@ -8,12 +8,14 @@ on:
       - feature/pmc-website-mvp-v1
       - feature/mathematical-performance-profile-v1
       - feature/performance-report-history-admin-v1
+      - feature/razorpay-payment-integration-v1
     paths:
       - "functions/**"
       - "tools/**"
       - "config/**"
       - "src/**"
       - "firestore.rules"
+      - "firestore.indexes.json"
       - "firebase.staging.deploy.json"
       - ".github/workflows/cloud-functions-tests.yml"
   push:
@@ -86,3 +88,5 @@ jobs:
           path: dist/staging/
           if-no-files-found: error
           retention-days: 7
+
+# PR12 stacked-branch validation is enabled for the Razorpay feature base.

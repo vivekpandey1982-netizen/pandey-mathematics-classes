@@ -4,14 +4,15 @@
 :root{--navy:#102a56;--gold:#d4a33d;--ink:#1c2b40;--muted:#64748b;--line:#dbe3ed;--paper:#f4f7fb}*{box-sizing:border-box}body{margin:0;background:var(--paper);font-family:Arial,sans-serif;color:var(--ink)}header{background:var(--navy);color:#fff;padding:25px 16px;text-align:center;border-bottom:4px solid var(--gold)}header h1{font-size:23px;margin:0 0 6px}header p{margin:0;color:#dce6f3}.wrap{max-width:900px;margin:28px auto;padding:0 16px}.panel{background:#fff;border:1px solid var(--line);border-radius:13px;padding:22px;margin-bottom:16px}.muted{color:var(--muted);line-height:1.6}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:15px}.empty{border:1px dashed #cbd5e1;border-radius:10px;padding:22px;text-align:center;color:var(--muted);line-height:1.6}button,a.action{display:inline-block;border:0;border-radius:8px;padding:11px 15px;background:var(--navy);color:#fff;text-decoration:none;font-weight:700;cursor:pointer}footer{text-align:center;color:var(--muted);font-size:12px;padding:22px}
 </style></head><body><header><h1>Pandey Mathematics Classes</h1><p>Commercial Student Dashboard</p></header>
 <main class="wrap"><section class="panel"><h2 id="greeting">Loading your account…</h2><p id="status" class="muted">Verifying your commercial profile.</p><div id="profile" hidden class="muted"></div></section>
-<section class="grid"><article class="panel"><h2>My Test Series</h2><div class="empty">You have no purchased test series yet. Available purchase options will appear here when the secure checkout feature is released.</div></article><article class="panel"><h2>Explore Test Series</h2><p class="muted">Browse the test series offered by Pandey Mathematics Classes.</p><a class="action" href="test-series.html">View Test Series</a></article></section>
+<section class="grid"><article class="panel"><h2>My Test Series</h2><div id="mySeries" class="empty">Loading your purchased test series…</div></article><article class="panel"><h2>Explore Test Series</h2><p class="muted">Browse the test series offered by Pandey Mathematics Classes.</p><a class="action" href="test-series.html">View Test Series</a></article></section>
 <p><button id="logout" hidden>Sign out</button></p></main><footer>PMC · Rohtak, Haryana</footer>
 <script type="module">
 import {auth,functions} from "./js/firebase-client.js";
 import {onAuthStateChanged,signOut} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
 import {httpsCallable} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
 const status=document.getElementById("status"),profile=document.getElementById("profile"),logout=document.getElementById("logout");
-const getProfile=httpsCallable(functions,"getCommercialStudentProfile");
+const getProfile = httpsCallable(functions, "getCommercialStudentProfile");
+const getMySeries = httpsCallable(functions, "getMyCommercialTestSeries");
 onAuthStateChanged(auth,async user=>{
  if(!user){location.replace("commercial-login.html");return;}
  try{
@@ -19,6 +20,32 @@ onAuthStateChanged(auth,async user=>{
   document.getElementById("greeting").textContent="Welcome, "+(data.fullName||"Student");
   status.textContent="Your commercial account is active.";
   profile.hidden=false;profile.textContent="Email: "+data.email+" · Class: "+data.class;
+  const seriesResult=await getMySeries();
+  const seriesHost=document.getElementById("mySeries");
+  const series=Array.isArray(seriesResult.data.series)?seriesResult.data.series:[];
+  seriesHost.replaceChildren();
+  if(!series.length){seriesHost.className="empty";seriesHost.textContent="You have no active purchased test series yet. Explore the catalogue to purchase one.";}
+  else{
+   seriesHost.className="";
+   series.forEach(item=>{
+    const card=document.createElement("article");card.style.cssText="border:1px solid #dbe3ed;border-radius:10px;padding:15px;margin:10px 0";
+    const title=document.createElement("h3");title.textContent=item.title;
+    const meta=document.createElement("p");meta.className="muted";meta.textContent=(item.subject||"Mathematics")+" · Lifetime access";
+    card.append(title,meta);
+    const list=document.createElement("ul");
+    (item.tests||[]).forEach(test=>{
+     const li=document.createElement("li");li.style.margin="8px 0";
+     const schedule=[];
+     if(test.scheduledStart)schedule.push("Starts "+new Date(test.scheduledStart).toLocaleString());
+     if(test.scheduledEnd)schedule.push("Ends "+new Date(test.scheduledEnd).toLocaleString());
+     if(test.manuallyClosed)schedule.push("Closed by PMC Admin");
+     li.textContent=test.title+" · Class "+test.targetClass+" · "+test.totalQuestions+" questions · "+test.durationMinutes+" min"+(schedule.length?" · "+schedule.join(" · "):"");
+     list.append(li);
+    });
+    if(!(item.tests||[]).length){const li=document.createElement("li");li.textContent="Your series is owned, but its examinations are not currently published.";list.append(li);}
+    card.append(list);seriesHost.append(card);
+   });
+  }
   logout.hidden=false;
  }catch(error){console.error(error);status.textContent="Unable to verify your commercial profile. Please sign in again.";await signOut(auth);location.replace("commercial-login.html");}
 });

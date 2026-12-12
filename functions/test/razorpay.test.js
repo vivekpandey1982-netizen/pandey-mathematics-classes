@@ -36,7 +36,7 @@ test('Razorpay webhook signature validates the exact raw request bytes', () => {
   assert.equal(verifyWebhookSignature('not-a-buffer', signature, secret), false);
 });
 
-test('Payment endpoints are server-authoritative, verified and do not grant entitlements', () => {
+test('Payment endpoints are server-authoritative and grant entitlements only after trusted verification', () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const source = fs.readFileSync(path.join(__dirname, '../index.js'), 'utf8');
@@ -54,7 +54,9 @@ test('Payment endpoints are server-authoritative, verified and do not grant enti
   assert.match(webhook, /verifyWebhookSignature/);
   assert.match(webhook, /razorpayWebhookEvents/);
   assert.match(webhook, /payment\.captured/);
-  assert.doesNotMatch(verify + webhook, /entitlements|grantAccess|accessGranted/);
+  assert.match(verify, /preparePaymentEntitlement/);
+  assert.match(webhook, /preparePaymentEntitlement/);
+  assert.match(webhook, /paymentEntity\.status === 'captured'/);
 });
 
 test('Test Series pricing is persisted by the admin and exposed as catalogue metadata', () => {
