@@ -70,6 +70,8 @@ jobs:
 
       - name: Run Firestore Rules Unit Tests in the Emulator
         working-directory: .
+        env:
+          RUN_FIRESTORE_RULES_TESTS: "1"
         run: ./functions/node_modules/.bin/firebase emulators:exec --only firestore --project demo-pmc-commercial-rules --config firebase.staging.deploy.json "node functions/test/commercial-student-firestore-rules.test.js"
 
       - name: Build PMC for Firebase Staging
