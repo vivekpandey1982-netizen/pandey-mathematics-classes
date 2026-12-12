@@ -19,6 +19,18 @@
 <div><button type="submit" id="save">Save series</button><button type="button" class="secondary" id="reset">Clear form</button></div><p id="message" class="message" role="status"></p>
 </form></section>
 <section class="panel"><h2>Existing series</h2><div id="seriesList" class="meta">Loading…</div></section>
+<section class="panel" id="entitlementPanel"><h2>Commercial Student Access</h2>
+<p class="hint">Grant lifetime access manually, or review and revoke/restore existing entitlements. Every action requires a reason and is recorded in the audit history. Payment records are never changed here.</p>
+<form id="grantEntitlementForm">
+<label for="entitlementUid">Commercial student UID</label><input id="entitlementUid" required maxlength="150" placeholder="Paste the student's Firebase UID">
+<label for="entitlementSeries">Test series</label><select id="entitlementSeries" required><option value="">Choose a test series</option></select>
+<label for="entitlementReason">Reason for manual grant</label><input id="entitlementReason" required minlength="5" maxlength="500" placeholder="e.g. Complimentary access approved by PMC">
+<button type="submit" id="grantEntitlementButton">Grant lifetime access</button>
+</form>
+<p id="entitlementMessage" class="message" role="status"></p>
+<h3>Existing entitlements</h3>
+<div id="entitlementList" class="meta">Loading…</div>
+</section>
 <p><a href="admin-portal.html">← Administration Portal</a> <button type="button" class="secondary" id="logoutButton">Logout</button></p>
 </div>
 </main>
@@ -30,9 +42,13 @@ const $=id=>document.getElementById(id);
 const listExams=httpsCallable(functions,"adminListTestSeriesExams");
 const listSeries=httpsCallable(functions,"adminListTestSeries");
 const saveSeries=httpsCallable(functions,"adminSaveTestSeries");
+const listEntitlements=httpsCallable(functions,"adminListCommercialEntitlements");
+const grantEntitlement=httpsCallable(functions,"adminGrantCommercialEntitlement");
+const revokeEntitlement=httpsCallable(functions,"adminRevokeCommercialEntitlement");
+const restoreEntitlement=httpsCallable(functions,"adminRestoreCommercialEntitlement");
 const ADMIN_UID="6Z7MBdLK3HT4HDlXGiCXmQFron42";
 const loginSection=$( "loginSection" ),dashboardSection=$( "dashboardSection" );
-let exams=[],series=[];
+let exams=[],series=[],entitlements=[];
 function setMessage(text,error=false){$("message").textContent=text;$("message").style.color=error?"#b42318":"#287a50";}
 function examScheduleLabel(exam){const parts=[];if(exam.scheduledStart)parts.push("Starts "+new Date(exam.scheduledStart).toLocaleString());if(exam.scheduledEnd)parts.push("Ends "+new Date(exam.scheduledEnd).toLocaleString());return parts.length?" · "+parts.join(" · "):"";}
 function examStatusLabel(exam){if(exam.status!=="published")return exam.status||"draft";if(exam.manuallyClosed===true)return "closed by Admin";const now=Date.now();if(exam.scheduledStart&&now<new Date(exam.scheduledStart).getTime())return "scheduled";if(exam.scheduledEnd&&now>=new Date(exam.scheduledEnd).getTime())return "window ended";return "published";}
@@ -41,8 +57,11 @@ function refreshMappingOptions(){[...$("mappings").querySelectorAll(".row")].for
 function escapeHtml(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function addMapping(value={}){const row=document.createElement("div");row.className="row";row.innerHTML='<div class="exam"><label>Examination</label><select class="examId">'+examOptions(value.examId||"")+'</select></div><div><label>Category</label><input class="category" maxlength="80" placeholder="Chapter Tests" value="'+escapeHtml(value.category||"")+'"></div><div><label>Order</label><input class="order" type="number" min="1" max="500" value="'+Number(value.order||1)+'"></div><div><button type="button" class="secondary remove">Remove</button></div>';$("mappings").append(row);row.querySelector(".remove").addEventListener("click",()=>row.remove());}
 function clearForm(){ $("seriesId").value="";$("title").value="";$("subject").value="Mathematics";$("price").value="0";$("description").value="";$("active").checked=false;$("mappings").replaceChildren();addMapping();setMessage("");}
-async function refresh(){const [a,b]=await Promise.all([listExams(),listSeries()]);exams=a.data.exams||[];series=b.data.series||[];renderSeries();}
+async function refresh(){const [a,b,c]=await Promise.all([listExams(),listSeries(),listEntitlements()]);exams=a.data.exams||[];series=b.data.series||[];entitlements=c.data.entitlements||[];renderSeries();renderEntitlements();populateEntitlementSeries();}
+function populateEntitlementSeries(){const select=$("entitlementSeries"),selected=select.value;select.replaceChildren();const first=document.createElement("option");first.value="";first.textContent="Choose a test series";select.append(first);series.forEach(item=>{const option=document.createElement("option");option.value=item.id;option.textContent=item.title;select.append(option);});select.value=selected;}
+function renderEntitlements(){const host=$("entitlementList");host.replaceChildren();if(!entitlements.length){host.textContent="No commercial entitlements found.";return;}entitlements.forEach(item=>{const card=document.createElement("article");card.className="series-card";const heading=document.createElement("strong");heading.textContent=item.studentName+" · "+item.seriesTitle;const meta=document.createElement("p");meta.className="meta";meta.textContent="UID: "+item.uid+" · Class "+(item.studentClass||"—")+" · "+(item.email||"")+" · "+item.status.toUpperCase()+" · "+(item.grantSource||"")+" grant"+(item.amountPaise?" · Paid ₹"+(item.amountPaise/100).toFixed(2):"");card.append(heading,meta);const action=document.createElement("button");action.className=item.status==="active"?"secondary":"";action.textContent=item.status==="active"?"Revoke access":"Restore access";action.addEventListener("click",async()=>{const reason=window.prompt("Enter a reason (at least 5 characters) for "+(item.status==="active"?"revoking":"restoring")+" access:");if(reason===null)return;if(reason.trim().length<5){window.alert("Please enter a reason of at least 5 characters.");return;}action.disabled=true;try{await (item.status==="active"?revokeEntitlement({entitlementId:item.id,reason}):restoreEntitlement({entitlementId:item.id,reason}));$("entitlementMessage").textContent="Entitlement updated and audit entry recorded.";const result=await listEntitlements();entitlements=result.data.entitlements||[];renderEntitlements();}catch(error){$("entitlementMessage").textContent=error.message||"Unable to update entitlement."; }finally{action.disabled=false;}});card.append(action);host.append(card);});}
 function renderSeries(){const host=$("seriesList");host.replaceChildren();if(!series.length){host.textContent="No test series created yet.";return;}series.forEach(s=>{const card=document.createElement("article");card.className="series-card";const title=document.createElement("strong");title.textContent=s.title;const meta=document.createElement("p");meta.className="meta";meta.textContent=s.subject+" · "+(s.tests||[]).length+" mapped tests · "+(Number(s.pricePaise)>0?"₹"+(s.pricePaise/100).toFixed(2):"Not priced")+" · "+(s.active?"Visible to eligible students":"Inactive");const edit=document.createElement("button");edit.textContent="Edit";edit.addEventListener("click",()=>{ $("seriesId").value=s.id;$("title").value=s.title||"";$("subject").value=s.subject||"Mathematics";$("description").value=s.description||"";$("price").value=(Number(s.pricePaise||0)/100).toFixed(2);$("active").checked=s.active===true;$("mappings").replaceChildren();(s.tests||[]).forEach(addMapping);if(!(s.tests||[]).length)addMapping();$("seriesForm").scrollIntoView({behavior:"smooth"});});card.append(title,meta,edit);host.append(card);});}
+$("grantEntitlementForm").addEventListener("submit",async event=>{event.preventDefault();const button=$("grantEntitlementButton");button.disabled=true;$("entitlementMessage").textContent="Granting access…";try{await grantEntitlement({uid:$("entitlementUid").value.trim(),seriesId:$("entitlementSeries").value,reason:$("entitlementReason").value.trim()});$("entitlementMessage").textContent="Lifetime access granted and audit entry recorded.";$("grantEntitlementForm").reset();await refresh();}catch(error){$("entitlementMessage").textContent=error.message||"Unable to grant access.";}finally{button.disabled=false;}});
 $("addMapping").addEventListener("click",()=>addMapping());
 $("subject").addEventListener("change",refreshMappingOptions);
 $("reset").addEventListener("click",clearForm);
