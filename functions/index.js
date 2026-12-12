@@ -2058,6 +2058,10 @@ exports.createRazorpayOrder = onCall({ region: REGION, secrets: [RAZORPAY_KEY_ID
   requireVerifiedCommercialIdentity(request, HttpsError, requireAuth, profileSnap.data().email);
   const seriesId = String(request.data?.seriesId || '').trim();
   if (!/^[A-Za-z0-9_-]{1,150}$/.test(seriesId)) throw new HttpsError('invalid-argument', 'Choose a valid test series.');
+  const existingEntitlement = await db.doc('commercialEntitlements/' + commercialEntitlementId(uid, seriesId)).get();
+  if (existingEntitlement.exists && existingEntitlement.data().status === 'active') {
+    throw new HttpsError('already-exists', 'You already have lifetime access to this test series. Open My Test Series from your dashboard.');
+  }
   const seriesSnap = await db.doc('testSeries/' + seriesId).get();
   if (!seriesSnap.exists) throw new HttpsError('not-found', 'Test series not found.');
   const series = seriesSnap.data();
