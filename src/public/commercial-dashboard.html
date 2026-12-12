@@ -13,6 +13,7 @@ import {httpsCallable} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-
 const status=document.getElementById("status"),profile=document.getElementById("profile"),logout=document.getElementById("logout");
 const getProfile = httpsCallable(functions, "getCommercialStudentProfile");
 const getMySeries = httpsCallable(functions, "getMyCommercialTestSeries");
+const startExam = httpsCallable(functions, "startExam");
 onAuthStateChanged(auth,async user=>{
  if(!user){location.replace("commercial-login.html");return;}
  try{
@@ -39,8 +40,24 @@ onAuthStateChanged(auth,async user=>{
      if(test.scheduledStart)schedule.push("Starts "+new Date(test.scheduledStart).toLocaleString());
      if(test.scheduledEnd)schedule.push("Ends "+new Date(test.scheduledEnd).toLocaleString());
      if(test.manuallyClosed)schedule.push("Closed by PMC Admin");
-     li.textContent=test.title+" · Class "+test.targetClass+" · "+test.totalQuestions+" questions · "+test.durationMinutes+" min"+(schedule.length?" · "+schedule.join(" · "):"");
-     list.append(li);
+     const titleLine=document.createElement("span");
+     titleLine.textContent=test.title+" · Class "+test.targetClass+" · "+test.totalQuestions+" questions · "+test.durationMinutes+" min"+(schedule.length?" · "+schedule.join(" · "):"");
+     li.append(titleLine);
+     const now=Date.now(),start=test.scheduledStart?new Date(test.scheduledStart).getTime():0,end=test.scheduledEnd?new Date(test.scheduledEnd).getTime():0;
+     const available=!test.manuallyClosed&&(!start||now>=start)&&(!end||now<end);
+     const launch=document.createElement("button");launch.type="button";launch.style.margin="8px 0 0 8px";
+     launch.textContent=test.manuallyClosed?"Closed by PMC":start&&now<start?"Upcoming":"Read Instructions & Start";
+     launch.disabled=!available;
+     launch.addEventListener("click",async()=>{
+      if(!confirm(String(test.instructions||"No additional instructions have been provided.")+"\n\nProceed to this examination?"))return;
+      launch.disabled=true;
+      try{
+       await startExam({examId:test.examId});
+       try{sessionStorage.setItem("pmc-cbt-instructions:"+test.examId,String(test.instructions||""));}catch(_){}
+       location.assign("exam-player.html");
+      }catch(error){alert(error?.message||"Unable to start this examination.");launch.disabled=false;}
+     });
+     li.append(launch);list.append(li);
     });
     if(!(item.tests||[]).length){const li=document.createElement("li");li.textContent="Your series is owned, but its examinations are not currently published.";list.append(li);}
     card.append(list);seriesHost.append(card);
