@@ -136,3 +136,44 @@ test('Commercial student profile Firestore access is owner-read-only and server-
   assert.match(block, /request\.auth\.uid == studentId/);
   assert.match(block, /allow create, update, delete: if false/);
 });
+
+
+test('Commercial identity guard requires verified email and matches the stored profile email', () => {
+  const { requireVerifiedCommercialIdentity } = require('../commercial-identity');
+  class TestHttpsError extends Error {
+    constructor(code, message) { super(message); this.code = code; }
+  }
+  const requireAuth = request => {
+    if (!request.auth) throw new TestHttpsError('unauthenticated', 'Sign in first.');
+    return request.auth.uid;
+  };
+  const verified = { auth: { uid: 'student-a', token: { email: 'Student@Example.com', email_verified: true } } };
+  assert.deepEqual(
+    requireVerifiedCommercialIdentity(verified, TestHttpsError, requireAuth),
+    { uid: 'student-a', email: 'student@example.com' }
+  );
+  assert.throws(
+    () => requireVerifiedCommercialIdentity({ auth: { uid: 'student-a', token: { email: 'student@example.com', email_verified: false } } }, TestHttpsError, requireAuth),
+    error => error.code === 'failed-precondition'
+  );
+  assert.throws(
+    () => requireVerifiedCommercialIdentity({ auth: { uid: 'student-a', token: { email: '', email_verified: true } } }, TestHttpsError, requireAuth),
+    error => error.code === 'failed-precondition'
+  );
+  assert.throws(
+    () => requireVerifiedCommercialIdentity(verified, TestHttpsError, requireAuth, 'other@example.com'),
+    error => error.code === 'failed-precondition'
+  );
+  assert.throws(
+    () => requireVerifiedCommercialIdentity({ auth: null }, TestHttpsError, requireAuth),
+    error => error.code === 'unauthenticated'
+  );
+});
+
+test('Commercial profile retrieval applies verified identity and stored-email matching before returning profile data', () => {
+  const source = read('functions/index.js');
+  const callable = source.slice(source.indexOf('exports.getCommercialStudentProfile'), source.length);
+  assert.match(callable, /requireVerifiedCommercialIdentity\(request, HttpsError, requireAuth\)/);
+  assert.match(callable, /requireVerifiedCommercialIdentity\(request, HttpsError, requireAuth, profile\.email\)/);
+  assert.match(callable, /accountStatus !== 'active'/);
+});
