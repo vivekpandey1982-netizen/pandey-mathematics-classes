@@ -3,10 +3,10 @@
 set -euo pipefail
 
 BRANCH="${CF_PAGES_BRANCH:-}"
-EXPECTED_BRANCH="feature/commercial-student-accounts-v1"
+ALLOWED_BRANCHES=("feature/commercial-student-accounts-v1" "feature/razorpay-payment-integration-v1")
 
-if [[ "$BRANCH" != "$EXPECTED_BRANCH" ]]; then
-  echo "BUILD ERROR: refusing to build branch '${BRANCH:-unknown}' with this PR10 preview script."
+if [[ ! " ${ALLOWED_BRANCHES[*]} " =~ " ${BRANCH} " ]]; then
+  echo "BUILD ERROR: refusing to build branch '${BRANCH:-unknown}' with this commercial test-mode preview script."
   exit 1
 fi
 
