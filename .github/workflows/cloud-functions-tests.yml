@@ -8,6 +8,7 @@ on:
       - feature/pmc-website-mvp-v1
       - feature/mathematical-performance-profile-v1
       - feature/performance-report-history-admin-v1
+      - feature/razorpay-payment-integration-v1
     paths:
       - "functions/**"
       - "tools/**"
