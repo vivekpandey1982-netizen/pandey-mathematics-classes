@@ -87,3 +87,5 @@ jobs:
           path: dist/staging/
           if-no-files-found: error
           retention-days: 7
+
+# PR12 stacked-branch validation is enabled for the Razorpay feature base.
