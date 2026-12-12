@@ -65,5 +65,5 @@ jobs:
           test "pmc-staging-2014" = "pmc-staging-2014"
           echo "Deployment target locked to pmc-staging-2014."
 
-      - name: Deploy Cloud Functions only to PMC staging
-        run: firebase deploy --only functions --project pmc-staging-2014 --config firebase.staging.deploy.json --non-interactive --force
+      - name: Deploy commercial account Functions only to PMC staging
+        run: firebase deploy --only functions:completeCommercialStudentRegistration,functions:getCommercialStudentProfile --project pmc-staging-2014 --config firebase.staging.deploy.json --non-interactive
