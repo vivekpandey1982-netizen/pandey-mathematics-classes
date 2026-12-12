@@ -27,6 +27,12 @@ jobs:
           cache: npm
           cache-dependency-path: functions/package-lock.json
 
+      - name: Set up Java for the Firestore Emulator
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
       - name: Install locked dependencies
         working-directory: functions
         run: npm ci
@@ -34,6 +40,13 @@ jobs:
       - name: Run Cloud Functions tests
         working-directory: functions
         run: npm test
+
+      - name: Install pinned Firestore rules test dependencies
+        working-directory: functions
+        run: npm install --no-save --package-lock=false @firebase/rules-unit-testing@4.0.1 firebase@12.6.0 firebase-tools@15.35.0
+
+      - name: Run Firestore Rules Unit Tests in the Emulator
+        run: ./functions/node_modules/.bin/firebase emulators:exec --only firestore --project demo-pmc-commercial-rules --config firebase.staging.deploy.json "node functions/test/commercial-student-firestore-rules.test.js"
 
       - name: Authenticate to PMC staging
         uses: google-github-actions/auth@v2
