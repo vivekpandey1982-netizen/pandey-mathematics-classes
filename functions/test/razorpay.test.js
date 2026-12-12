@@ -54,7 +54,9 @@ test('Payment endpoints are server-authoritative and grant entitlements only aft
   assert.match(webhook, /verifyWebhookSignature/);
   assert.match(webhook, /razorpayWebhookEvents/);
   assert.match(webhook, /payment\.captured/);
-  assert.match(verify, /preparePaymentEntitlement/);\n  assert.match(webhook, /preparePaymentEntitlement/);\n  assert.match(webhook, /paymentEntity\.status === 'captured'/);
+  assert.match(verify, /preparePaymentEntitlement/);
+  assert.match(webhook, /preparePaymentEntitlement/);
+  assert.match(webhook, /paymentEntity\.status === 'captured'/);
 });
 
 test('Test Series pricing is persisted by the admin and exposed as catalogue metadata', () => {
