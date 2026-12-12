@@ -1854,6 +1854,156 @@ exports.getCommercialStudentProfile = onCall({ region: REGION }, async (request)
 
 
 // Razorpay V1: payment verification records payment only; purchase entitlements are a later phase.
+
+function normalizeEntitlementReason(value, action) {
+  const reason = String(value || '').trim();
+  if (reason.length < 5 || reason.length > 500) {
+    throw new HttpsError('invalid-argument', 'Enter a reason (5 to 500 characters) for this ' + action + ' action.');
+  }
+  return reason;
+}
+
+exports.getMyCommercialTestSeries = onCall({ region: REGION }, async (request) => {
+  const { uid, email } = requireVerifiedCommercialIdentity(request, HttpsError, requireAuth);
+  const profileSnap = await db.doc('commercialStudents/' + uid).get();
+  if (!profileSnap.exists || profileSnap.data().accountStatus !== 'active') {
+    throw new HttpsError('permission-denied', 'Your active commercial student profile is required.');
+  }
+  requireVerifiedCommercialIdentity(request, HttpsError, requireAuth, profileSnap.data().email || email);
+  const entitlementSnap = await db.collection('commercialEntitlements').where('uid', '==', uid).where('status', '==', 'active').get();
+  const entries = await Promise.all(entitlementSnap.docs.map(async doc => {
+    const entitlement = doc.data();
+    const seriesSnap = await db.doc('testSeries/' + String(entitlement.seriesId)).get();
+    if (!seriesSnap.exists) return null;
+    const series = seriesSnap.data();
+    const exams = await Promise.all((Array.isArray(series.tests) ? series.tests : []).map(async item => {
+      const examSnap = await db.doc('exams/' + String(item.examId || '')).get();
+      if (!examSnap.exists) return null;
+      const exam = examSnap.data();
+      const audience = ['commercial', 'both'].includes(exam.accessType);
+      if (!audience || exam.status !== 'published') return null;
+      return {
+        examId: examSnap.id, category: String(item.category || 'Other'), order: Number(item.order || 1),
+        title: String(exam.title || 'Secure examination'), targetClass: String(exam.targetClass || ''),
+        totalQuestions: Number(exam.totalQuestions || exam.questions?.length || 0),
+        durationMinutes: Number(exam.durationMinutes || 0),
+        scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
+        scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null,
+        manuallyClosed: exam.manuallyClosed === true
+      };
+    }));
+    return {
+      id: String(entitlement.seriesId), entitlementId: doc.id,
+      title: String(series.title || entitlement.seriesTitle || 'Test Series'),
+      description: String(series.description || ''), subject: String(series.subject || ''),
+      purchasedAt: entitlement.purchasedAt?.toDate?.()?.toISOString?.() || null,
+      tests: exams.filter(Boolean).sort((a,b) => a.category.localeCompare(b.category) || a.order-b.order)
+    };
+  }));
+  return { series: entries.filter(Boolean) };
+});
+
+exports.adminListCommercialEntitlements = onCall({ region: REGION }, async (request) => {
+  requireAdmin(request);
+  const uidFilter = String(request.data?.uid || '').trim();
+  let query = db.collection('commercialEntitlements');
+  if (uidFilter) query = query.where('uid', '==', uidFilter);
+  const snapshot = await query.limit(200).get();
+  const rows = await Promise.all(snapshot.docs.map(async doc => {
+    const item = doc.data();
+    const [profileSnap, seriesSnap] = await Promise.all([
+      db.doc('commercialStudents/' + String(item.uid || '')).get(),
+      db.doc('testSeries/' + String(item.seriesId || '')).get()
+    ]);
+    return {
+      id: doc.id, uid: String(item.uid || ''), studentName: String(profileSnap.data()?.fullName || 'Unknown student'),
+      email: String(profileSnap.data()?.email || ''), studentClass: String(profileSnap.data()?.class || ''),
+      seriesId: String(item.seriesId || ''), seriesTitle: String(seriesSnap.data()?.title || item.seriesTitle || 'Test Series'),
+      status: String(item.status || 'active'), grantSource: String(item.grantSource || ''),
+      paymentId: String(item.paymentId || ''), amountPaise: Number(item.amountPaise || 0),
+      updatedAt: item.updatedAt?.toDate?.()?.toISOString?.() || null
+    };
+  }));
+  rows.sort((a,b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  return { entitlements: rows };
+});
+
+exports.adminGrantCommercialEntitlement = onCall({ region: REGION }, async (request) => {
+  const adminUid = requireAdmin(request);
+  const uid = String(request.data?.uid || '').trim();
+  const seriesId = String(request.data?.seriesId || '').trim();
+  const reason = normalizeEntitlementReason(request.data?.reason, 'grant');
+  if (!/^[A-Za-z0-9_-]{1,150}$/.test(uid) || !/^[A-Za-z0-9_-]{1,150}$/.test(seriesId)) {
+    throw new HttpsError('invalid-argument', 'Choose a valid commercial student and test series.');
+  }
+  const profileRef = db.doc('commercialStudents/' + uid);
+  const seriesRef = db.doc('testSeries/' + seriesId);
+  const entitlementRef = db.doc('commercialEntitlements/' + commercialEntitlementId(uid, seriesId));
+  const auditRef = db.collection('commercialEntitlementAuditLogs').doc();
+  await db.runTransaction(async tx => {
+    const [profileSnap, seriesSnap, entitlementSnap] = await Promise.all([
+      tx.get(profileRef), tx.get(seriesRef), tx.get(entitlementRef)
+    ]);
+    if (!profileSnap.exists || profileSnap.data().accountStatus !== 'active') throw new HttpsError('failed-precondition', 'The target commercial student profile is not active.');
+    if (!seriesSnap.exists) throw new HttpsError('not-found', 'Test series not found.');
+    const previous = entitlementSnap.exists ? entitlementSnap.data() : null;
+    if (previous?.status === 'active') throw new HttpsError('already-exists', 'This student already has active access to this series.');
+    const now = FieldValue.serverTimestamp();
+    tx.set(entitlementRef, {
+      uid, seriesId, seriesTitle: String(seriesSnap.data().title || 'Test Series'),
+      status: 'active', grantSource: 'admin', grantedBy: adminUid, grantReason: reason,
+      createdAt: previous?.createdAt || now, updatedAt: now, restoredAt: previous ? now : null
+    }, { merge: true });
+    tx.create(auditRef, { entitlementId: entitlementRef.id, uid, seriesId, action: previous ? 'admin_restore_grant' : 'admin_grant',
+      actorUid: adminUid, reason, previousStatus: previous?.status || null, newStatus: 'active', createdAt: now });
+  });
+  return { granted: true, entitlementId: entitlementRef.id };
+});
+
+exports.adminRevokeCommercialEntitlement = onCall({ region: REGION }, async (request) => {
+  const adminUid = requireAdmin(request);
+  const entitlementId = String(request.data?.entitlementId || '').trim();
+  const reason = normalizeEntitlementReason(request.data?.reason, 'revoke');
+  if (!/^[a-f0-9]{64}$/.test(entitlementId)) throw new HttpsError('invalid-argument', 'Choose a valid entitlement.');
+  const entitlementRef = db.doc('commercialEntitlements/' + entitlementId);
+  const auditRef = db.collection('commercialEntitlementAuditLogs').doc();
+  await db.runTransaction(async tx => {
+    const snap = await tx.get(entitlementRef);
+    if (!snap.exists) throw new HttpsError('not-found', 'Entitlement not found.');
+    const item = snap.data();
+    if (item.status !== 'active') throw new HttpsError('failed-precondition', 'Only active entitlements can be revoked.');
+    const now = FieldValue.serverTimestamp();
+    tx.update(entitlementRef, { status: 'revoked', revokedAt: now, revokedBy: adminUid,
+      revocationReason: reason, updatedAt: now });
+    tx.create(auditRef, { entitlementId, uid: item.uid, seriesId: item.seriesId,
+      action: 'admin_revoke', actorUid: adminUid, reason, previousStatus: 'active',
+      newStatus: 'revoked', paymentId: item.paymentId || null, createdAt: now });
+  });
+  return { revoked: true, entitlementId };
+});
+
+exports.adminRestoreCommercialEntitlement = onCall({ region: REGION }, async (request) => {
+  const adminUid = requireAdmin(request);
+  const entitlementId = String(request.data?.entitlementId || '').trim();
+  const reason = normalizeEntitlementReason(request.data?.reason, 'restore');
+  if (!/^[a-f0-9]{64}$/.test(entitlementId)) throw new HttpsError('invalid-argument', 'Choose a valid entitlement.');
+  const entitlementRef = db.doc('commercialEntitlements/' + entitlementId);
+  const auditRef = db.collection('commercialEntitlementAuditLogs').doc();
+  await db.runTransaction(async tx => {
+    const snap = await tx.get(entitlementRef);
+    if (!snap.exists) throw new HttpsError('not-found', 'Entitlement not found.');
+    const item = snap.data();
+    if (item.status !== 'revoked') throw new HttpsError('failed-precondition', 'Only revoked entitlements can be restored.');
+    const now = FieldValue.serverTimestamp();
+    tx.update(entitlementRef, { status: 'active', restoredAt: now, restoredBy: adminUid,
+      restorationReason: reason, updatedAt: now });
+    tx.create(auditRef, { entitlementId, uid: item.uid, seriesId: item.seriesId,
+      action: 'admin_restore', actorUid: adminUid, reason, previousStatus: 'revoked',
+      newStatus: 'active', paymentId: item.paymentId || null, createdAt: now });
+  });
+  return { restored: true, entitlementId };
+});
+
 function razorpayCredentials() {
   const keyId = RAZORPAY_KEY_ID.value();
   const keySecret = RAZORPAY_KEY_SECRET.value();
@@ -1867,6 +2017,37 @@ function paymentAmountMatches(payment, record) {
   return Number(payment.amount) === Number(record.amountPaise)
     && String(payment.currency) === 'INR'
     && String(payment.order_id) === String(record.razorpayOrderId);
+}
+
+function commercialEntitlementId(uid, seriesId) {
+  return crypto.createHash('sha256').update(String(uid) + ':' + String(seriesId)).digest('hex');
+}
+
+// Called only inside a Firestore transaction after trusted payment validation.
+// Reads are completed before the caller performs any transaction writes.
+async function preparePaymentEntitlement(tx, paymentRef, paymentRecord, paymentId, source) {
+  const uid = String(paymentRecord.uid || '');
+  const seriesId = String(paymentRecord.seriesId || '');
+  if (!uid || !seriesId) throw new HttpsError('failed-precondition', 'Payment record is missing its student or series reference.');
+  const entitlementRef = db.doc('commercialEntitlements/' + commercialEntitlementId(uid, seriesId));
+  const seriesRef = db.doc('testSeries/' + seriesId);
+  const [seriesSnap, entitlementSnap] = await Promise.all([tx.get(seriesRef), tx.get(entitlementRef)]);
+  if (!seriesSnap.exists) throw new HttpsError('failed-precondition', 'The purchased test series no longer exists.');
+  const series = seriesSnap.data();
+  const existing = entitlementSnap.exists ? entitlementSnap.data() : null;
+  const samePayment = existing && existing.paymentId === paymentId;
+  const now = FieldValue.serverTimestamp();
+  const entitlement = {
+    uid, seriesId, seriesTitle: String(paymentRecord.seriesTitle || series.title || 'Test Series'),
+    status: samePayment ? String(existing.status || 'active') : 'active',
+    grantSource: 'payment', paymentId,
+    amountPaise: Number(paymentRecord.amountPaise), currency: 'INR',
+    ...(samePayment && existing.purchasedAt ? { purchasedAt: existing.purchasedAt } : { purchasedAt: now }),
+    createdAt: existing?.createdAt || now, updatedAt: now,
+    ...(samePayment && existing.revokedAt ? { revokedAt: existing.revokedAt, revokedBy: existing.revokedBy,
+      revocationReason: existing.revocationReason } : {})
+  };
+  return { entitlementRef, entitlement, existing, samePayment, now, uid, seriesId };
 }
 exports.createRazorpayOrder = onCall({ region: REGION, secrets: [RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET] }, async (request) => {
   const { uid, email } = requireVerifiedCommercialIdentity(request, HttpsError, requireAuth);
@@ -1950,11 +2131,34 @@ exports.verifyRazorpayPayment = onCall({ region: REGION, secrets: [RAZORPAY_KEY_
     if (!latest.exists || latest.data().uid !== uid || latest.data().razorpayOrderId !== orderId) {
       throw new HttpsError('permission-denied', 'Payment order ownership could not be confirmed.');
     }
-    if (latest.data().status === 'paid') return;
+    if (latest.data().status === 'paid') {
+      const prepared = await preparePaymentEntitlement(tx, ref, latest.data(), paymentGatewayId, 'checkout');
+      if (!prepared.samePayment) {
+        tx.set(prepared.entitlementRef, prepared.entitlement, { merge: true });
+        tx.create(db.collection('commercialEntitlementAuditLogs').doc(), {
+          entitlementId: prepared.entitlementRef.id, uid: prepared.uid, seriesId: prepared.seriesId,
+          action: 'payment_grant', actorUid: uid, source: 'checkout',
+          paymentId: paymentGatewayId, previousStatus: prepared.existing?.status || null,
+          newStatus: prepared.entitlement.status, createdAt: prepared.now
+        });
+      }
+      return;
+    }
     if (latest.data().status !== 'created') throw new HttpsError('failed-precondition', 'Payment order is not pending.');
+    const paidRecord = { ...latest.data(), status: 'paid', razorpayPaymentId: paymentGatewayId };
+    const prepared = await preparePaymentEntitlement(tx, ref, paidRecord, paymentGatewayId, 'checkout');
     tx.update(ref, { status: 'paid', razorpayPaymentId: paymentGatewayId,
       verifiedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
       verificationSource: 'checkout' });
+    tx.set(prepared.entitlementRef, prepared.entitlement, { merge: true });
+    if (!prepared.samePayment) {
+      tx.create(db.collection('commercialEntitlementAuditLogs').doc(), {
+        entitlementId: prepared.entitlementRef.id, uid: prepared.uid, seriesId: prepared.seriesId,
+        action: 'payment_grant', actorUid: uid, source: 'checkout',
+        paymentId: paymentGatewayId, previousStatus: prepared.existing?.status || null,
+        newStatus: prepared.entitlement.status, createdAt: prepared.now
+      });
+    }
   });
   return { verified: true, status: 'paid', paymentId };
 });
@@ -1988,16 +2192,34 @@ exports.razorpayWebhook = onRequest({ region: REGION, secrets: [RAZORPAY_KEY_ID,
         paymentRef = paymentQuery.docs[0].ref;
         paymentRecord = paymentQuery.docs[0].data();
       }
+      let preparedEntitlement = null;
+      const validCapture = eventType === 'payment.captured' && paymentEntity
+        && Number(paymentEntity.amount) === Number(paymentRecord?.amountPaise)
+        && paymentEntity.currency === 'INR'
+        && paymentEntity.status === 'captured'
+        && String(paymentEntity.order_id || '') === String(paymentRecord?.razorpayOrderId || '')
+        && String(paymentEntity.id || '').length > 0;
+      if (paymentRef && paymentRecord && validCapture) {
+        const paidRecord = { ...paymentRecord, status: 'paid', razorpayPaymentId: String(paymentEntity.id) };
+        preparedEntitlement = await preparePaymentEntitlement(tx, paymentRef, paidRecord, String(paymentEntity.id), 'webhook');
+      }
       tx.create(eventRef, { eventId, eventType, receivedAt: FieldValue.serverTimestamp(),
         processed: Boolean(paymentRef), paymentId: paymentRef?.id || null });
       if (!paymentRef || !paymentRecord) return;
-      if (eventType === 'payment.captured' && paymentEntity
-        && Number(paymentEntity.amount) === Number(paymentRecord.amountPaise)
-        && paymentEntity.currency === 'INR'
-        && paymentEntity.status === 'captured') {
-        tx.update(paymentRef, { status: 'paid', razorpayPaymentId: String(paymentEntity.id || ''),
+      if (validCapture) {
+        tx.update(paymentRef, { status: 'paid', razorpayPaymentId: String(paymentEntity.id),
           verifiedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
           verificationSource: 'webhook' });
+        tx.set(preparedEntitlement.entitlementRef, preparedEntitlement.entitlement, { merge: true });
+        if (!preparedEntitlement.samePayment) {
+          tx.create(db.collection('commercialEntitlementAuditLogs').doc(), {
+            entitlementId: preparedEntitlement.entitlementRef.id, uid: preparedEntitlement.uid,
+            seriesId: preparedEntitlement.seriesId, action: 'payment_grant',
+            actorUid: 'razorpay-webhook', source: 'webhook', paymentId: String(paymentEntity.id),
+            previousStatus: preparedEntitlement.existing?.status || null,
+            newStatus: preparedEntitlement.entitlement.status, createdAt: preparedEntitlement.now
+          });
+        }
       } else if (eventType === 'payment.failed' && paymentRecord.status === 'created') {
         tx.update(paymentRef, { status: 'failed', updatedAt: FieldValue.serverTimestamp(),
           failureCode: String(paymentEntity?.error_code || '').slice(0, 80) });
