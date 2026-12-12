@@ -1857,7 +1857,7 @@ exports.getCommercialStudentProfile = onCall({ region: REGION }, async (request)
 function razorpayCredentials() {
   const keyId = RAZORPAY_KEY_ID.value();
   const keySecret = RAZORPAY_KEY_SECRET.value();
-  if (!keyId || !keySecret) throw new HttpsError('failed-precondition', 'Razorpay test credentials are not configured for this environment.');
+  if (!keyId || !keySecret || !keyId.startsWith('rzp_test_')) throw new HttpsError('failed-precondition', 'Razorpay Test Mode credentials are not configured for this environment. Live keys are rejected.');
   return { keyId, keySecret };
 }
 function razorpayAuthHeader(keyId, keySecret) {
@@ -1959,12 +1959,13 @@ exports.verifyRazorpayPayment = onCall({ region: REGION, secrets: [RAZORPAY_KEY_
   return { verified: true, status: 'paid', paymentId };
 });
 
-exports.razorpayWebhook = onRequest({ region: REGION, secrets: [RAZORPAY_WEBHOOK_SECRET] }, async (req, res) => {
+exports.razorpayWebhook = onRequest({ region: REGION, secrets: [RAZORPAY_KEY_ID, RAZORPAY_WEBHOOK_SECRET] }, async (req, res) => {
   if (req.method !== 'POST') return res.status(405).send('Method not allowed');
   const signature = String(req.get('X-Razorpay-Signature') || '');
   const eventId = String(req.get('x-razorpay-event-id') || '');
   const secret = RAZORPAY_WEBHOOK_SECRET.value();
-  if (!secret || !signature || !eventId || eventId.length > 200 || !Buffer.isBuffer(req.rawBody)
+  const keyId = RAZORPAY_KEY_ID.value();
+  if (!keyId || !keyId.startsWith('rzp_test_') || !secret || !signature || !eventId || eventId.length > 200 || !Buffer.isBuffer(req.rawBody)
     || !verifyWebhookSignature(req.rawBody, signature, secret)) {
     return res.status(400).send('Invalid webhook signature or headers');
   }
