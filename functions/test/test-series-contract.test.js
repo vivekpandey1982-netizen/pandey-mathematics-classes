@@ -173,7 +173,7 @@ test('Commercial identity guard requires verified email and matches the stored p
 test('Commercial profile retrieval applies verified identity and stored-email matching before returning profile data', () => {
   const source = read('functions/index.js');
   const callable = source.slice(source.indexOf('exports.getCommercialStudentProfile'), source.length);
-  assert.match(callable, /const \\{ uid, email \\} = requireVerifiedCommercialIdentity\\(request, HttpsError, requireAuth\\)/);
+  assert.match(callable, /const \{ uid, email \} = requireVerifiedCommercialIdentity\(request, HttpsError, requireAuth\)/);
   assert.match(callable, /requireVerifiedCommercialIdentity\(request, HttpsError, requireAuth, profile\.email\)/);
   assert.match(callable, /accountStatus !== 'active'/);
 });
