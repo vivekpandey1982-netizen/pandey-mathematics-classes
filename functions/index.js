@@ -2,6 +2,7 @@ const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { initializeApp } = require('firebase-admin/app');
 const { getFirestore, Timestamp, FieldValue } = require('firebase-admin/firestore');
 const { prepareV2ExamQuestions, assertV2PublishCompatibility } = require('./cbt-exam-publisher');
+const { requireVerifiedCommercialIdentity } = require('./commercial-identity');
 const {
   QuestionValidationError,
   normalizeTypedResponses,
@@ -1765,22 +1766,6 @@ exports.getMyTestSeries = onCall({ region: REGION }, async (request) => {
 
 // Commercial student identity is deliberately separate from PMC enrolment.
 // This profile does not grant access to exams; paid entitlements are a later phase.
-function requireVerifiedCommercialIdentity(request, expectedEmail = null) {
-  const uid = requireAuth(request);
-  const token = request.auth.token || {};
-  if (token.email_verified !== true) {
-    throw new HttpsError('failed-precondition', 'Verify your email address before accessing your commercial profile.');
-  }
-  const email = String(token.email || '').trim().toLowerCase();
-  if (!email) {
-    throw new HttpsError('failed-precondition', 'A verified email address is required.');
-  }
-  if (expectedEmail !== null && String(expectedEmail || '').trim().toLowerCase() !== email) {
-    throw new HttpsError('failed-precondition', 'The authenticated email does not match this commercial profile.');
-  }
-  return { uid, email };
-}
-
 function normalizeCommercialStudentProfile(data) {
   const fullName = String(data?.fullName || '').trim().replace(/\s+/g, ' ');
   const studentClass = String(data?.class || '').trim();
@@ -1794,7 +1779,7 @@ function normalizeCommercialStudentProfile(data) {
 }
 
 exports.completeCommercialStudentRegistration = onCall({ region: REGION }, async (request) => {
-  const { uid, email } = requireVerifiedCommercialIdentity(request);
+  const { uid, email } = requireVerifiedCommercialIdentity(request, HttpsError, requireAuth);
   const profile = normalizeCommercialStudentProfile(request.data || {});
   const profileRef = db.doc('commercialStudents/' + uid);
   const now = FieldValue.serverTimestamp();
@@ -1807,7 +1792,7 @@ exports.completeCommercialStudentRegistration = onCall({ region: REGION }, async
       if (existing.accountStatus === 'suspended') {
         throw new HttpsError('permission-denied', 'This commercial account is suspended. Please contact PMC.');
       }
-      requireVerifiedCommercialIdentity(request, existing.email);
+      requireVerifiedCommercialIdentity(request, HttpsError, requireAuth, existing.email);
       result = {
         uid,
         fullName: String(existing.fullName || profile.fullName),
@@ -1843,7 +1828,7 @@ exports.getCommercialStudentProfile = onCall({ region: REGION }, async (request)
   if (profile.accountStatus !== 'active') {
     throw new HttpsError('permission-denied', 'This commercial account is not active. Please contact PMC.');
   }
-  requireVerifiedCommercialIdentity(request, profile.email);
+  requireVerifiedCommercialIdentity(request, HttpsError, requireAuth, profile.email);
   return {
     profile: {
       uid,
