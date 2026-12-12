@@ -122,7 +122,7 @@ test('Commercial student profiles are separate from PMC enrolment and require ve
   const source = read('functions/index.js');
   const registration = source.slice(source.indexOf('exports.completeCommercialStudentRegistration'), source.indexOf('exports.getCommercialStudentProfile'));
   const profile = source.slice(source.indexOf('exports.getCommercialStudentProfile'));
-  assert.match(registration, /token\.email_verified !== true/);
+  assert.match(registration, /requireVerifiedCommercialIdentity\(request\)/);
   assert.match(registration, /commercialStudents\//);
   assert.match(registration, /accountStatus === 'suspended'/);
   assert.doesNotMatch(registration, /students\//);
@@ -173,7 +173,7 @@ test('Commercial identity guard requires verified email and matches the stored p
 test('Commercial profile retrieval applies verified identity and stored-email matching before returning profile data', () => {
   const source = read('functions/index.js');
   const callable = source.slice(source.indexOf('exports.getCommercialStudentProfile'), source.length);
-  assert.match(callable, /requireVerifiedCommercialIdentity\(request, HttpsError, requireAuth\)/);
+  assert.match(callable, /const \{ uid, email \} = requireVerifiedCommercialIdentity\(request\)/);
   assert.match(callable, /requireVerifiedCommercialIdentity\(request, HttpsError, requireAuth, profile\.email\)/);
   assert.match(callable, /accountStatus !== 'active'/);
 });
