@@ -46,6 +46,8 @@ jobs:
         run: npm install --no-save --package-lock=false @firebase/rules-unit-testing@4.0.1 firebase@12.6.0 firebase-tools@15.35.0
 
       - name: Run Firestore Rules Unit Tests in the Emulator
+        env:
+          RUN_FIRESTORE_RULES_TESTS: "1"
         run: ./functions/node_modules/.bin/firebase emulators:exec --only firestore --project demo-pmc-commercial-rules --config firebase.staging.deploy.json "node functions/test/commercial-student-firestore-rules.test.js"
 
       - name: Authenticate to PMC staging
