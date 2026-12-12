@@ -2,6 +2,7 @@ const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { initializeApp } = require('firebase-admin/app');
 const { getFirestore, Timestamp, FieldValue } = require('firebase-admin/firestore');
 const { prepareV2ExamQuestions, assertV2PublishCompatibility } = require('./cbt-exam-publisher');
+const { requireVerifiedCommercialIdentity } = require('./commercial-identity');
 const {
   QuestionValidationError,
   normalizeTypedResponses,
@@ -1760,4 +1761,81 @@ exports.getMyTestSeries = onCall({ region: REGION }, async (request) => {
     };
   }).filter(item => item.tests.length > 0);
   return { series };
+});
+
+
+// Commercial student identity is deliberately separate from PMC enrolment.
+// This profile does not grant access to exams; paid entitlements are a later phase.
+function normalizeCommercialStudentProfile(data) {
+  const fullName = String(data?.fullName || '').trim().replace(/\s+/g, ' ');
+  const studentClass = String(data?.class || '').trim();
+  if (fullName.length < 2 || fullName.length > 100) {
+    throw new HttpsError('invalid-argument', 'Enter a name between 2 and 100 characters.');
+  }
+  if (!/^(6|7|8|9|10|11|12)$/.test(studentClass)) {
+    throw new HttpsError('invalid-argument', 'Choose a class from 6 to 12.');
+  }
+  return { fullName, class: studentClass };
+}
+
+exports.completeCommercialStudentRegistration = onCall({ region: REGION }, async (request) => {
+  const { uid, email } = requireVerifiedCommercialIdentity(request, HttpsError, requireAuth);
+  const profile = normalizeCommercialStudentProfile(request.data || {});
+  const profileRef = db.doc('commercialStudents/' + uid);
+  const now = FieldValue.serverTimestamp();
+  let result;
+  let created = false;
+  await db.runTransaction(async tx => {
+    const existingSnap = await tx.get(profileRef);
+    if (existingSnap.exists) {
+      const existing = existingSnap.data();
+      if (existing.accountStatus === 'suspended') {
+        throw new HttpsError('permission-denied', 'This commercial account is suspended. Please contact PMC.');
+      }
+      requireVerifiedCommercialIdentity(request, HttpsError, requireAuth, existing.email);
+      result = {
+        uid,
+        fullName: String(existing.fullName || profile.fullName),
+        email,
+        class: String(existing.class || profile.class),
+        accountStatus: 'active'
+      };
+      return;
+    }
+    const record = {
+      uid,
+      fullName: profile.fullName,
+      email,
+      class: profile.class,
+      accountStatus: 'active',
+      emailVerified: true,
+      profileVersion: 1,
+      createdAt: now,
+      updatedAt: now
+    };
+    tx.create(profileRef, record);
+    created = true;
+    result = { uid, fullName: profile.fullName, email, class: profile.class, accountStatus: 'active' };
+  });
+  return { profile: result, created };
+});
+
+exports.getCommercialStudentProfile = onCall({ region: REGION }, async (request) => {
+  const { uid, email } = requireVerifiedCommercialIdentity(request, HttpsError, requireAuth);
+  const snapshot = await db.doc('commercialStudents/' + uid).get();
+  if (!snapshot.exists) throw new HttpsError('not-found', 'Commercial profile not found. Complete commercial registration first.');
+  const profile = snapshot.data();
+  if (profile.accountStatus !== 'active') {
+    throw new HttpsError('permission-denied', 'This commercial account is not active. Please contact PMC.');
+  }
+  requireVerifiedCommercialIdentity(request, HttpsError, requireAuth, profile.email);
+  return {
+    profile: {
+      uid,
+      fullName: String(profile.fullName || ''),
+      email: String(profile.email || ''),
+      class: String(profile.class || ''),
+      accountStatus: 'active'
+    }
+  };
 });

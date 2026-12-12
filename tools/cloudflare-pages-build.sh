@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# PR9 preview must use the isolated PMC staging Firebase project.
+# PR10 preview must use the isolated PMC staging Firebase project.
 set -euo pipefail
 
 BRANCH="${CF_PAGES_BRANCH:-}"
-EXPECTED_BRANCH="feature/performance-report-history-admin-v1"
+EXPECTED_BRANCH="feature/commercial-student-accounts-v1"
 
 if [[ "$BRANCH" != "$EXPECTED_BRANCH" ]]; then
-  echo "BUILD ERROR: refusing to build branch '${BRANCH:-unknown}' with this PR9 preview script."
+  echo "BUILD ERROR: refusing to build branch '${BRANCH:-unknown}' with this PR10 preview script."
   exit 1
 fi
 

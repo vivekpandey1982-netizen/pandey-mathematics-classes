@@ -38,6 +38,14 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+
+    // Commercial purchaser profiles are separate from PMC enrolment records.
+    // Clients may read only their own profile; trusted Cloud Functions own writes.
+    match /commercialStudents/{studentId} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == studentId);
+      allow create, update, delete: if false;
+    }
+
     match /resources/{resourceId} {
       allow read: if isAdmin() || (isApprovedStudent()
         && (resource.data.targetClass == "all" || resource.data.targetClass == studentClass()));
