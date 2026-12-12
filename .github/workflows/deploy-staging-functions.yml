@@ -3,7 +3,7 @@ name: PMC Deploy Cloud Functions to Staging
 on:
   push:
     branches:
-      - feature/mathematical-performance-profile-v1
+      - feature/commercial-student-accounts-v1
     paths:
       - "tools/deploy-staging-functions.trigger"
 
@@ -15,10 +15,10 @@ jobs:
     name: Test and deploy Functions to PMC staging only
     runs-on: ubuntu-latest
     steps:
-      - name: Check out PR #8 branch
+      - name: Check out PR #10 branch
         uses: actions/checkout@v4
         with:
-          ref: feature/mathematical-performance-profile-v1
+          ref: feature/commercial-student-accounts-v1
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
