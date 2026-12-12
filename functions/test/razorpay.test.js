@@ -55,3 +55,15 @@ test('Payment endpoints are server-authoritative, verified and do not grant enti
   assert.match(webhook, /payment\.captured/);
   assert.doesNotMatch(verify + webhook, /entitlements|grantAccess|accessGranted/);
 });
+
+test('Test Series pricing is persisted by the admin and exposed as catalogue metadata', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const source = fs.readFileSync(path.join(__dirname, '../index.js'), 'utf8');
+  const save = source.slice(source.indexOf('exports.adminSaveTestSeries'), source.indexOf('exports.getPublicTestSeries'));
+  const catalogue = source.slice(source.indexOf('exports.getPublicTestSeries'), source.indexOf('exports.getMyTestSeries'));
+  assert.match(save, /Number\(data\.pricePaise \?\? 0\)/);
+  assert.match(save, /pricePaise < 100/);
+  assert.match(save, /tests, pricePaise/);
+  assert.match(catalogue, /pricePaise: Number\.isSafeInteger\(record\.pricePaise\)/);
+});
