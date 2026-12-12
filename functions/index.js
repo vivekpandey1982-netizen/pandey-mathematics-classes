@@ -620,11 +620,11 @@ exports.getActiveExamSession = onCall({ region: REGION }, async (request) => {
   const { uid, profile: student } = candidate;
   const participationSnap = await db.collection('examParticipation').where('studentUid', '==', uid).get();
   const activeIds = [...new Set(participationSnap.docs.map(d => d.data().activeSessionId).filter(Boolean).map(String))];
-  if (!activeIds.length) return { active: false };
+  if (!activeIds.length) return { active: false, candidateType: candidate.candidateType };
   const sessionSnaps = await Promise.all(activeIds.map(id => db.doc(`examSessions/${id}`).get()));
   const candidates = sessionSnaps.filter(s => s.exists && s.data().studentUid === uid && s.data().status === 'in_progress')
     .sort((a, b) => b.data().startedAt.toMillis() - a.data().startedAt.toMillis());
-  if (!candidates.length) return { active: false };
+  if (!candidates.length) return { active: false, candidateType: candidate.candidateType };
   if (candidates.length > 1) throw new HttpsError('failed-precondition', 'More than one active Secure CBT session was found. Contact the institute before continuing.');
   const sessionSnap = candidates[0];
   const session = sessionSnap.data();
@@ -723,7 +723,8 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
         || !['commercial', 'both'].includes(exam.accessType)) {
         throw new HttpsError('permission-denied', 'This commercial examination is not currently available.');
       }
-      await authorizeCommercialExamInTransaction(tx, uid, examId, exam, studentRecord);
+      // Entitlement is checked after active-session lookup so a revoked purchaser
+      // can finish an examination that was already started.
     }
     if (!keySnap.exists) throw new HttpsError('internal', 'The exam answer key is missing. Contact the institute.');
 
@@ -763,6 +764,9 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
       };
     }
 
+    if (candidate.candidateType === 'commercial') {
+      await authorizeCommercialExamInTransaction(tx, uid, examId, exam, studentRecord);
+    }
     const participation = participationSnap.exists ? participationSnap.data() : { attemptCount: 0, activeSessionId: null };
     if (exam.manuallyClosed === true) throw new HttpsError('failed-precondition', 'This examination has been closed by the institute.');
     if (exam.scheduledStart && now.toMillis() < exam.scheduledStart.toMillis()) throw new HttpsError('failed-precondition', 'This exam has not started yet.');
