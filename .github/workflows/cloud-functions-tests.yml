@@ -15,6 +15,7 @@ on:
       - "config/**"
       - "src/**"
       - "firestore.rules"
+      - "firestore.indexes.json"
       - "firebase.staging.deploy.json"
       - ".github/workflows/cloud-functions-tests.yml"
   push:
