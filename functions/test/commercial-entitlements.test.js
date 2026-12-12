@@ -22,10 +22,16 @@ test('Trusted checkout verification and captured webhook share transactional ent
   assert.match(webhook, /verifyWebhookSignature/);
   assert.match(webhook, /paymentEntity\.status === 'captured'/);
   assert.match(webhook, /preparePaymentEntitlement/);
-  assert.match(source, /if \(samePayment\)/);
+  assert.match(source, /existing\.paymentId === paymentId/);
 });
 
-test('Checkout is blocked when the student already owns the series', () => {\n  const create = source.slice(source.indexOf('exports.createRazorpayOrder'), source.indexOf('exports.verifyRazorpayPayment'));\n  assert.match(create, /existingEntitlement\.exists && existingEntitlement\.data\(\)\.status === 'active'/);\n  assert.match(create, /already have lifetime access/);\n});\n\ntest('Commercial student listing returns only active entitlements for the authenticated owner', () => {
+test('Checkout is blocked when the student already owns the series', () => {
+  const create = source.slice(source.indexOf('exports.createRazorpayOrder'), source.indexOf('exports.verifyRazorpayPayment'));
+  assert.match(create, /existingEntitlement\.exists && existingEntitlement\.data\(\)\.status === 'active'/);
+  assert.match(create, /already have lifetime access/);
+});
+
+test('Commercial student listing returns only active entitlements for the authenticated owner', () => {
   const callable = source.slice(source.indexOf('exports.getMyCommercialTestSeries'), source.indexOf('exports.adminListCommercialEntitlements'));
   assert.match(callable, /requireVerifiedCommercialIdentity/);
   assert.match(callable, /commercialStudents\//);
