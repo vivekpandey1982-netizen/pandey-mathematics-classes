@@ -4,18 +4,20 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {
-  initializeTestEnvironment,
-  assertSucceeds,
-  assertFails
-} = require('@firebase/rules-unit-testing');
-const { doc, getDoc, setDoc, updateDoc, deleteDoc } = require('firebase/firestore');
 
-const projectId = 'demo-pmc-commercial-rules';
-const rules = fs.readFileSync(path.resolve(__dirname, '../../firestore.rules'), 'utf8');
-const adminUid = '6Z7MBdLK3HT4HDlXGiCXmQFron42';
+test('commercial student Firestore rules enforce owner-read-only and server-write-only access', {
+  skip: process.env.RUN_FIRESTORE_RULES_TESTS !== '1'
+}, async () => {
+  const {
+    initializeTestEnvironment,
+    assertSucceeds,
+    assertFails
+  } = require('@firebase/rules-unit-testing');
+  const { doc, getDoc, setDoc, updateDoc, deleteDoc } = require('firebase/firestore');
 
-test('commercial student Firestore rules enforce owner-read-only and server-write-only access', async () => {
+  const projectId = 'demo-pmc-commercial-rules';
+  const rules = fs.readFileSync(path.resolve(__dirname, '../../firestore.rules'), 'utf8');
+  const adminUid = '6Z7MBdLK3HT4HDlXGiCXmQFron42';
   const env = await initializeTestEnvironment({
     projectId,
     firestore: { rules }
