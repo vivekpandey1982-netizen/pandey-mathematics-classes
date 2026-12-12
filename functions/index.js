@@ -1,7 +1,7 @@
 const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
 const { defineSecret } = require('firebase-functions/params');
 const crypto = require('node:crypto');
-const { verifyCheckoutSignature, verifyWebhookSignature, safeEqualHex, razorpayRequest } = require('./razorpay');
+const { verifyCheckoutSignature, verifyWebhookSignature, razorpayRequest } = require('./razorpay');
 const { initializeApp } = require('firebase-admin/app');
 const { getFirestore, Timestamp, FieldValue } = require('firebase-admin/firestore');
 const { prepareV2ExamQuestions, assertV2PublishCompatibility } = require('./cbt-exam-publisher');
@@ -1864,7 +1864,8 @@ function razorpayAuthHeader(keyId, keySecret) {
   return 'Basic ' + Buffer.from(keyId + ':' + keySecret).toString('base64');
 }
 function paymentAmountMatches(payment, record) {
-  return Number(payment.amount) === Number(record.amountPaise)
+  return String(payment.id) === String(payment.id || '')
+    && Number(payment.amount) === Number(record.amountPaise)
     && String(payment.currency) === 'INR'
     && String(payment.order_id) === String(record.razorpayOrderId);
 }
@@ -1942,7 +1943,7 @@ exports.verifyRazorpayPayment = onCall({ region: REGION, secrets: [RAZORPAY_KEY_
   const gatewayPayment = await razorpayRequest('https://api.razorpay.com/v1/payments/' + encodeURIComponent(paymentGatewayId), {
     method: 'GET', headers: { Authorization: razorpayAuthHeader(keyId, keySecret) }
   });
-  if (!paymentAmountMatches(gatewayPayment, record) || gatewayPayment.status !== 'captured') {
+  if (String(gatewayPayment.id) !== paymentGatewayId || !paymentAmountMatches(gatewayPayment, record) || gatewayPayment.status !== 'captured') {
     throw new HttpsError('failed-precondition', 'The payment has not been captured for the expected amount.');
   }
   await db.runTransaction(async tx => {
@@ -1964,7 +1965,7 @@ exports.razorpayWebhook = onRequest({ region: REGION, secrets: [RAZORPAY_WEBHOOK
   const signature = String(req.get('X-Razorpay-Signature') || '');
   const eventId = String(req.get('x-razorpay-event-id') || '');
   const secret = RAZORPAY_WEBHOOK_SECRET.value();
-  if (!secret || !signature || !eventId || !Buffer.isBuffer(req.rawBody)
+  if (!secret || !signature || !eventId || eventId.length > 200 || !Buffer.isBuffer(req.rawBody)
     || !verifyWebhookSignature(req.rawBody, signature, secret)) {
     return res.status(400).send('Invalid webhook signature or headers');
   }
