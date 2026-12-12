@@ -43,7 +43,7 @@ jobs:
 
       - name: Install pinned Firestore rules test dependencies
         working-directory: functions
-        run: npm install --no-save --package-lock=false @firebase/rules-unit-testing@4.0.1 firebase@12.6.0 firebase-tools@15.35.0
+        run: npm install --no-save --package-lock=false @firebase/rules-unit-testing@4.0.1 firebase@11.10.0 firebase-tools@15.35.0
 
       - name: Run Firestore Rules Unit Tests in the Emulator
         env:
