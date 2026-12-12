@@ -1,0 +1,57 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const {
+  safeEqualHex,
+  verifyCheckoutSignature,
+  verifyWebhookSignature
+} = require('../razorpay');
+
+test('Razorpay checkout signature accepts the exact HMAC-SHA256 order/payment pair', () => {
+  const secret = 'test_key_secret';
+  const orderId = 'order_123';
+  const paymentId = 'pay_456';
+  const signature = crypto.createHmac('sha256', secret).update(orderId + '|' + paymentId).digest('hex');
+  assert.equal(verifyCheckoutSignature(orderId, paymentId, signature, secret), true);
+  assert.equal(verifyCheckoutSignature(orderId, 'pay_other', signature, secret), false);
+  assert.equal(verifyCheckoutSignature(orderId, paymentId, signature, 'wrong_secret'), false);
+});
+
+test('Razorpay checkout signature rejects malformed, empty and wrong-length signatures', () => {
+  assert.equal(verifyCheckoutSignature('', 'pay_1', 'abcd', 'secret'), false);
+  assert.equal(verifyCheckoutSignature('order_1', 'pay_1', 'not-hex', 'secret'), false);
+  assert.equal(safeEqualHex('aa', 'aaaa'), false);
+  assert.equal(safeEqualHex('ab', 'zz'), false);
+  assert.equal(safeEqualHex('', ''), false);
+});
+
+test('Razorpay webhook signature validates the exact raw request bytes', () => {
+  const raw = Buffer.from('{"event":"payment.captured","payload":{}}');
+  const secret = 'test_webhook_secret';
+  const signature = crypto.createHmac('sha256', secret).update(raw).digest('hex');
+  assert.equal(verifyWebhookSignature(raw, signature, secret), true);
+  assert.equal(verifyWebhookSignature(Buffer.from(raw.toString() + ' '), signature, secret), false);
+  assert.equal(verifyWebhookSignature(raw, signature, 'wrong'), false);
+  assert.equal(verifyWebhookSignature('not-a-buffer', signature, secret), false);
+});
+
+test('Payment endpoints are server-authoritative, verified and do not grant entitlements', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const source = fs.readFileSync(path.join(__dirname, '../index.js'), 'utf8');
+  const create = source.slice(source.indexOf('exports.createRazorpayOrder'), source.indexOf('exports.verifyRazorpayPayment'));
+  const verify = source.slice(source.indexOf('exports.verifyRazorpayPayment'), source.indexOf('exports.razorpayWebhook'));
+  const webhook = source.slice(source.indexOf('exports.razorpayWebhook'));
+  assert.match(create, /requireVerifiedCommercialIdentity/);
+  assert.match(create, /commercialStudents\//);
+  assert.match(create, /series\.pricePaise/);
+  assert.doesNotMatch(create, /request\.data\?\.amount/);
+  assert.match(verify, /verifyCheckoutSignature/);
+  assert.match(verify, /gatewayPayment\.status !== 'captured'/);
+  assert.match(verify, /paymentAmountMatches/);
+  assert.match(webhook, /verifyWebhookSignature/);
+  assert.match(webhook, /razorpayWebhookEvents/);
+  assert.match(webhook, /payment\.captured/);
+  assert.doesNotMatch(verify + webhook, /entitlements|grantAccess|accessGranted/);
+});
