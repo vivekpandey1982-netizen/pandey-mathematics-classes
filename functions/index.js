@@ -1942,6 +1942,8 @@ exports.getMyCommercialTestSeries = onCall({ region: REGION }, async (request) =
         title: String(exam.title || 'Secure examination'), targetClass: String(exam.targetClass || ''),
         totalQuestions: Number(exam.totalQuestions || exam.questions?.length || 0),
         durationMinutes: Number(exam.durationMinutes || 0),
+        instructions: String(exam.instructions || ''),
+        markingScheme: exam.markingScheme || { correct: 4, incorrect: -1, unattempted: 0 },
         scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
         scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null,
         manuallyClosed: exam.manuallyClosed === true
