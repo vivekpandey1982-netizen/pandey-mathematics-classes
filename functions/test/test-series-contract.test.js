@@ -122,7 +122,7 @@ test('Commercial student profiles are separate from PMC enrolment and require ve
   const source = read('functions/index.js');
   const registration = source.slice(source.indexOf('exports.completeCommercialStudentRegistration'), source.indexOf('exports.getCommercialStudentProfile'));
   const profile = source.slice(source.indexOf('exports.getCommercialStudentProfile'));
-  assert.match(registration, /requireVerifiedCommercialIdentity\(request\)/);
+  assert.match(registration, /requireVerifiedCommercialIdentity\(request, HttpsError, requireAuth\)/);
   assert.match(registration, /commercialStudents\//);
   assert.match(registration, /accountStatus === 'suspended'/);
   assert.doesNotMatch(registration, /students\//);
