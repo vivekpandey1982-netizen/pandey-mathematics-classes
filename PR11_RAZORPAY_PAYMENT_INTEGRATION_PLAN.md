@@ -1,7 +1,7 @@
 # PR11 — Razorpay Payment Integration V1
 
 ## Status
-Implementation plan for PR11. Test mode only. This document does not configure credentials, deploy Functions, or enable live payments.
+PR11 implementation has been committed on the feature branch. Test mode only. Automated CI, staging secrets, function deployment and runtime checkout validation are still pending. This document does not configure credentials or enable live payments.
 
 ## Branching and dependency
 - PR11 branch: `feature/razorpay-payment-integration-v1`
