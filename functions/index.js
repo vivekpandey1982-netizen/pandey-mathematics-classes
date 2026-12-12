@@ -1864,8 +1864,7 @@ function razorpayAuthHeader(keyId, keySecret) {
   return 'Basic ' + Buffer.from(keyId + ':' + keySecret).toString('base64');
 }
 function paymentAmountMatches(payment, record) {
-  return String(payment.id) === String(payment.id || '')
-    && Number(payment.amount) === Number(record.amountPaise)
+  return Number(payment.amount) === Number(record.amountPaise)
     && String(payment.currency) === 'INR'
     && String(payment.order_id) === String(record.razorpayOrderId);
 }
