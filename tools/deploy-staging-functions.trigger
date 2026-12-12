@@ -1,3 +1,4 @@
-Explicitly approved staging Cloud Functions deployment for PMC project pmc-staging-2014.
+Approved staging-only Cloud Functions deployment for PR10.
 
-Retry staging deployment with automatic artifact cleanup policy.
+Target project: pmc-staging-2014
+Scope: Cloud Functions only; no Hosting, Firestore rules, indexes, or production resources.
