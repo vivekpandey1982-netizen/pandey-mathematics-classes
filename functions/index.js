@@ -43,6 +43,37 @@ async function requireApprovedStudent(uid) {
   return snap.data();
 }
 
+async function resolveExamCandidate(request) {
+  const uid = requireAuth(request);
+  const pmcSnap = await db.doc('students/' + uid).get();
+  if (pmcSnap.exists && pmcSnap.data().status === 'approved' && isStudentLifecycleActive(pmcSnap.data())) {
+    return { uid, candidateType: 'pmc', profile: pmcSnap.data() };
+  }
+  const { email } = requireVerifiedCommercialIdentity(request, HttpsError, requireAuth);
+  const commercialSnap = await db.doc('commercialStudents/' + uid).get();
+  if (!commercialSnap.exists || commercialSnap.data().accountStatus !== 'active') {
+    throw new HttpsError('permission-denied', 'An active PMC or verified commercial student account is required.');
+  }
+  requireVerifiedCommercialIdentity(request, HttpsError, requireAuth, commercialSnap.data().email || email);
+  return { uid, candidateType: 'commercial', profile: commercialSnap.data() };
+}
+
+async function authorizeCommercialExamInTransaction(tx, uid, examId, exam, profile) {
+  if (String(profile.class || '') !== String(exam.targetClass || '')) {
+    throw new HttpsError('permission-denied', 'This examination is not available for your commercial student class.');
+  }
+  const entitlementQuery = db.collection('commercialEntitlements')
+    .where('uid', '==', uid).where('status', '==', 'active');
+  const entitlementSnap = await tx.get(entitlementQuery);
+  const seriesIds = [...new Set(entitlementSnap.docs.map(doc => String(doc.data().seriesId || '')).filter(Boolean))];
+  if (!seriesIds.length) throw new HttpsError('permission-denied', 'You do not have an active entitlement for this examination.');
+  const seriesSnaps = await Promise.all(seriesIds.map(seriesId => tx.get(db.doc('testSeries/' + seriesId))));
+  const entitled = seriesSnaps.some(snapshot => snapshot.exists
+    && Array.isArray(snapshot.data().tests)
+    && snapshot.data().tests.some(item => String(item.examId || '') === String(examId)));
+  if (!entitled) throw new HttpsError('permission-denied', 'This examination is not included in your active purchased test series.');
+}
+
 function asDate(value, fieldName) {
   if (value == null || value === '') return null;
   const d = new Date(value);
@@ -585,8 +616,8 @@ exports.adminSetStudentLifecycle = onCall({ region: REGION }, async (request) =>
 
 // Student resume endpoint: finds the student's existing active session without creating a new attempt.
 exports.getActiveExamSession = onCall({ region: REGION }, async (request) => {
-  const uid = requireAuth(request);
-  const student = await requireApprovedStudent(uid);
+  const candidate = await resolveExamCandidate(request);
+  const { uid, profile: student } = candidate;
   const participationSnap = await db.collection('examParticipation').where('studentUid', '==', uid).get();
   const activeIds = [...new Set(participationSnap.docs.map(d => d.data().activeSessionId).filter(Boolean).map(String))];
   if (!activeIds.length) return { active: false };
@@ -600,11 +631,14 @@ exports.getActiveExamSession = onCall({ region: REGION }, async (request) => {
   const examSnap = await db.doc(`exams/${session.examId}`).get();
   if (!examSnap.exists) throw new HttpsError('not-found', 'The examination for your active session is unavailable. Contact the institute.');
   const exam = examSnap.data();
-  if (String(student.class) !== String(session.studentClass)) throw new HttpsError('permission-denied', 'This session does not belong to your approved class.');
+  if (String(student.class) !== String(session.studentClass)) throw new HttpsError('permission-denied', 'This session does not belong to your account class.');
+  if (session.candidateType && session.candidateType !== candidate.candidateType) throw new HttpsError('permission-denied', 'This examination session belongs to a different account type.');
   const questions = (session.questionOrder || []).map(i => exam.questions[i]);
   if (!questions.length || questions.some(q => !q)) throw new HttpsError('failed-precondition', 'The saved examination questions are incomplete. Contact the institute.');
   return {
     active: true, examId: session.examId, examTitle: session.examTitle,
+    studentName: String(student.fullName || student.name || 'Student'),
+    studentClass: String(student.class || ''), candidateType: candidate.candidateType,
     serverNowMillis: Timestamp.now().toMillis(),
     session: {
       sessionId: sessionSnap.id, deadlineMillis: session.deadline.toMillis(),
@@ -651,8 +685,8 @@ exports.getAvailableSecureExams = onCall({ region: REGION }, async (request) => 
 });
 
 exports.startExam = onCall({ region: REGION }, async (request) => {
-  const uid = requireAuth(request);
-  const student = await requireApprovedStudent(uid);
+  const candidate = await resolveExamCandidate(request);
+  const { uid, profile: student } = candidate;
   const examId = String(request.data?.examId || '');
   if (!examId) throw new HttpsError('invalid-argument', 'Exam ID is required.');
   const examRef = db.doc(`exams/${examId}`);
@@ -664,22 +698,32 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
   const now = Timestamp.now();
 
   const result = await db.runTransaction(async tx => {
-    const [examSnap, studentSnap, participationSnap, keySnap, lockSnap, allParticipationSnap] = await Promise.all([
-      tx.get(examRef), tx.get(db.doc(`students/${uid}`)), tx.get(participationRef),
-      tx.get(keyRef), tx.get(lockRef), tx.get(allParticipationQuery)
+    const [examSnap, pmcStudentSnap, commercialStudentSnap, participationSnap, keySnap, lockSnap, allParticipationSnap] = await Promise.all([
+      tx.get(examRef), tx.get(db.doc(`students/${uid}`)), tx.get(db.doc(`commercialStudents/${uid}`)),
+      tx.get(participationRef), tx.get(keyRef), tx.get(lockRef), tx.get(allParticipationQuery)
     ]);
-    if (!examSnap.exists || !studentSnap.exists || studentSnap.data().status !== 'approved' || !isStudentLifecycleActive(studentSnap.data())) {
-      throw new HttpsError('permission-denied', 'Student or exam is unavailable.');
-    }
+    if (!examSnap.exists) throw new HttpsError('permission-denied', 'Student or exam is unavailable.');
     const exam = examSnap.data();
+    const studentSnap = candidate.candidateType === 'pmc' ? pmcStudentSnap : commercialStudentSnap;
+    if (!studentSnap.exists) throw new HttpsError('permission-denied', 'Student or exam is unavailable.');
     const studentRecord = studentSnap.data();
-    const audience = ['pmc', 'commercial', 'both'].includes(exam.accessType) ? exam.accessType : 'pmc';
-    if (audience === 'commercial' || exam.status !== 'published' || exam.targetClass !== String(studentRecord.class)) {
-      throw new HttpsError('permission-denied', 'This exam is not available for your class.');
-    }
-    if (exam.assignmentMode === 'selected'
-      && !((exam.assignedStudentUids || []).includes(uid))) {
-      throw new HttpsError('permission-denied', 'This examination has not been assigned to your account.');
+    if (candidate.candidateType === 'pmc') {
+      if (studentRecord.status !== 'approved' || !isStudentLifecycleActive(studentRecord)) {
+        throw new HttpsError('permission-denied', 'Your student account is not active.');
+      }
+      const audience = ['pmc', 'commercial', 'both'].includes(exam.accessType) ? exam.accessType : 'pmc';
+      if (audience === 'commercial' || exam.status !== 'published' || exam.targetClass !== String(studentRecord.class)) {
+        throw new HttpsError('permission-denied', 'This exam is not available for your class.');
+      }
+      if (exam.assignmentMode === 'selected' && !((exam.assignedStudentUids || []).includes(uid))) {
+        throw new HttpsError('permission-denied', 'This examination has not been assigned to your account.');
+      }
+    } else {
+      if (studentRecord.accountStatus !== 'active' || exam.status !== 'published'
+        || !['commercial', 'both'].includes(exam.accessType)) {
+        throw new HttpsError('permission-denied', 'This commercial examination is not currently available.');
+      }
+      await authorizeCommercialExamInTransaction(tx, uid, examId, exam, studentRecord);
     }
     if (!keySnap.exists) throw new HttpsError('internal', 'The exam answer key is missing. Contact the institute.');
 
@@ -704,6 +748,8 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
       tx.set(lockRef, { studentUid: uid, activeSessionId: existingSnap.id, examId, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
       return {
         sessionId: existingSnap.id, serverNowMillis: Timestamp.now().toMillis(), deadlineMillis: existing.deadline.toMillis(),
+      studentName: String(studentRecord.fullName || studentRecord.name || 'Student'), studentClass: String(studentRecord.class || ''),
+      candidateType: candidate.candidateType,
         startedAtMillis: existing.startedAt.toMillis(), durationMinutes: existing.durationMinutes, markingScheme: existing.markingScheme,
         questions: resumeQuestions, answers: existing.answers || Array(resumeQuestions.length).fill(-1),
         ...(existing.schemaVersion === 2 ? {
@@ -731,8 +777,9 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
     const questions = order.map(i => exam.questions[i]);
     tx.update(examRef, { firstAttemptStartedAt: exam.firstAttemptStartedAt || FieldValue.serverTimestamp() });
     tx.create(sessionRef, {
-      examId, examTitle: exam.title, studentUid: uid, studentName: studentRecord.name || 'Student',
-      studentClass: String(studentRecord.class), status: 'in_progress', answers: Array(questions.length).fill(-1),
+      examId, examTitle: exam.title, studentUid: uid, studentName: String(studentRecord.fullName || studentRecord.name || 'Student'),
+      studentClass: String(studentRecord.class), candidateType: candidate.candidateType,
+      status: 'in_progress', answers: Array(questions.length).fill(-1),
       ...(exam.schemaVersion === 2 ? {
         responses: Array(questions.length).fill(null),
         questionTypes: questions.map(question => question.questionType || 'single'),
@@ -747,6 +794,8 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
       activeSessionId: sessionRef.id, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     tx.set(lockRef, { studentUid: uid, activeSessionId: sessionRef.id, examId, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     return { sessionId: sessionRef.id, serverNowMillis: Timestamp.now().toMillis(), deadlineMillis,
+      studentName: String(studentRecord.fullName || studentRecord.name || 'Student'), studentClass: String(studentRecord.class || ''),
+      candidateType: candidate.candidateType,
       startedAtMillis: now.toMillis(), durationMinutes: exam.durationMinutes, markingScheme: exam.markingScheme,
       questions, answers: Array(questions.length).fill(-1),
       ...(exam.schemaVersion === 2 ? { responses: Array(questions.length).fill(null) } : {}),
@@ -757,8 +806,8 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
 });
 
 exports.saveExamProgress = onCall({ region: REGION }, async (request) => {
-  const uid = requireAuth(request);
-  await requireApprovedStudent(uid);
+  const candidate = await resolveExamCandidate(request);
+  const { uid } = candidate;
   const sessionId = String(request.data?.sessionId || '');
   const answers = request.data?.answers;
   const submittedResponses = request.data?.responses;
@@ -778,7 +827,10 @@ exports.saveExamProgress = onCall({ region: REGION }, async (request) => {
   const ref = db.doc(`examSessions/${sessionId}`);
   const revision = await db.runTransaction(async tx => {
     const snap = await tx.get(ref);
-    if (!snap.exists || snap.data().studentUid !== uid || snap.data().status !== 'in_progress') throw new HttpsError('permission-denied', 'This exam session is not active for your account.');
+    if (!snap.exists || snap.data().studentUid !== uid || snap.data().status !== 'in_progress'
+      || (snap.data().candidateType && snap.data().candidateType !== candidate.candidateType)) {
+      throw new HttpsError('permission-denied', 'This exam session is not active for your account.');
+    }
     const session = snap.data();
     if (Timestamp.now().toMillis() >= session.deadline.toMillis()) throw new HttpsError('deadline-exceeded', 'The exam deadline has passed.');
     if (answers.length !== session.questionCount || currentQuestionIndex >= session.questionCount) throw new HttpsError('invalid-argument', 'Exam progress does not match the configured questions.');
@@ -819,8 +871,8 @@ exports.saveExamProgress = onCall({ region: REGION }, async (request) => {
 });
 
 exports.submitExam = onCall({ region: REGION }, async (request) => {
-  const uid = requireAuth(request);
-  await requireApprovedStudent(uid);
+  const candidate = await resolveExamCandidate(request);
+  const { uid } = candidate;
   const sessionId = String(request.data?.sessionId || '');
   const finalAnswers = request.data?.answers;
   const finalResponses = request.data?.responses;
@@ -832,7 +884,10 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
   const attemptRef = db.collection('examAttempts').doc();
   const result = await db.runTransaction(async tx => {
     const sessionSnap = await tx.get(sessionRef);
-    if (!sessionSnap.exists || sessionSnap.data().studentUid !== uid) throw new HttpsError('permission-denied', 'Exam session not found.');
+    if (!sessionSnap.exists || sessionSnap.data().studentUid !== uid
+      || (sessionSnap.data().candidateType && sessionSnap.data().candidateType !== candidate.candidateType)) {
+      throw new HttpsError('permission-denied', 'Exam session not found.');
+    }
     const session = sessionSnap.data();
     const lockRef = db.doc(`activeExamLocks/${uid}`);
     const lockSnap = await tx.get(lockRef);
