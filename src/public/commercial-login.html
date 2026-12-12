@@ -22,20 +22,34 @@ import {auth,functions} from "./js/firebase-client.js";
 import {signInWithEmailAndPassword,sendEmailVerification,signOut} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
 import {httpsCallable} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
 const form=document.getElementById("loginForm"),message=document.getElementById("message"),button=document.getElementById("submit"),fields=document.getElementById("profileFields");
+const emailInput=document.getElementById("email"),passwordInput=document.getElementById("password"),nameInput=document.getElementById("name"),classInput=document.getElementById("class");
 const getProfile=httpsCallable(functions,"getCommercialStudentProfile"),completeProfile=httpsCallable(functions,"completeCommercialStudentRegistration");
+let pendingProfileUser=null;
 form.addEventListener("submit",async event=>{
- event.preventDefault();button.disabled=true;message.textContent="Signing in…";
+ event.preventDefault();button.disabled=true;
  try{
-  const credential=await signInWithEmailAndPassword(auth,document.getElementById("email").value.trim(),document.getElementById("password").value);
-  const user=credential.user;
-  if(!user.emailVerified){await sendEmailVerification(user);await signOut(auth);message.textContent="Please verify your email. A fresh verification link has been sent.";return;}
-  await user.getIdToken(true);
-  try{await getProfile();window.location.href="commercial-dashboard.html";return;}
-  catch(error){if(error.code!=="functions/not-found")throw error;}
-  fields.hidden=false;
-  const name=document.getElementById("name").value.trim(),studentClass=document.getElementById("class").value;
-  if(!name||!studentClass){message.textContent="This login has no commercial profile yet. Enter your name and class above, then select Continue again.";return;}
-  await completeProfile({fullName:name,class:studentClass});
+  let user=pendingProfileUser;
+  if(!user||auth.currentUser?.uid!==user.uid){
+   message.textContent="Signing in…";
+   const credential=await signInWithEmailAndPassword(auth,emailInput.value.trim(),passwordInput.value);
+   user=credential.user;
+   if(!user.emailVerified){await sendEmailVerification(user);await signOut(auth);message.textContent="Please verify your email. A fresh verification link has been sent.";return;}
+   await user.getIdToken(true);
+   try{await getProfile();window.location.href="commercial-dashboard.html";return;}
+   catch(error){if(error.code!=="functions/not-found")throw error;}
+   pendingProfileUser=user;
+   fields.hidden=false;
+   nameInput.value=user.displayName||"";
+   nameInput.required=true;
+   classInput.required=true;
+   emailInput.disabled=true;
+   passwordInput.disabled=true;
+   button.textContent="Complete profile";
+   message.textContent="Your account is verified. Complete your commercial profile below.";
+   return;
+  }
+  message.textContent="Saving your commercial profile…";
+  await completeProfile({fullName:nameInput.value.trim(),class:classInput.value});
   window.location.href="commercial-dashboard.html";
  }catch(error){
   console.error(error);
