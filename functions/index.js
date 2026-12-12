@@ -46,7 +46,10 @@ async function requireApprovedStudent(uid) {
 async function resolveExamCandidate(request) {
   const uid = requireAuth(request);
   const pmcSnap = await db.doc('students/' + uid).get();
-  if (pmcSnap.exists && pmcSnap.data().status === 'approved' && isStudentLifecycleActive(pmcSnap.data())) {
+  if (pmcSnap.exists) {
+    if (pmcSnap.data().status !== 'approved' || !isStudentLifecycleActive(pmcSnap.data())) {
+      throw new HttpsError('permission-denied', 'Your student account is not active. Please contact the institute.');
+    }
     return { uid, candidateType: 'pmc', profile: pmcSnap.data() };
   }
   const { email } = requireVerifiedCommercialIdentity(request, HttpsError, requireAuth);
