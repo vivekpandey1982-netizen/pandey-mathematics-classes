@@ -53,7 +53,7 @@ onAuthStateChanged(auth,async user=>{
       launch.disabled=true;
       try{
        await startExam({examId:test.examId});
-       try{sessionStorage.setItem("pmc-cbt-instructions:"+test.examId,String(test.instructions||""));}catch(_){}
+       try{sessionStorage.setItem("pmc-cbt-commercial-entry","1");sessionStorage.setItem("pmc-cbt-instructions:"+test.examId,String(test.instructions||""));}catch(_){}
        location.assign("exam-player.html");
       }catch(error){alert(error?.message||"Unable to start this examination.");launch.disabled=false;}
      });
