@@ -11,7 +11,8 @@ import {auth,functions} from "./js/firebase-client.js";
 import {onAuthStateChanged,signOut} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
 import {httpsCallable} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
 const status=document.getElementById("status"),profile=document.getElementById("profile"),logout=document.getElementById("logout");
-const getProfile=httpsCallable(functions,"getCommercialStudentProfile");\nconst getMySeries=httpsCallable(functions,"getMyCommercialTestSeries");
+const getProfile = httpsCallable(functions, "getCommercialStudentProfile");
+const getMySeries = httpsCallable(functions, "getMyCommercialTestSeries");
 onAuthStateChanged(auth,async user=>{
  if(!user){location.replace("commercial-login.html");return;}
  try{
