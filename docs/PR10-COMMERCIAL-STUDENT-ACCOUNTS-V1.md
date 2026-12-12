@@ -99,7 +99,7 @@ Automated Functions tests:
 - unit tests exercise the shared verified-identity guard for unauthenticated, unverified, missing-email, and email-mismatch cases;
 - existing PMC callables retain their current approval checks;
 - Firestore rules source checks: owner-only reads and server-only writes;
-- **Before PR10 approval:** run Firestore Rules Unit Testing against the Firestore Emulator for owner read, cross-user read denial, client write denial, and unauthenticated access denial. Do not deploy rules to production.
+- Firestore Rules Unit Testing runs against the Firestore Emulator in both CI and the staging Functions deployment gate. Verified cases: owner read allowed; cross-user and unauthenticated reads denied; owner create/update/delete denied; admin read allowed; admin client write denied. Do not deploy rules to production.
 
 Frontend/build checks:
 - registration, verification, existing-account setup, login, dashboard, logout, and error states;
@@ -109,7 +109,7 @@ Frontend/build checks:
 
 ## Staging and release safety
 - PR10 branch is based on PR9 head `52a84ff70060ec184c6e12a3d48c7c8a93c2e6cc`.
-- Commercial Cloud Functions were deployed only to `pmc-staging-2014` by the PR10 staging workflow. Firestore rules were not deployed by that workflow; verify them in the Rules Emulator before approval.
+- Commercial Cloud Functions were deployed only to `pmc-staging-2014` by the PR10 staging workflow, including the corrected verified-identity guard. Firestore rules were not deployed; the current rules passed the Firestore Emulator tests in CI and the staging deployment gate.
 - No production Firebase deploy, no merge to `main` or `cloudflare-preview`, and no production hosting deployment.
 - Build configuration must fail closed unless the exact PR10 branch is selected and must emit the staging Firebase project ID `pmc-staging-2014`. Verify generated build manifest/runtime config before calling the preview safe.
 - PR10 does not modify shared Cloudflare project settings.
