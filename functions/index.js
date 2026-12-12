@@ -1,4 +1,7 @@
-const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
+const { defineSecret } = require('firebase-functions/params');
+const crypto = require('node:crypto');
+const { verifyCheckoutSignature, verifyWebhookSignature, safeEqualHex, razorpayRequest } = require('./razorpay');
 const { initializeApp } = require('firebase-admin/app');
 const { getFirestore, Timestamp, FieldValue } = require('firebase-admin/firestore');
 const { prepareV2ExamQuestions, assertV2PublishCompatibility } = require('./cbt-exam-publisher');
@@ -15,6 +18,10 @@ initializeApp();
 const db = getFirestore();
 const ADMIN_UID = '6Z7MBdLK3HT4HDlXGiCXmQFron42';
 const REGION = 'asia-south2';
+const RAZORPAY_KEY_ID = defineSecret('RAZORPAY_KEY_ID');
+const RAZORPAY_KEY_SECRET = defineSecret('RAZORPAY_KEY_SECRET');
+const RAZORPAY_WEBHOOK_SECRET = defineSecret('RAZORPAY_WEBHOOK_SECRET');
+const MAX_SERIES_PRICE_PAISE = 10000000; // INR 100,000
 
 function requireAuth(request) {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Please sign in first.');
@@ -1658,6 +1665,11 @@ exports.adminSaveTestSeries = onCall({ region: REGION }, async (request) => {
   const title = String(data.title || '').trim();
   const description = String(data.description || '').trim();
   const subject = String(data.subject || '').trim();
+  const pricePaise = Number(data.pricePaise ?? 0);
+  if (!Number.isSafeInteger(pricePaise) || pricePaise < 0 || pricePaise > MAX_SERIES_PRICE_PAISE
+    || (pricePaise > 0 && pricePaise < 100)) {
+    throw new HttpsError('invalid-argument', 'Set a price of ₹1 to ₹1,00,000, or leave it at zero to keep the series free/non-purchasable.');
+  }
   if (!title || title.length > 120 || !subject || subject.length > 50 || description.length > 1000) {
     throw new HttpsError('invalid-argument', 'Enter a title, subject and a description under 1,000 characters.');
   }
@@ -1715,7 +1727,7 @@ exports.getPublicTestSeries = onCall({ region: REGION }, async () => {
     }).filter(Boolean).sort((x,y) => x.category.localeCompare(y.category) || x.order-y.order);
     if (!tests.length) return null;
     return { id: doc.id, title: String(record.title || 'Test Series'),
-      description: String(record.description || ''), subject: String(record.subject || ''), tests };
+      description: String(record.description || ''), subject: String(record.subject || ''), pricePaise: Number.isSafeInteger(record.pricePaise) ? record.pricePaise : 0, tests };
   }).filter(Boolean);
   return { series };
 });
@@ -1838,4 +1850,149 @@ exports.getCommercialStudentProfile = onCall({ region: REGION }, async (request)
       accountStatus: 'active'
     }
   };
+});
+
+
+// Razorpay V1: payment verification records payment only; purchase entitlements are a later phase.
+function razorpayCredentials() {
+  const keyId = RAZORPAY_KEY_ID.value();
+  const keySecret = RAZORPAY_KEY_SECRET.value();
+  if (!keyId || !keySecret) throw new HttpsError('failed-precondition', 'Razorpay test credentials are not configured for this environment.');
+  return { keyId, keySecret };
+}
+function razorpayAuthHeader(keyId, keySecret) {
+  return 'Basic ' + Buffer.from(keyId + ':' + keySecret).toString('base64');
+}
+function paymentAmountMatches(payment, record) {
+  return Number(payment.amount) === Number(record.amountPaise)
+    && String(payment.currency) === 'INR'
+    && String(payment.order_id) === String(record.razorpayOrderId);
+}
+exports.createRazorpayOrder = onCall({ region: REGION, secrets: [RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET] }, async (request) => {
+  const { uid, email } = requireVerifiedCommercialIdentity(request, HttpsError, requireAuth);
+  const profileSnap = await db.doc('commercialStudents/' + uid).get();
+  if (!profileSnap.exists || profileSnap.data().accountStatus !== 'active') {
+    throw new HttpsError('permission-denied', 'Your active commercial student profile is required.');
+  }
+  requireVerifiedCommercialIdentity(request, HttpsError, requireAuth, profileSnap.data().email);
+  const seriesId = String(request.data?.seriesId || '').trim();
+  if (!/^[A-Za-z0-9_-]{1,150}$/.test(seriesId)) throw new HttpsError('invalid-argument', 'Choose a valid test series.');
+  const seriesSnap = await db.doc('testSeries/' + seriesId).get();
+  if (!seriesSnap.exists) throw new HttpsError('not-found', 'Test series not found.');
+  const series = seriesSnap.data();
+  const amountPaise = Number(series.pricePaise);
+  if (series.active !== true || !Number.isSafeInteger(amountPaise) || amountPaise < 100 || amountPaise > MAX_SERIES_PRICE_PAISE) {
+    throw new HttpsError('failed-precondition', 'This test series is not currently available for online purchase.');
+  }
+  const { keyId, keySecret } = razorpayCredentials();
+  const paymentRef = db.collection('commercialPayments').doc();
+  const receipt = 'pmc_' + paymentRef.id.slice(0, 32);
+  const order = await razorpayRequest('https://api.razorpay.com/v1/orders', {
+    method: 'POST',
+    headers: { Authorization: razorpayAuthHeader(keyId, keySecret), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ amount: amountPaise, currency: 'INR', receipt,
+      notes: { pmcPaymentId: paymentRef.id, seriesId, studentUid: uid } })
+  });
+  if (!order?.id || Number(order.amount) !== amountPaise || order.currency !== 'INR') {
+    throw new HttpsError('internal', 'Payment provider returned an invalid order response.');
+  }
+  await paymentRef.create({
+    uid, email, seriesId, seriesTitle: String(series.title || 'Test Series'),
+    amountPaise, currency: 'INR', razorpayOrderId: String(order.id),
+    status: 'created', mode: 'test', createdAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp()
+  });
+  return { paymentId: paymentRef.id, orderId: String(order.id), amount: amountPaise,
+    currency: 'INR', keyId };
+});
+
+exports.verifyRazorpayPayment = onCall({ region: REGION, secrets: [RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET] }, async (request) => {
+  const { uid } = requireVerifiedCommercialIdentity(request, HttpsError, requireAuth);
+  const paymentId = String(request.data?.paymentId || '').trim();
+  const orderId = String(request.data?.razorpayOrderId || '').trim();
+  const paymentGatewayId = String(request.data?.razorpayPaymentId || '').trim();
+  const signature = String(request.data?.razorpaySignature || '').trim();
+  if (!paymentId || !orderId || !paymentGatewayId || !/^[a-f0-9]{64}$/i.test(signature)) {
+    throw new HttpsError('invalid-argument', 'Payment verification details are incomplete.');
+  }
+  const ref = db.doc('commercialPayments/' + paymentId);
+  const snap = await ref.get();
+  if (!snap.exists || snap.data().uid !== uid || snap.data().razorpayOrderId !== orderId) {
+    throw new HttpsError('permission-denied', 'This payment order does not belong to your account.');
+  }
+  const record = snap.data();
+  if (record.status === 'paid') return { verified: true, status: 'paid', paymentId };
+  if (record.status !== 'created') throw new HttpsError('failed-precondition', 'This payment order is no longer pending.');
+  const { keyId, keySecret } = razorpayCredentials();
+  if (!verifyCheckoutSignature(orderId, paymentGatewayId, signature, keySecret)) {
+    throw new HttpsError('permission-denied', 'Payment signature verification failed.');
+  }
+  const gatewayPayment = await razorpayRequest('https://api.razorpay.com/v1/payments/' + encodeURIComponent(paymentGatewayId), {
+    method: 'GET', headers: { Authorization: razorpayAuthHeader(keyId, keySecret) }
+  });
+  if (!paymentAmountMatches(gatewayPayment, record) || gatewayPayment.status !== 'captured') {
+    throw new HttpsError('failed-precondition', 'The payment has not been captured for the expected amount.');
+  }
+  await db.runTransaction(async tx => {
+    const latest = await tx.get(ref);
+    if (!latest.exists || latest.data().uid !== uid || latest.data().razorpayOrderId !== orderId) {
+      throw new HttpsError('permission-denied', 'Payment order ownership could not be confirmed.');
+    }
+    if (latest.data().status === 'paid') return;
+    if (latest.data().status !== 'created') throw new HttpsError('failed-precondition', 'Payment order is not pending.');
+    tx.update(ref, { status: 'paid', razorpayPaymentId: paymentGatewayId,
+      verifiedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+      verificationSource: 'checkout' });
+  });
+  return { verified: true, status: 'paid', paymentId };
+});
+
+exports.razorpayWebhook = onRequest({ region: REGION, secrets: [RAZORPAY_WEBHOOK_SECRET] }, async (req, res) => {
+  if (req.method !== 'POST') return res.status(405).send('Method not allowed');
+  const signature = String(req.get('X-Razorpay-Signature') || '');
+  const eventId = String(req.get('x-razorpay-event-id') || '');
+  const secret = RAZORPAY_WEBHOOK_SECRET.value();
+  if (!secret || !signature || !eventId || !Buffer.isBuffer(req.rawBody)
+    || !verifyWebhookSignature(req.rawBody, signature, secret)) {
+    return res.status(400).send('Invalid webhook signature or headers');
+  }
+  const eventRef = db.doc('razorpayWebhookEvents/' + crypto.createHash('sha256').update(eventId).digest('hex'));
+  const body = req.body || {};
+  const eventType = String(body.event || '');
+  try {
+    await db.runTransaction(async tx => {
+      const seen = await tx.get(eventRef);
+      if (seen.exists) return;
+      const paymentEntity = body.payload?.payment?.entity;
+      const orderEntity = body.payload?.order?.entity;
+      const gatewayOrderId = String(paymentEntity?.order_id || orderEntity?.id || '');
+      const paymentQuery = gatewayOrderId
+        ? await tx.get(db.collection('commercialPayments').where('razorpayOrderId', '==', gatewayOrderId).limit(1))
+        : null;
+      let paymentRef = null;
+      let paymentRecord = null;
+      if (paymentQuery && !paymentQuery.empty) {
+        paymentRef = paymentQuery.docs[0].ref;
+        paymentRecord = paymentQuery.docs[0].data();
+      }
+      tx.create(eventRef, { eventId, eventType, receivedAt: FieldValue.serverTimestamp(),
+        processed: Boolean(paymentRef), paymentId: paymentRef?.id || null });
+      if (!paymentRef || !paymentRecord) return;
+      if (eventType === 'payment.captured' && paymentEntity
+        && Number(paymentEntity.amount) === Number(paymentRecord.amountPaise)
+        && paymentEntity.currency === 'INR'
+        && paymentEntity.status === 'captured') {
+        tx.update(paymentRef, { status: 'paid', razorpayPaymentId: String(paymentEntity.id || ''),
+          verifiedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+          verificationSource: 'webhook' });
+      } else if (eventType === 'payment.failed' && paymentRecord.status === 'created') {
+        tx.update(paymentRef, { status: 'failed', updatedAt: FieldValue.serverTimestamp(),
+          failureCode: String(paymentEntity?.error_code || '').slice(0, 80) });
+      }
+    });
+    return res.status(200).send('ok');
+  } catch (error) {
+    console.error('Razorpay webhook processing failed:', error.message);
+    return res.status(500).send('Webhook processing failed');
+  }
 });
