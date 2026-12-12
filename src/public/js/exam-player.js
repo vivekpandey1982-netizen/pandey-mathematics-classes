@@ -1,6 +1,5 @@
-import { auth, db, functions } from "./firebase-client.js";
+import { auth, functions } from "./firebase-client.js";
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
-import { doc, getDoc } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
 
 const $ = id => document.getElementById(id);
@@ -271,16 +270,15 @@ function initializeExam(data) {
   showTabSwitchWarning();
 }
 async function initializeForUser(user){
-  if(!user){location.replace("student-login.html");return;}if(initializedUid===user.uid)return;initializedUid=user.uid;
-  ui.loadingMessage.textContent="Verifying student approval…";const snap=await getDoc(doc(db,"students",user.uid));if(!snap.exists()||snap.data().status!=="approved"){location.replace("student-login.html");return;}student={uid:user.uid,...snap.data()};
-  ui.loadingMessage.textContent="Restoring your active examination…";const response=await getActiveExamSession();if(!response.data?.active){location.replace("secure-exam.html");return;}  const activeData = response.data;
-  let instructions = null;
-  try { instructions = sessionStorage.getItem("pmc-cbt-instructions:" + activeData.examId); } catch (_) {}
-  if (instructions === null) {
-   try { const examSnapshot = await getDoc(doc(db, "exams", activeData.examId)); if (examSnapshot.exists()) instructions = String(examSnapshot.data().instructions || ""); }
-   catch (error) { console.warn("Could not reload examination instructions:", error); }
-  }
-  activeData.instructions = instructions == null ? "" : String(instructions);
+  if(!user){let commercial=false;try{commercial=sessionStorage.getItem("pmc-cbt-commercial-entry")==="1";}catch(_){}location.replace(commercial?"commercial-login.html":"student-login.html");return;}if(initializedUid===user.uid)return;
+  ui.loadingMessage.textContent="Verifying your examination account…";
+  const response=await getActiveExamSession();
+  if(!response.data?.active){location.replace(response.data?.candidateType==="commercial"?"commercial-dashboard.html":"secure-exam.html");return;}
+  const activeData=response.data;
+  student={uid:user.uid,name:String(activeData.studentName||"Student"),class:String(activeData.studentClass||"")};
+  let instructions="";
+  try { instructions=sessionStorage.getItem("pmc-cbt-instructions:"+activeData.examId)||""; } catch (_) {}
+  activeData.instructions=String(instructions);
   initializeExam(activeData);
 }
 window.addEventListener("offline",()=>{ui.network.textContent="Offline · changes will wait to synchronize";if(!submitted)setSave("Offline · waiting to sync","pending");});
