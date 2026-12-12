@@ -1821,7 +1821,7 @@ exports.completeCommercialStudentRegistration = onCall({ region: REGION }, async
 });
 
 exports.getCommercialStudentProfile = onCall({ region: REGION }, async (request) => {
-  const { uid, email } = requireVerifiedCommercialIdentity(request);
+  const { uid, email } = requireVerifiedCommercialIdentity(request, HttpsError, requireAuth);
   const snapshot = await db.doc('commercialStudents/' + uid).get();
   if (!snapshot.exists) throw new HttpsError('not-found', 'Commercial profile not found. Complete commercial registration first.');
   const profile = snapshot.data();
