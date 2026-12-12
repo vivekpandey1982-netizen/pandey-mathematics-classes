@@ -27,11 +27,64 @@
   </main>
   <footer><p>Pandey Mathematics Classes, Rohtak</p><p>From Basics to Brilliance</p><p>© 2026 Pandey Mathematics Classes. All Rights Reserved.</p></footer>
   <script type="module">
-    import { functions } from "./js/firebase-client.js";
+    import { auth, functions } from "./js/firebase-client.js";
     import { httpsCallable } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
+    import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
+    const createOrder = httpsCallable(functions, "createRazorpayOrder");
+    const verifyPayment = httpsCallable(functions, "verifyRazorpayPayment");
     const getPublicTestSeries = httpsCallable(functions, "getPublicTestSeries");
     const host = document.getElementById("publicSeriesList");
     const status = document.getElementById("catalogueStatus");
+    let currentUser = auth.currentUser;
+    onAuthStateChanged(auth, user => { currentUser = user; });
+    function loadRazorpay() {
+      return new Promise((resolve, reject) => {
+        if (window.Razorpay) return resolve();
+        const script = document.createElement("script");
+        script.src = "https://checkout.razorpay.com/v1/checkout.js";
+        script.onload = resolve; script.onerror = () => reject(new Error("Unable to load secure checkout."));
+        document.head.appendChild(script);
+      });
+    }
+    async function beginTestCheckout(item, button, message) {
+      if (!currentUser) { location.href = "commercial-login.html"; return; }
+      button.disabled = true; message.textContent = "Preparing secure test checkout…";
+      try {
+        await currentUser.reload();
+        if (!currentUser.emailVerified) { message.textContent = "Please verify your email, then sign in again."; button.disabled = false; return; }
+        const orderResult = await createOrder({ seriesId: item.id });
+        const order = orderResult.data;
+        await loadRazorpay();
+        const checkout = new window.Razorpay({
+          key: order.keyId, amount: order.amount, currency: order.currency,
+          name: "Pandey Mathematics Classes", description: item.title,
+          order_id: order.orderId,
+          prefill: { email: currentUser.email || "" },
+          notes: { paymentId: order.paymentId },
+          theme: { color: "#102a56" },
+          handler: async response => {
+            message.textContent = "Verifying payment securely…";
+            try {
+              const verified = await verifyPayment({ paymentId: order.paymentId,
+                razorpayOrderId: response.razorpay_order_id,
+                razorpayPaymentId: response.razorpay_payment_id,
+                razorpaySignature: response.razorpay_signature });
+              message.textContent = verified.data.verified
+                ? "Razorpay test payment verified. Test-series access is not activated in this payment-only preview."
+                : "Payment verification is pending. Please contact PMC before retrying.";
+            } catch (error) { console.error(error); message.textContent = "Payment could not be verified. Do not retry immediately; contact PMC with your payment reference."; }
+            button.disabled = false;
+          },
+          modal: { ondismiss: () => { message.textContent = "Checkout closed. No access has been activated."; button.disabled = false; } }
+        });
+        checkout.on("payment.failed", () => { message.textContent = "Test payment failed or was cancelled. You may try again."; button.disabled = false; });
+        checkout.open();
+      } catch (error) {
+        console.error(error); message.textContent = error.code === "functions/failed-precondition"
+          ? "Checkout is not configured for this preview yet." : (error.message || "Unable to start checkout.");
+        button.disabled = false;
+      }
+    }
     const make = (tag, value, cls) => { const node=document.createElement(tag); if(value!==undefined) node.textContent=value; if(cls) node.className=cls; return node; };
     // Prevent rapid repeated clicks from opening duplicate WhatsApp enquiry drafts.
     let lastWhatsAppLaunchAt = 0;
@@ -56,12 +109,22 @@
         series.forEach(item => {
           const card=make("article",undefined,"test-series-card");
           card.append(make("span","Available","test-series-status"),make("h3",item.title),make("p",item.description || item.subject));
+          if (Number(item.pricePaise) > 0) card.append(make("p","Price: ₹"+(Number(item.pricePaise)/100).toFixed(2)+" · Razorpay test mode","test-series-intro"));
           const list=make("ul");
           item.tests.forEach(test => list.append(make("li",test.title+" · Class "+test.targetClass+" · "+test.totalQuestions+" questions · "+test.durationMinutes+" min")));
           card.append(list);
           const link=make("a","Enquire about this series","main-button");
           link.href="https://wa.me/919177018610?text="+encodeURIComponent("I am interested in "+item.title+".");
-          link.target="_blank"; link.rel="noopener noreferrer"; card.append(link); host.append(card);
+          link.target="_blank"; link.rel="noopener noreferrer";
+          const actions=make("div"); actions.append(link);
+          if (Number(item.pricePaise) > 0) {
+            const buy=make("button","Try secure checkout (test mode)","main-button");
+            buy.type="button"; buy.style.marginLeft="8px";
+            const paymentMessage=make("p","","test-series-intro");
+            buy.addEventListener("click",()=>beginTestCheckout(item,buy,paymentMessage));
+            actions.append(buy,paymentMessage);
+          }
+          card.append(actions); host.append(card);
         });
       }
     } catch(error) {
