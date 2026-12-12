@@ -1697,7 +1697,7 @@ exports.adminSaveTestSeries = onCall({ region: REGION }, async (request) => {
     : db.collection('testSeries').doc();
   const now = FieldValue.serverTimestamp();
   const record = {
-    title, description, subject, tests,
+    title, description, subject, tests, pricePaise,
     active: data.active === true,
     updatedAt: now,
     updatedBy: adminUid,
