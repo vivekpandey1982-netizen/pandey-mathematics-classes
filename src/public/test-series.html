@@ -33,6 +33,7 @@
     const createOrder = httpsCallable(functions, "createRazorpayOrder");
     const verifyPayment = httpsCallable(functions, "verifyRazorpayPayment");
     const getPublicTestSeries = httpsCallable(functions, "getPublicTestSeries");
+    const getMyCommercialTestSeries = httpsCallable(functions, "getMyCommercialTestSeries");
     const host = document.getElementById("publicSeriesList");
     const status = document.getElementById("catalogueStatus");
     let currentUser = auth.currentUser;
@@ -69,9 +70,15 @@
                 razorpayOrderId: response.razorpay_order_id,
                 razorpayPaymentId: response.razorpay_payment_id,
                 razorpaySignature: response.razorpay_signature });
-              message.textContent = verified.data.verified
-                ? "Payment verified. Your test-series access has been activated. Open your Commercial Student Dashboard to start your tests."
-                : "Payment verification is pending. Please contact PMC before retrying.";
+              if (!verified.data.verified) {
+                message.textContent = "Payment verification is pending. Please contact PMC before retrying.";
+              } else {
+                const access = await getMyCommercialTestSeries();
+                const owned = (access.data.series || []).some(series => series.id === item.id);
+                message.textContent = owned
+                  ? "Payment verified and access is active. Open your Commercial Student Dashboard to start your tests."
+                  : "Payment verified, but access is not yet visible. Do not pay again; contact PMC with your payment reference.";
+              }
             } catch (error) { console.error(error); message.textContent = "Payment could not be verified. Do not retry immediately; contact PMC with your payment reference."; }
             button.disabled = false;
           },
@@ -111,7 +118,7 @@
           card.append(make("span","Available","test-series-status"),make("h3",item.title),make("p",item.description || item.subject));
           if (Number(item.pricePaise) > 0) card.append(make("p","Price: ₹"+(Number(item.pricePaise)/100).toFixed(2)+" · Razorpay test mode","test-series-intro"));
           const list=make("ul");
-          item.tests.forEach(test => list.append(make("li",test.title+" · Class "+test.targetClass+" · "+test.totalQuestions+" questions · "+test.durationMinutes+" min")));
+          item.tests.forEach(test => list.append(make("li",test.title+" · Intended level: "+test.targetClass+" · "+test.totalQuestions+" questions · "+test.durationMinutes+" min")));
           card.append(list);
           const link=make("a","Enquire about this series","main-button");
           link.href="https://wa.me/919177018610?text="+encodeURIComponent("I am interested in "+item.title+".");
