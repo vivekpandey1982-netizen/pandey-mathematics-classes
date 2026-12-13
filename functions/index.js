@@ -105,7 +105,8 @@ function isAttemptAnswerReviewReleased(attempt, exam, now = Timestamp.now()) {
   if (policy === 'admin_manual') return false;
   const releaseAt = attempt?.answerReleaseAt || exam?.scheduledEnd;
   const releaseMillis = releaseAt?.toMillis?.()
-    ?? (releaseAt instanceof Date ? releaseAt.getTime() : Number(releaseAt));
+    ?? (releaseAt instanceof Date ? releaseAt.getTime()
+      : (Number.isFinite(Number(releaseAt?.ms)) ? Number(releaseAt.ms) : Number(releaseAt)));
   return Number.isFinite(releaseMillis) && now.toMillis() >= releaseMillis;
 }
 
@@ -280,7 +281,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
     const startAt = asDate(d.scheduledStart, 'scheduled start');
     const endAt = asDate(d.scheduledEnd, 'scheduled end');
     const answerReleasePolicy = normalizeAnswerReleasePolicy(d.answerReleasePolicy);
-    if (answerReleasePolicy === 'after_scheduled_end' && !endAt) {
+    if (d.status === 'published' && answerReleasePolicy === 'after_scheduled_end' && !endAt) {
       throw new HttpsError('invalid-argument', 'A scheduled closing time is required for delayed answer release.');
     }
     if (startAt && endAt && endAt.toMillis() <= startAt.toMillis()) {
@@ -390,7 +391,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
   const startAt = asDate(d.scheduledStart, 'scheduled start');
   const endAt = asDate(d.scheduledEnd, 'scheduled end');
   const answerReleasePolicy = normalizeAnswerReleasePolicy(d.answerReleasePolicy);
-  if (answerReleasePolicy === 'after_scheduled_end' && !endAt) {
+  if (d.status === 'published' && answerReleasePolicy === 'after_scheduled_end' && !endAt) {
     throw new HttpsError('invalid-argument', 'A scheduled closing time is required for delayed answer release.');
   }
   if (startAt && endAt && endAt.toMillis() <= startAt.toMillis()) {
