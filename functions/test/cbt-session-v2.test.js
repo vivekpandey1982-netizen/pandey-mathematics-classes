@@ -988,6 +988,10 @@ test('A Both-audience exam uses the purchased commercial entitlement when both p
 test('A purchased commercial session can resume, save and submit after PMC deactivation and entitlement revocation', async () => {
   seedCommercialExam({ audience: 'both', pmcStatus: 'approved' });
   const started = await functions.startExam({ ...commercialAuth, data: { examId: 'commercial-exam' } });
+  // The mock transaction deep-clones Firestore Timestamp instances; restore their methods for this session read.
+  const storedSession = store.get('examSessions/' + started.sessionId);
+  storedSession.startedAt = MockTimestamp.fromMillis(storedSession.startedAt.ms);
+  storedSession.deadline = MockTimestamp.fromMillis(storedSession.deadline.ms);
   store.get(`students/${studentUid}`).lifecycleStatus = 'inactive';
   store.get('commercialEntitlements/entitlement-commercial').status = 'revoked';
 
