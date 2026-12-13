@@ -147,5 +147,5 @@ test('Student login routes active PMC students first and falls back to verified 
   assert.ok(commercialRedirectIndex > commercialCheckIndex);
   assert.ok(signOutIndex > commercialRedirectIndex);
   assert.match(studentLogin, /studentData.lifecycleStatus !== "active"/);
-  assert.match(studentLogin, /httpsCallable\\(functions,\\s*"getCommercialStudentProfile"\\)/);
+  assert.match(studentLogin, /httpsCallable\(functions,\s*"getCommercialStudentProfile"\)/);
 });
