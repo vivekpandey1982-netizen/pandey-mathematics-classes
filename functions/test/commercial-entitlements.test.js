@@ -77,7 +77,7 @@ test('Existing PMC student portal structure and CBT route are not modified by co
 test('Commercial exam sessions require verified identity and an active mapped series entitlement', () => {
   assert.match(source, /async function resolveExamCandidate\(request\)/);
   assert.match(source, /requireVerifiedCommercialIdentity\(request, HttpsError, requireAuth/);
-  assert.match(source, /async function authorizeCommercialExamInTransaction\(tx, uid, examId, exam, profile\)/);
+  assert.match(source, /async function authorizeCommercialExamInTransaction\(tx, uid, examId, exam\)/);
   assert.match(source, /where\('uid', '==', uid\)\.where\('status', '==', 'active'\)/);
   assert.match(source, /item\.examId \|\| ''\) === String\(examId\)/);
   assert.match(source, /candidateType: candidate\.candidateType/);
