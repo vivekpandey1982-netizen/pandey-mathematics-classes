@@ -86,7 +86,7 @@ test('Commercial access is selected for commercial-only exams even when a PMC pr
   const start = source.slice(source.indexOf('exports.startExam'), source.indexOf('exports.saveExamProgress'));
   assert.match(start, /audience === 'commercial'/);
   assert.match(start, /audience !== 'commercial' && isPmcExamIdentity/);
-  assert.match(start, /audience !== 'pmc' && isCommercialExamIdentity/);
+  assert.match(start, /const commercialEligible = isCommercialExamIdentity/);
   assert.match(start, /const commercialEntitled = commercialEligible/);
   assert.match(start, /else if \(commercialEntitled\)/);
 });
