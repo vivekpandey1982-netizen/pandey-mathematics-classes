@@ -1049,3 +1049,89 @@ test('A purchased exam remains commercially accessible if its audience metadata 
   assert.equal(owned.series[0].tests.length, 1);
 });
 
+test('Admin-controlled answer release hides keys until an administrator releases them', async () => {
+  seedMixedSession();
+  const exam = store.get('exams/exam-phase3');
+  exam.status = 'published';
+  exam.answerReleasePolicy = 'admin_manual';
+  const payload = {
+    ...auth,
+    data: {
+      sessionId: 'session-phase3', answers: [-1, -1, 3],
+      responses: [
+        { type: 'multiple', selectedIndices: [0, 2] },
+        { type: 'numerical', value: '2.50' }, null
+      ],
+      visited: [true, true, true], marked: [false, false, false]
+    }
+  };
+  const submitted = await functions.submitExam(payload);
+  assert.equal(submitted.answersReleased, false);
+  assert.equal('correctIndices' in submitted.questionSnapshot[0], false);
+  assert.equal('correctAnswer' in submitted.questionSnapshot[1], false);
+  assert.equal('explanation' in submitted.questionSnapshot[0], false);
+  assert.deepEqual(store.get('examAttempts/' + submitted.attemptId).questionSnapshot[0].correctIndices, [0, 2]);
+
+  const repeatedBeforeRelease = await functions.submitExam(payload);
+  assert.equal(repeatedBeforeRelease.answersReleased, false);
+  assert.equal('correctIndices' in repeatedBeforeRelease.questionSnapshot[0], false);
+
+  const released = await functions.adminReleaseExamAnswers({
+    auth: { uid: admin.uid, token: { email: 'admin@example.com' } },
+    data: { examId: 'exam-phase3' }
+  });
+  assert.equal(released.released, true);
+  const studentResult = await functions.getMyExamAttemptResult({
+    ...auth, data: { attemptId: submitted.attemptId }
+  });
+  assert.equal(studentResult.answersReleased, true);
+  assert.deepEqual(studentResult.questionSnapshot[0].correctIndices, [0, 2]);
+  assert.equal(studentResult.questionSnapshot[1].correctAnswer, '2.50');
+  const repeatedAfterRelease = await functions.submitExam(payload);
+  assert.equal(repeatedAfterRelease.answersReleased, true);
+});
+
+test('Scheduled answer release keeps review locked until the configured closing time', async () => {
+  seedMixedSession();
+  const exam = store.get('exams/exam-phase3');
+  exam.answerReleasePolicy = 'after_scheduled_end';
+  exam.scheduledEnd = MockTimestamp.fromMillis(Date.now() + 600000);
+  const submitted = await functions.submitExam({
+    ...auth,
+    data: {
+      sessionId: 'session-phase3', answers: [-1, -1, 3],
+      responses: [
+        { type: 'multiple', selectedIndices: [0, 2] },
+        { type: 'numerical', value: '2.50' }, null
+      ],
+      visited: [true, true, true], marked: [false, false, false]
+    }
+  });
+  assert.equal(submitted.answersReleased, false);
+  assert.equal('correctIndex' in submitted.questionSnapshot[2], false);
+  exam.scheduledEnd = MockTimestamp.fromMillis(Date.now() - 1000);
+  const released = await functions.getMyExamAttemptResult({
+    ...auth, data: { attemptId: submitted.attemptId }
+  });
+  assert.equal(released.answersReleased, true);
+  assert.equal(released.questionSnapshot[2].correctIndex, 3);
+});
+
+test('Immediate answer release remains the backward-compatible default', async () => {
+  seedMixedSession();
+  const submitted = await functions.submitExam({
+    ...auth,
+    data: {
+      sessionId: 'session-phase3', answers: [-1, -1, 3],
+      responses: [
+        { type: 'multiple', selectedIndices: [0, 2] },
+        { type: 'numerical', value: '2.50' }, null
+      ],
+      visited: [true, true, true], marked: [false, false, false]
+    }
+  });
+  assert.equal(submitted.answersReleased, true);
+  assert.equal(submitted.answerReleasePolicy, 'immediate');
+  assert.equal(submitted.questionSnapshot[2].correctIndex, 3);
+});
+
