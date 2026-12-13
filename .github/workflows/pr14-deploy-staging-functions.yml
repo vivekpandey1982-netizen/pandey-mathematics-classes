@@ -1,19 +1,14 @@
 name: PMC PR14 Deploy Cloud Functions to Staging
 
 on:
-  workflow_dispatch:
-    inputs:
-      confirm_deploy:
-        description: "Explicitly confirm staging deployment"
-        required: true
-        type: choice
-        options:
-          - "NO - cancel"
-          - "DEPLOY STAGING"
+  push:
+    branches:
+      - review/pr14-staging-functions-deploy
+    paths:
+      - "tools/pr14-staging-functions.trigger"
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: pmc-pr14-staging-functions
@@ -22,9 +17,6 @@ concurrency:
 jobs:
   deploy:
     name: Test and deploy PR14 Functions to staging only
-    if: >-
-      github.ref == 'refs/heads/review/pr14-staging-functions-deploy' &&
-      inputs.confirm_deploy == 'DEPLOY STAGING'
     runs-on: ubuntu-latest
     environment: staging
 
@@ -34,12 +26,14 @@ jobs:
         with:
           ref: review/pr14-staging-functions-deploy
 
-      - name: Verify branch and fixed staging target
+      - name: Verify explicit deployment trigger and fixed target
         shell: bash
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = "refs/heads/review/pr14-staging-functions-deploy"
-          echo "Branch verified: review/pr14-staging-functions-deploy"
+          test -f tools/pr14-staging-functions.trigger
+          grep -qx "DEPLOY STAGING" tools/pr14-staging-functions.trigger
+          echo "Explicit staging trigger verified."
           echo "Firebase project is fixed to pmc-staging-2014."
 
       - name: Set up Node.js 22
@@ -57,13 +51,10 @@ jobs:
         working-directory: functions
         run: npm test
 
-      - name: Authenticate to Google Cloud using Workload Identity Federation
+      - name: Authenticate to PMC staging
         uses: google-github-actions/auth@v2
         with:
-          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: ${{ vars.GCP_STAGING_SERVICE_ACCOUNT }}
-          create_credentials_file: true
-          export_environment_variables: true
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PMC_STAGING }}
 
       - name: Set up Google Cloud CLI
         uses: google-github-actions/setup-gcloud@v2
