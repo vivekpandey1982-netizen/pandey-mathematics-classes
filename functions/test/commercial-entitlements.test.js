@@ -172,3 +172,16 @@ test('Exam answer-release policies are validated, stored and enforced server-sid
   assert.match(source, /answerReleaseAt: exam\.scheduledEnd/);
 });
 
+
+
+test('Commercial attempt cards link to the existing authenticated attempt-review route', () => {
+  const dashboard = fs.readFileSync(path.join(root, 'src/public/commercial-dashboard.html'), 'utf8');
+  const player = fs.readFileSync(path.join(root, 'src/public/js/exam-player.js'), 'utf8');
+  assert.match(dashboard, /View Result & Review Paper/);
+  assert.match(dashboard, /exam-player\.html\?reviewAttemptId=/);
+  assert.match(dashboard, /encodeURIComponent\(attempt\.attemptId\)/);
+  assert.match(player, /getMyExamAttemptResult\(\{ attemptId: reviewAttemptId \}\)/);
+  assert.match(player, /historicalReview \? "Examination Review"/);
+  assert.match(player, /Return to Commercial Dashboard/);
+  assert.match(player, /getActiveExamSession\(\)/);
+});
