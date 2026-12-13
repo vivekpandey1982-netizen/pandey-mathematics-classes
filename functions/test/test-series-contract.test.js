@@ -16,7 +16,7 @@ test('Commercial Test Series mappings accept only commercial or both-audience ex
 test('Existing exams default to PMC-only and PMC access excludes commercial-only exams', () => {
   const source = read('functions/index.js');
   assert.match(source, /includes\(d\.accessType\) \? d\.accessType : 'pmc'/);
-  assert.match(source, /audience === 'commercial' \|\| exam\.status !== 'published'/);
+  assert.match(source, /audience !== 'commercial' && isPmcExamIdentity/);
   assert.match(source, /audience === 'pmc' \|\| audience === 'both'/);
 });
 
@@ -66,7 +66,7 @@ test('Audience restrictions are applied to both V1 and V2 saves and locked after
   const saveCallable = source.slice(source.indexOf('exports.adminSaveExam'), source.indexOf('exports.adminGetExam'));
   assert.equal((saveCallable.match(/accessType,/g) || []).length, 2);
   assert.ok(saveCallable.includes('existing.accessType') && saveCallable.includes('=== publicData.accessType'));
-  assert.match(source, /audience === 'commercial' \|\| exam\.status !== 'published'/);
+  assert.match(source, /audience !== 'commercial' && isPmcExamIdentity/);
 });
 
 test('Commercial mapping rejects duplicate exam IDs and mismatched subjects', () => {
