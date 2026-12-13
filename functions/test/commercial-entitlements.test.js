@@ -142,3 +142,14 @@ test('Razorpay order captures the exact advertised series mapping before payment
   assert.match(source, /Array\.isArray\(paymentRecord\.testsSnapshot\)/);
   assert.match(source, /!seriesSnap\.exists && !Array\.isArray\(paymentRecord\.testsSnapshot\)/);
 });
+test('Exam answer-release policies are validated, stored and enforced server-side', () => {
+  assert.match(source, /normalizeAnswerReleasePolicy/);
+  assert.match(source, /after_scheduled_end/);
+  assert.match(source, /admin_manual/);
+  assert.match(source, /function studentFacingAttempt/);
+  assert.match(source, /exports\.adminReleaseExamAnswers/);
+  assert.match(source, /exports\.getMyExamAttemptResult/);
+  assert.match(source, /answersReleased: true/);
+  assert.match(source, /answerReleaseAt: exam\.scheduledEnd/);
+});
+
