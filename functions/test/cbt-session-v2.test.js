@@ -831,7 +831,7 @@ test('Student lifecycle deactivation, archive and deletion request are audited w
   assert.equal(store.get(`students/${studentUid}`).status, 'approved');
   assert.equal(store.get(`students/${studentUid}`).lifecycleStatus, 'inactive');
   assert.ok(store.has('studentLifecycleAuditLogs/' + deactivated.auditId));
-  await assert.rejects(functions.getActiveExamSession(auth), error => error.code === 'permission-denied');
+  assert.deepEqual(await functions.getActiveExamSession(auth), { active: false });
 
   const archived = await functions.adminSetStudentLifecycle(adminRequest({
     studentUid, action: 'archive', reason: 'Course completed and record archived'
