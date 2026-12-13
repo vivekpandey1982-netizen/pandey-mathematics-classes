@@ -1,0 +1,99 @@
+name: PMC PR14 Deploy Cloud Functions to Staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_deploy:
+        description: "Explicitly confirm staging deployment"
+        required: true
+        type: choice
+        options:
+          - "NO - cancel"
+          - "DEPLOY STAGING"
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: pmc-pr14-staging-functions
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Test and deploy PR14 Functions to staging only
+    if: >-
+      github.ref == 'refs/heads/review/pr14-staging-functions-deploy' &&
+      inputs.confirm_deploy == 'DEPLOY STAGING'
+    runs-on: ubuntu-latest
+    environment: staging
+
+    steps:
+      - name: Check out the staging deployment review branch
+        uses: actions/checkout@v4
+        with:
+          ref: review/pr14-staging-functions-deploy
+
+      - name: Verify branch and fixed staging target
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/review/pr14-staging-functions-deploy"
+          echo "Branch verified: review/pr14-staging-functions-deploy"
+          echo "Firebase project is fixed to pmc-staging-2014."
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+
+      - name: Install locked Functions dependencies
+        working-directory: functions
+        run: npm ci
+
+      - name: Run Cloud Functions tests
+        working-directory: functions
+        run: npm test
+
+      - name: Authenticate to Google Cloud using Workload Identity Federation
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_STAGING_SERVICE_ACCOUNT }}
+          create_credentials_file: true
+          export_environment_variables: true
+
+      - name: Set up Google Cloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Verify required Razorpay Test Mode secrets exist
+        shell: bash
+        env:
+          PROJECT_ID: pmc-staging-2014
+        run: |
+          set -euo pipefail
+          for secret in RAZORPAY_KEY_ID RAZORPAY_KEY_SECRET RAZORPAY_WEBHOOK_SECRET; do
+            gcloud secrets describe "$secret" --project="$PROJECT_ID" >/dev/null
+            echo "Found Secret Manager entry: $secret"
+          done
+
+      - name: Install pinned Firebase CLI
+        run: npm install --global firebase-tools@15.35.0
+
+      - name: Deploy exactly the 32 PR14 Functions to staging
+        shell: bash
+        run: |
+          set -euo pipefail
+          PROJECT_ID="pmc-staging-2014"
+          TARGETS="functions:adminListExamStudents,functions:adminSaveExam,functions:adminGetExam,functions:adminSetExamAvailability,functions:adminSetStudentLifecycle,functions:getActiveExamSession,functions:getAvailableSecureExams,functions:startExam,functions:saveExamProgress,functions:submitExam,functions:getMyExamAttemptResult,functions:getMyCommercialExamHistory,functions:adminRegradeExamAttempt,functions:adminPreviewExamAnswerKeyCorrection,functions:adminApplyExamAnswerKeyCorrection,functions:adminReleaseExamAnswers,functions:adminGetExamAttemptAudit,functions:adminListTestSeriesExams,functions:adminListTestSeries,functions:adminSaveTestSeries,functions:getPublicTestSeries,functions:getMyTestSeries,functions:completeCommercialStudentRegistration,functions:getCommercialStudentProfile,functions:getMyCommercialTestSeries,functions:adminListCommercialEntitlements,functions:adminGrantCommercialEntitlement,functions:adminRevokeCommercialEntitlement,functions:adminRestoreCommercialEntitlement,functions:createRazorpayOrder,functions:verifyRazorpayPayment,functions:razorpayWebhook"
+          test "$PROJECT_ID" = "pmc-staging-2014"
+          firebase deploy --only "$TARGETS" --project "$PROJECT_ID" --config firebase.staging.deploy.json --non-interactive
+
+      - name: Deployment scope reminder
+        if: success()
+        run: |
+          echo "Completed staging Cloud Functions deployment."
+          echo "Hosting, Firestore rules, indexes, Authentication and Firestore data were not deployed."
+          echo "No production project was targeted."
