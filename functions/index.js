@@ -772,9 +772,10 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
     const audience = ['pmc', 'commercial', 'both'].includes(exam.accessType) ? exam.accessType : 'pmc';
     const pmc = pmcSnap.exists ? pmcSnap.data() : null;
     const commercial = commercialSnap.exists ? commercialSnap.data() : null;
+    const assignmentAllowed = exam.assignmentMode !== 'selected'
+      || (exam.assignmentMode === 'selected' && (exam.assignedStudentUids || []).includes(uid));
     const pmcEligible = audience !== 'commercial' && isPmcExamIdentity(pmc)
-      && String(exam.targetClass) === String(pmc.class)
-      && (exam.assignmentMode !== 'selected' || (exam.assignedStudentUids || []).includes(uid));
+      && String(exam.targetClass) === String(pmc.class) && assignmentAllowed;
     const commercialEligible = audience !== 'pmc' && isCommercialExamIdentity(request, uid, commercial);
     if (audience === 'commercial') {
       if (!commercialEligible) throw new HttpsError('permission-denied', 'An active verified commercial account is required.');
