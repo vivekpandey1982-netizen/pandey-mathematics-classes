@@ -783,7 +783,7 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
       || (exam.assignmentMode === 'selected' && (exam.assignedStudentUids || []).includes(uid));
     const pmcEligible = audience !== 'commercial' && isPmcExamIdentity(pmc)
       && String(exam.targetClass) === String(pmc.class) && assignmentAllowed;
-    const commercialEligible = audience !== 'pmc' && isCommercialExamIdentity(request, uid, commercial);
+    const commercialEligible = isCommercialExamIdentity(request, uid, commercial);
     // A purchased commercial path takes precedence for Both-audience exams.
     // This keeps a buyer's independent entitlement independent of PMC enrolment.
     const commercialEntitled = commercialEligible
@@ -1969,8 +1969,9 @@ exports.getMyCommercialTestSeries = onCall({ region: REGION }, async (request) =
       const examSnap = await db.doc('exams/' + String(item.examId || '')).get();
       if (!examSnap.exists) return null;
       const exam = examSnap.data();
-      const audience = ['commercial', 'both'].includes(exam.accessType);
-      if (!audience || exam.status !== 'published') return null;
+      // This list is derived from the buyer's entitlement snapshot. The current
+      // exam audience is descriptive for new access, not a retroactive revocation.
+      if (exam.status !== 'published') return null;
       return {
         examId: examSnap.id, category: String(item.category || 'Other'), order: Number(item.order || 1),
         title: String(exam.title || 'Secure examination'), targetClass: String(exam.targetClass || ''),
