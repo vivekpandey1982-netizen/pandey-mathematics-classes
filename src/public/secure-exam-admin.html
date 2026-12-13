@@ -1493,7 +1493,7 @@ async function loadSecureExams() {
             closeButton.addEventListener("click", () => applyExamAvailability(exam.manuallyClosed === true ? "reopen" : "close", [exam.id], closeButton));
 
             card.append(heading, detail, selectionLabel, edit, copy, correctKey, availabilityButton, closeButton);
-            if (exam.answerReleasePolicy !== "immediate" && exam.answersReleased !== true) {
+            if (["after_scheduled_end", "admin_manual"].includes(exam.answerReleasePolicy) && exam.answersReleased !== true) {
                 const releaseButton = document.createElement("button");
                 releaseButton.type = "button";
                 releaseButton.className = "secondary-button";
