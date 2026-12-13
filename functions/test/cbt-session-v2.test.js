@@ -1109,7 +1109,8 @@ test('Scheduled answer release keeps review locked until the configured closing 
   });
   assert.equal(submitted.answersReleased, false);
   assert.equal('correctIndex' in submitted.questionSnapshot[2], false);
-  exam.scheduledEnd = MockTimestamp.fromMillis(Date.now() - 1000);
+  // Release time is snapshotted into the submitted attempt; simulate the clock passing that snapshot.
+  store.get('examAttempts/' + submitted.attemptId).answerReleaseAt = MockTimestamp.fromMillis(Date.now() - 1000);
   const released = await functions.getMyExamAttemptResult({
     ...auth, data: { attemptId: submitted.attemptId }
   });
