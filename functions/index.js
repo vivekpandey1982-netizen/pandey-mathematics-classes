@@ -44,16 +44,9 @@ async function requireApprovedStudent(uid) {
 }
 
 async function resolveExamCandidate(request) {
-  const uid = requireAuth(request);
-  const [pmcSnap, commercialSnap] = await Promise.all([
-    db.doc('students/' + uid).get(),
-    db.doc('commercialStudents/' + uid).get()
-  ]);
-  return {
-    uid,
-    pmcProfile: pmcSnap.exists ? pmcSnap.data() : null,
-    commercialProfile: commercialSnap.exists ? commercialSnap.data() : null
-  };
+  // Resolve authentication only. The requested exam and stored session decide
+  // which independently valid profile is used for authorization.
+  return { uid: requireAuth(request) };
 }
 
 function isPmcExamIdentity(profile) {
@@ -720,7 +713,7 @@ exports.getAvailableSecureExams = onCall({ region: REGION }, async (request) => 
 
 exports.startExam = onCall({ region: REGION }, async (request) => {
   const identity = await resolveExamCandidate(request);
-  const { uid, pmcProfile, commercialProfile } = identity;
+  const { uid } = identity;
   const examId = String(request.data?.examId || '');
   if (!examId) throw new HttpsError('invalid-argument', 'Exam ID is required.');
   const examRef = db.doc('exams/' + examId);
