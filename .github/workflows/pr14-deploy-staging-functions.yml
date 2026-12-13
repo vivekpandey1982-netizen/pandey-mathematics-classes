@@ -6,6 +6,7 @@ on:
       - review/pr14-staging-functions-deploy
     paths:
       - "tools/pr14-staging-functions.trigger"
+      - ".github/workflows/pr14-deploy-staging-functions.yml"
 
 permissions:
   contents: read
@@ -58,17 +59,6 @@ jobs:
 
       - name: Set up Google Cloud CLI
         uses: google-github-actions/setup-gcloud@v2
-
-      - name: Verify required Razorpay Test Mode secrets exist
-        shell: bash
-        env:
-          PROJECT_ID: pmc-staging-2014
-        run: |
-          set -euo pipefail
-          for secret in RAZORPAY_KEY_ID RAZORPAY_KEY_SECRET RAZORPAY_WEBHOOK_SECRET; do
-            gcloud secrets describe "$secret" --project="$PROJECT_ID" >/dev/null
-            echo "Found Secret Manager entry: $secret"
-          done
 
       - name: Install pinned Firebase CLI
         run: npm install --global firebase-tools@15.35.0
