@@ -30,11 +30,15 @@ class MockDocRef {
   }
 }
 class MockQuery {
-  constructor(collection, field, value) { Object.assign(this, { collection, field, value }); }
+  constructor(collection, filters = []) { Object.assign(this, { collection, filters }); }
+  where(field, _operator, value) {
+    return new MockQuery(this.collection, [...this.filters, { field, value }]);
+  }
   async get() {
     const docs = [];
     for (const [path, data] of store.entries()) {
-      if (path.startsWith(`${this.collection}/`) && data?.[this.field] === this.value) {
+      const matches = this.filters.every(filter => data?.[filter.field] === filter.value);
+      if (path.startsWith(`${this.collection}/`) && matches) {
         const ref = new MockDocRef(path);
         docs.push({ id: ref.id, ref, exists: true, data: () => data });
       }
@@ -47,7 +51,7 @@ const mockDb = {
   collection(name) {
     return {
       doc(id) { return new MockDocRef(`${name}/${id || `phase3-${nextId++}`}`); },
-      where(field, _operator, value) { return new MockQuery(name, field, value); }
+      where(field, _operator, value) { return new MockQuery(name, [{ field, value }]); }
     };
   },
   async runTransaction(callback) {
@@ -929,3 +933,105 @@ test('Student reactivation restores access and clears a pending deletion request
   const access = await functions.getActiveExamSession(auth);
   assert.equal(access.active, false);
 });
+
+const commercialAuth = {
+  auth: { uid: studentUid, token: { email: 'buyer@example.com', email_verified: true } }
+};
+
+function seedCommercialExam({ audience = 'commercial', pmcStatus = 'inactive', withEntitlement = true, snapshot = true } = {}) {
+  store.clear();
+  store.set(`students/${studentUid}`, {
+    uid: studentUid, fullName: 'PMC Student', class: '10', status: pmcStatus
+  });
+  store.set(`commercialStudents/${studentUid}`, {
+    uid: studentUid, fullName: 'Commercial Buyer', class: 'Dropper',
+    email: 'buyer@example.com', accountStatus: 'active'
+  });
+  store.set('exams/commercial-exam', {
+    title: 'Commercial Mathematics Test', targetClass: '12', accessType: audience,
+    status: 'published', subjects: ['Mathematics'], totalQuestions: 1,
+    questions: [{ text: '2 + 2?', options: ['1', '2', '3', '4'], subject: 'Mathematics' }],
+    durationMinutes: 30, attemptsAllowed: 2, questionOrder: 'fixed',
+    markingScheme: { correct: 4, incorrect: -1, unattempted: 0 }
+  });
+  store.set('examAnswerKeys/commercial-exam', {
+    questions: [{ correctIndex: 3, explanation: 'Four.' }]
+  });
+  store.set('testSeries/series-commercial', {
+    title: 'JEE Mathematics Series',
+    description: 'Commercial Mathematics tests',
+    subject: 'Mathematics',
+    tests: [{ examId: 'commercial-exam', category: 'JEE Main', order: 1 }]
+  });
+  if (withEntitlement) {
+    store.set('commercialEntitlements/entitlement-commercial', {
+      uid: studentUid, seriesId: 'series-commercial', status: 'active',
+      ...(snapshot ? { testsSnapshot: [{ examId: 'commercial-exam', category: 'JEE Main', order: 1 }] } : {})
+    });
+  }
+}
+
+test('A commercial purchaser can start a commercial-only exam despite inactive PMC status and a different academic level', async () => {
+  seedCommercialExam({ audience: 'commercial', pmcStatus: 'inactive' });
+  const started = await functions.startExam({ ...commercialAuth, data: { examId: 'commercial-exam' } });
+  assert.equal(started.candidateType, 'commercial');
+  assert.equal(started.studentClass, 'Dropper');
+  assert.equal(store.get('examSessions/' + started.sessionId).candidateType, 'commercial');
+});
+
+test('A Both-audience exam uses the purchased commercial entitlement when both profiles exist', async () => {
+  seedCommercialExam({ audience: 'both', pmcStatus: 'approved' });
+  const started = await functions.startExam({ ...commercialAuth, data: { examId: 'commercial-exam' } });
+  assert.equal(started.candidateType, 'commercial');
+});
+
+test('A purchased commercial session can resume, save and submit after PMC deactivation and entitlement revocation', async () => {
+  seedCommercialExam({ audience: 'both', pmcStatus: 'approved' });
+  const started = await functions.startExam({ ...commercialAuth, data: { examId: 'commercial-exam' } });
+  store.get(`students/${studentUid}`).lifecycleStatus = 'inactive';
+  store.get('commercialEntitlements/entitlement-commercial').status = 'revoked';
+
+  const active = await functions.getActiveExamSession(commercialAuth);
+  assert.equal(active.active, true);
+  assert.equal(active.candidateType, 'commercial');
+
+  const saved = await functions.saveExamProgress({
+    ...commercialAuth,
+    data: {
+      sessionId: started.sessionId, answers: [-1], currentQuestionIndex: 0,
+      expectedRevision: 0, visited: [true], marked: [false]
+    }
+  });
+  assert.equal(saved.saved, true);
+
+  const submitted = await functions.submitExam({
+    ...commercialAuth,
+    data: { sessionId: started.sessionId, answers: [3], visited: [true], marked: [false] }
+  });
+  assert.equal(submitted.score, 4);
+  assert.equal(store.get('examSessions/' + started.sessionId).status, 'submitted');
+});
+
+test('A commercial entitlement keeps its purchased exam mapping when the current catalogue mapping changes', async () => {
+  seedCommercialExam({ audience: 'commercial', pmcStatus: 'inactive', snapshot: true });
+  store.get('testSeries/series-commercial').tests = [];
+  const started = await functions.startExam({ ...commercialAuth, data: { examId: 'commercial-exam' } });
+  assert.equal(started.candidateType, 'commercial');
+});
+
+test('Legacy commercial entitlements without a snapshot continue to use the existing series mapping', async () => {
+  seedCommercialExam({ audience: 'commercial', pmcStatus: 'inactive', snapshot: false });
+  const started = await functions.startExam({ ...commercialAuth, data: { examId: 'commercial-exam' } });
+  assert.equal(started.candidateType, 'commercial');
+});
+
+test('A suspended commercial profile remains an explicit administrator restriction', async () => {
+  seedCommercialExam({ audience: 'commercial', pmcStatus: 'inactive' });
+  const started = await functions.startExam({ ...commercialAuth, data: { examId: 'commercial-exam' } });
+  store.get(`commercialStudents/${studentUid}`).accountStatus = 'suspended';
+  await assert.rejects(
+    functions.getActiveExamSession(commercialAuth),
+    error => error.code === 'permission-denied'
+  );
+});
+
