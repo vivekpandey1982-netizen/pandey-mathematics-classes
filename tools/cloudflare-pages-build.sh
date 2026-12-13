@@ -9,6 +9,7 @@ ALLOWED_BRANCHES=(
   "feature/commercial-test-series-entitlements-v1"
   "feature/commercial-exam-authorization-v1"
   "feature/commercial-launch-readiness-v1"
+  "review/pr14-staging-functions-deploy"
 )
 
 if [[ ! " ${ALLOWED_BRANCHES[*]} " =~ " ${BRANCH} " ]]; then
