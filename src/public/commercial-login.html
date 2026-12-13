@@ -11,7 +11,7 @@
 <div id="profileFields" hidden>
 <p class="note">Complete your commercial profile. This does not change your PMC enrolment record.</p>
 <label for="name">Full name</label><input id="name" autocomplete="name" minlength="2" maxlength="100">
-<label for="class">Current class</label><select id="class"><option value="">Select class</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select>
+<label for="class">Academic level (optional)</label><select id="class"><option value="">Prefer not to specify</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option><option>Dropper</option><option>Other</option></select>
 </div>
 <button id="submit" type="submit">Continue</button></form>
 <p id="message" role="status" aria-live="polite"></p>
@@ -41,7 +41,7 @@ form.addEventListener("submit",async event=>{
    fields.hidden=false;
    nameInput.value=user.displayName||"";
    nameInput.required=true;
-   classInput.required=true;
+   classInput.required=false;
    emailInput.disabled=true;
    passwordInput.disabled=true;
    button.textContent="Complete profile";

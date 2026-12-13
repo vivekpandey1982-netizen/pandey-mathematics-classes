@@ -129,22 +129,23 @@ test('Inactive and archived students are denied access across student surfaces',
   assert.match(backendSource, /!isStudentLifecycleActive\(snap\.data\(\)\)/);
   assert.match(firestoreRules, /lifecycleStatus == "active"/);
   assert.match(studentLogin, /lifecycleStatus !== "active"/);
-  assert.match(studentPortal, /lifecycleStatus!=='active'/);
+  assert.match(studentPortal, /lifecycleStatus==='active'/);
   assert.match(studentResources, /lifecycleStatus !== "active"/);
   assert.match(practiceDashboard, /lifecycleStatus !== "active"/);
 });
 
-test('Commercial students can return through student login without bypassing PMC lifecycle checks', () => {
-  const missingProfileIndex = studentLogin.indexOf('if (!studentSnapshot.exists())');
-  const commercialCheckIndex = studentLogin.indexOf('getCommercialStudentProfile', missingProfileIndex);
-  const commercialRedirectIndex = studentLogin.indexOf('commercial-dashboard.html', missingProfileIndex);
-  const pmcApprovalIndex = studentLogin.indexOf('studentData.status !== "approved"');
-  const pmcLifecycleIndex = studentLogin.indexOf('studentData.lifecycleStatus !== "active"');
+test('Student login routes active PMC students first and falls back to verified commercial identity for other profiles', () => {
+  const pmcCheckIndex = studentLogin.indexOf('const pmcActive = Boolean(studentData');
+  const pmcRedirectIndex = studentLogin.indexOf('student-portal.html', pmcCheckIndex);
+  const commercialCheckIndex = studentLogin.indexOf('getCommercialStudentProfile', pmcRedirectIndex);
+  const commercialRedirectIndex = studentLogin.indexOf('commercial-dashboard.html', commercialCheckIndex);
+  const signOutIndex = studentLogin.indexOf('await signOut(auth)', commercialRedirectIndex);
 
-  assert.ok(missingProfileIndex >= 0);
-  assert.ok(commercialCheckIndex > missingProfileIndex);
+  assert.ok(pmcCheckIndex >= 0);
+  assert.ok(pmcRedirectIndex > pmcCheckIndex);
+  assert.ok(commercialCheckIndex > pmcRedirectIndex);
   assert.ok(commercialRedirectIndex > commercialCheckIndex);
-  assert.ok(pmcApprovalIndex > commercialRedirectIndex);
-  assert.ok(pmcLifecycleIndex > pmcApprovalIndex);
+  assert.ok(signOutIndex > commercialRedirectIndex);
+  assert.match(studentLogin, /studentData.lifecycleStatus !== "active"/);
   assert.match(studentLogin, /httpsCallable\(functions,\s*"getCommercialStudentProfile"\)/);
 });

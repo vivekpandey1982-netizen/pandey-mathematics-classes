@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
-# PR10 preview must use the isolated PMC staging Firebase project.
+# Commercial PR previews must use the isolated PMC staging Firebase project.
 set -euo pipefail
 
 BRANCH="${CF_PAGES_BRANCH:-}"
-ALLOWED_BRANCHES=("feature/commercial-student-accounts-v1" "feature/razorpay-payment-integration-v1" "feature/commercial-test-series-entitlements-v1" "feature/commercial-exam-authorization-v1")
+ALLOWED_BRANCHES=(
+  "feature/commercial-student-accounts-v1"
+  "feature/razorpay-payment-integration-v1"
+  "feature/commercial-test-series-entitlements-v1"
+  "feature/commercial-exam-authorization-v1"
+  "feature/commercial-launch-readiness-v1"
+)
 
 if [[ ! " ${ALLOWED_BRANCHES[*]} " =~ " ${BRANCH} " ]]; then
   echo "BUILD ERROR: refusing to build branch '${BRANCH:-unknown}' with this commercial test-mode preview script."

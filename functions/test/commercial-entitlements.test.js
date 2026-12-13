@@ -39,6 +39,22 @@ test('Commercial student listing returns only active entitlements for the authen
   assert.match(callable, /where\('status', '==', 'active'\)/);
 });
 
+test('Commercial attempt history is owner-scoped and returns summaries without answer-key data', () => {
+  const history = source.slice(source.indexOf('exports.getMyCommercialExamHistory'), source.indexOf('// Admin-only, audited re-evaluation'));
+  assert.match(history, /requireVerifiedCommercialIdentity/);
+  assert.match(history, /commercialStudents\//);
+  assert.match(history, /accountStatus !== 'active'/);
+  assert.match(history, /where\('studentUid', '==', uid\)/);
+  assert.match(history, /candidateType !== 'commercial'/);
+  assert.match(history, /examSessions\//);
+  assert.doesNotMatch(history, /questionSnapshot|correctAnswer|correctIndices|explanation/);
+  assert.match(source, /candidateType: session\.candidateType \|\| 'pmc'/);
+  const dashboard = fs.readFileSync(path.join(root, 'src/public/commercial-dashboard.html'), 'utf8');
+  assert.match(dashboard, /getMyCommercialExamHistory/);
+  assert.match(dashboard, /id="myAttempts"/);
+  assert.match(dashboard, /attempt\.score/);
+});
+
 test('Admin entitlement management is admin-only and records reason and actor', () => {
   for (const name of ['adminListCommercialEntitlements','adminGrantCommercialEntitlement','adminRevokeCommercialEntitlement','adminRestoreCommercialEntitlement']) {
     const start = source.indexOf('exports.' + name);
@@ -67,21 +83,50 @@ test('Entitlement and audit collections remain inaccessible to client SDKs', () 
   assert.doesNotMatch(rules, /match \/commercialEntitlementAuditLogs\//);
 });
 
-test('Existing PMC student portal structure and CBT route are not modified by commercial entitlement work', () => {
+test('PMC student portal keeps its existing learning routes and offers a separate commercial switch only to dual-profile users', () => {
   const portal = fs.readFileSync(path.join(root, 'src/public/student-portal.html'), 'utf8');
-  assert.doesNotMatch(portal, /My Test Series|commercial-dashboard/);
+  assert.doesNotMatch(portal, /My Test Series/);
   assert.match(portal, /secure-exam\.html/);
+  assert.match(portal, /id="commercialSwitch" hidden/);
+  assert.match(portal, /getCommercialStudentProfile/);
+  assert.match(portal, /location\.replace\('commercial-dashboard\.html'\)/);
 });
 
 
-test('Commercial exam sessions require verified identity and an active mapped series entitlement', () => {
-  assert.match(source, /async function resolveExamCandidate\(request\)/);
-  assert.match(source, /requireVerifiedCommercialIdentity\(request, HttpsError, requireAuth/);
-  assert.match(source, /async function authorizeCommercialExamInTransaction\(tx, uid, examId, exam, profile\)/);
+test('Commercial exam sessions require verified identity and an active purchased entitlement', () => {
+  assert.match(source, /function isCommercialExamIdentity\(request, uid, profile\)/);
+  assert.match(source, /async function hasCommercialExamEntitlementInTransaction\(tx, uid, examId\)/);
   assert.match(source, /where\('uid', '==', uid\)\.where\('status', '==', 'active'\)/);
-  assert.match(source, /item\.examId \|\| ''\) === String\(examId\)/);
-  assert.match(source, /candidateType: candidate\.candidateType/);
-  assert.match(source, /candidateType: 'commercial'/);
+  assert.match(source, /entitlement\.testsSnapshot\.some/);
+  assert.match(source, /candidateType = 'commercial'/);
+});
+
+test('Commercial access is selected for commercial-only exams even when a PMC profile exists', () => {
+  const start = source.slice(source.indexOf('exports.startExam'), source.indexOf('exports.saveExamProgress'));
+  assert.match(start, /audience === 'commercial'/);
+  assert.match(start, /audience !== 'commercial' && isPmcExamIdentity/);
+  assert.match(start, /const commercialEligible = isCommercialExamIdentity/);
+  assert.match(start, /const commercialEntitled = commercialEligible/);
+  assert.match(start, /else if \(commercialEntitled\)/);
+});
+
+test('Active sessions authorize against their stored candidate type, not current profile precedence', () => {
+  assert.match(source, /async function assertSessionIdentity\(request, uid, session, tx\)/);
+  const resume = source.slice(source.indexOf('exports.getActiveExamSession'), source.indexOf('// Student-facing exam discovery'));
+  const start = source.slice(source.indexOf('exports.startExam'), source.indexOf('exports.saveExamProgress'));
+  const save = source.slice(source.indexOf('exports.saveExamProgress'), source.indexOf('exports.submitExam'));
+  const submit = source.slice(source.indexOf('exports.submitExam'), source.indexOf('// Admin-only, audited re-evaluation'));
+  for (const block of [resume, start, save, submit]) assert.match(block, /assertSessionIdentity/);
+  assert.match(source, /session\.candidateType \|\| 'pmc'/);
+  assert.match(source, /if \(type === 'commercial'\)/);
+  assert.match(source, /if \(type === 'pmc'\)/);
+});
+
+test('Commercial session continuity does not depend on PMC profile or entitlement after start', () => {
+  const helper = source.slice(source.indexOf('async function assertSessionIdentity'), source.indexOf('async function hasCommercialExamEntitlementInTransaction'));
+  assert.match(helper, /commercialStudents\//);
+  assert.doesNotMatch(helper, /commercialEntitlements|hasCommercialExamEntitlementInTransaction/);
+  assert.match(helper, /isCommercialExamIdentity\(request, uid, snap\.data\(\)\)/);
 });
 
 test('Commercial exam access reuses the existing CBT player and keeps server-owned answer keys private', () => {
@@ -93,3 +138,37 @@ test('Commercial exam access reuses the existing CBT player and keeps server-own
   assert.doesNotMatch(player, /getDoc\(doc\(db,\s*"exams"/);
   assert.match(source, /examAnswerKeys\//);
 });
+
+
+test('Commercial exam access is based on an active purchased series, not the buyer class', () => {
+  const auth = source.slice(source.indexOf('async function hasCommercialExamEntitlementInTransaction'), source.indexOf('\nfunction asDate'));
+  assert.doesNotMatch(auth, /profile\.class|exam\.targetClass/);
+  assert.match(auth, /entitlement\.testsSnapshot/);
+  assert.match(auth, /snapshot\.data\(\)\.tests/);
+  assert.match(source, /academic level or leave it blank/i);
+});
+
+test('New payment and admin entitlements preserve the test mapping purchased or granted', () => {
+  assert.match(source, /const testsSnapshot = samePayment && Array\.isArray\(existing\.testsSnapshot\)/);
+  assert.match(source, /const testsSnapshot = Array\.isArray\(previous\?\.testsSnapshot\)/);
+  assert.match(source, /Array\.isArray\(entitlement\.testsSnapshot\)/);
+  assert.match(source, /hasCommercialExamEntitlementInTransaction/);
+});
+
+test('Razorpay order captures the exact advertised series mapping before payment confirmation', () => {
+  const create = source.slice(source.indexOf('exports.createRazorpayOrder'), source.indexOf('exports.verifyRazorpayPayment'));
+  assert.match(create, /testsSnapshot: mappedTests\.map/);
+  assert.match(source, /Array\.isArray\(paymentRecord\.testsSnapshot\)/);
+  assert.match(source, /!seriesSnap\.exists && !Array\.isArray\(paymentRecord\.testsSnapshot\)/);
+});
+test('Exam answer-release policies are validated, stored and enforced server-side', () => {
+  assert.match(source, /normalizeAnswerReleasePolicy/);
+  assert.match(source, /after_scheduled_end/);
+  assert.match(source, /admin_manual/);
+  assert.match(source, /function studentFacingAttempt/);
+  assert.match(source, /exports\.adminReleaseExamAnswers/);
+  assert.match(source, /exports\.getMyExamAttemptResult/);
+  assert.match(source, /answersReleased: true/);
+  assert.match(source, /answerReleaseAt: exam\.scheduledEnd/);
+});
+
