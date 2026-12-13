@@ -17,8 +17,10 @@ const getMySeries = httpsCallable(functions, "getMyCommercialTestSeries");
 const startExam = httpsCallable(functions, "startExam");
 onAuthStateChanged(auth,async user=>{
  if(!user){location.replace("commercial-login.html");return;}
+ let commercialVerified=false;
  try{
   const result=await getProfile(),data=result.data.profile;
+  commercialVerified=true;
   document.getElementById("greeting").textContent="Welcome, "+(data.fullName||"Student");
   status.textContent="Your commercial account is active.";
   profile.hidden=false;profile.textContent="Email: "+data.email+" · Class: "+data.class;
@@ -70,6 +72,7 @@ onAuthStateChanged(auth,async user=>{
   if(pmc&&pmc.status==="approved"&&(!pmc.lifecycleStatus||pmc.lifecycleStatus==="active"))pmcSwitch.hidden=false;
  }catch(error){
   console.error(error);
+  if(commercialVerified){status.textContent="Your commercial account is verified, but the dashboard could not load. Please refresh the page.";return;}
   try{
    const pmcSnap=await getDoc(doc(db,"students",user.uid)),pmc=pmcSnap.exists()?pmcSnap.data():null;
    if(pmc&&pmc.status==="approved"&&(!pmc.lifecycleStatus||pmc.lifecycleStatus==="active")){location.replace("student-portal.html");return;}
