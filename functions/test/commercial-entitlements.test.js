@@ -93,3 +93,11 @@ test('Commercial exam access reuses the existing CBT player and keeps server-own
   assert.doesNotMatch(player, /getDoc\(doc\(db,\s*"exams"/);
   assert.match(source, /examAnswerKeys\//);
 });
+
+
+test('Commercial exam access is based on an active purchased series, not the buyer class', () => {
+  const auth = source.slice(source.indexOf('async function authorizeCommercialExamInTransaction'), source.indexOf('\nfunction asDate'));
+  assert.doesNotMatch(auth, /profile\.class|exam\.targetClass/);
+  assert.match(auth, /active purchased test series/);
+  assert.match(source, /Academic level or leave it blank/);
+});
