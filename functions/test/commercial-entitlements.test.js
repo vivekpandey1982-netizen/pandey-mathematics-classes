@@ -67,10 +67,13 @@ test('Entitlement and audit collections remain inaccessible to client SDKs', () 
   assert.doesNotMatch(rules, /match \/commercialEntitlementAuditLogs\//);
 });
 
-test('Existing PMC student portal structure and CBT route are not modified by commercial entitlement work', () => {
+test('PMC student portal keeps its existing learning routes and offers a separate commercial switch only to dual-profile users', () => {
   const portal = fs.readFileSync(path.join(root, 'src/public/student-portal.html'), 'utf8');
-  assert.doesNotMatch(portal, /My Test Series|commercial-dashboard/);
-  assert.match(portal, /secure-exam\.html/);
+  assert.doesNotMatch(portal, /My Test Series/);
+  assert.match(portal, /secure-exam\\.html/);
+  assert.match(portal, /id="commercialSwitch" hidden/);
+  assert.match(portal, /getCommercialStudentProfile/);
+  assert.match(portal, /location\\.replace\\('commercial-dashboard\\.html'\\)/);
 });
 
 
