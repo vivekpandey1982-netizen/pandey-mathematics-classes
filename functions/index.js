@@ -1127,6 +1127,28 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
   return result;
 });
 
+// Student-owned result retrieval. Answer keys remain server-filtered until the exam release policy permits review.
+exports.getMyExamAttemptResult = onCall({ region: REGION }, async (request) => {
+  const uid = requireAuth(request);
+  const attemptId = String(request.data?.attemptId || '').trim();
+  if (!attemptId) throw new HttpsError('invalid-argument', 'Attempt ID is required.');
+  const attemptSnap = await db.doc('examAttempts/' + attemptId).get();
+  if (!attemptSnap.exists || attemptSnap.data().studentUid !== uid) {
+    throw new HttpsError('permission-denied', 'This examination result is not available to your account.');
+  }
+  const attempt = attemptSnap.data();
+  const [sessionSnap, examSnap] = await Promise.all([
+    db.doc('examSessions/' + String(attempt.sessionId || '')).get(),
+    db.doc('exams/' + String(attempt.examId || '')).get()
+  ]);
+  if (!sessionSnap.exists || sessionSnap.data().studentUid !== uid
+      || sessionSnap.data().status !== 'submitted' || sessionSnap.data().attemptId !== attemptId) {
+    throw new HttpsError('failed-precondition', 'The submitted examination session could not be verified.');
+  }
+  if (!examSnap.exists) throw new HttpsError('not-found', 'The examination is no longer available.');
+  return studentFacingAttempt({ ...attempt, attemptId }, examSnap.data(), Timestamp.now());
+});
+
 // Admin-only, audited re-evaluation of an individual submitted attempt.
 // This does not change the published answer key or any other student's result.
 exports.adminRegradeExamAttempt = onCall({ region: REGION }, async (request) => {
