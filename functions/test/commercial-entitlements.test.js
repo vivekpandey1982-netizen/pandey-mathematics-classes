@@ -39,6 +39,22 @@ test('Commercial student listing returns only active entitlements for the authen
   assert.match(callable, /where\('status', '==', 'active'\)/);
 });
 
+test('Commercial attempt history is owner-scoped and returns summaries without answer-key data', () => {
+  const history = source.slice(source.indexOf('exports.getMyCommercialExamHistory'), source.indexOf('// Admin-only, audited re-evaluation'));
+  assert.match(history, /requireVerifiedCommercialIdentity/);
+  assert.match(history, /commercialStudents\\//);
+  assert.match(history, /accountStatus !== 'active'/);
+  assert.match(history, /where\\('studentUid', '==', uid\\)/);
+  assert.match(history, /candidateType !== 'commercial'/);
+  assert.match(history, /examSessions\\//);
+  assert.doesNotMatch(history, /questionSnapshot|correctAnswer|correctIndices|explanation/);
+  assert.match(source, /candidateType: session\\.candidateType \\|\\| 'pmc'/);
+  const dashboard = fs.readFileSync(path.join(root, 'src/public/commercial-dashboard.html'), 'utf8');
+  assert.match(dashboard, /getMyCommercialExamHistory/);
+  assert.match(dashboard, /id="myAttempts"/);
+  assert.match(dashboard, /attempt\\.score/);
+});
+
 test('Admin entitlement management is admin-only and records reason and actor', () => {
   for (const name of ['adminListCommercialEntitlements','adminGrantCommercialEntitlement','adminRevokeCommercialEntitlement','adminRestoreCommercialEntitlement']) {
     const start = source.indexOf('exports.' + name);
