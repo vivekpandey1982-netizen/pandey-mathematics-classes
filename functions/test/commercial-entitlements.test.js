@@ -76,12 +76,38 @@ test('Existing PMC student portal structure and CBT route are not modified by co
 
 test('Commercial exam sessions require verified identity and an active mapped series entitlement', () => {
   assert.match(source, /async function resolveExamCandidate\(request\)/);
-  assert.match(source, /requireVerifiedCommercialIdentity\(request, HttpsError, requireAuth/);
+  assert.match(source, /function isCommercialExamIdentity\(request, uid, profile\)/);
   assert.match(source, /async function authorizeCommercialExamInTransaction\(tx, uid, examId, exam\)/);
   assert.match(source, /where\('uid', '==', uid\)\.where\('status', '==', 'active'\)/);
   assert.match(source, /item\.examId \|\| ''\) === String\(examId\)/);
-  assert.match(source, /candidateType: candidate\.candidateType/);
   assert.match(source, /candidateType: 'commercial'/);
+});
+
+test('Commercial access is selected for commercial-only exams even when a PMC profile exists', () => {
+  const start = source.slice(source.indexOf('exports.startExam'), source.indexOf('exports.saveExamProgress'));
+  assert.match(start, /audience === 'commercial'/);
+  assert.match(start, /audience !== 'commercial' && isPmcExamIdentity/);
+  assert.match(start, /audience !== 'pmc' && isCommercialExamIdentity/);
+  assert.match(start, /if \(candidateType === 'commercial'\) await authorizeCommercialExamInTransaction/);
+});
+
+test('Active sessions authorize against their stored candidate type, not current profile precedence', () => {
+  assert.match(source, /async function assertSessionIdentity\(request, uid, session, tx\)/);
+  const resume = source.slice(source.indexOf('exports.getActiveExamSession'), source.indexOf('// Student-facing exam discovery'));
+  const start = source.slice(source.indexOf('exports.startExam'), source.indexOf('exports.saveExamProgress'));
+  const save = source.slice(source.indexOf('exports.saveExamProgress'), source.indexOf('exports.submitExam'));
+  const submit = source.slice(source.indexOf('exports.submitExam'), source.indexOf('// Admin-only, audited re-evaluation'));
+  for (const block of [resume, start, save, submit]) assert.match(block, /assertSessionIdentity/);
+  assert.match(source, /session\.candidateType \|\| 'pmc'/);
+  assert.match(source, /if \(type === 'commercial'\)/);
+  assert.match(source, /if \(type === 'pmc'\)/);
+});
+
+test('Commercial session continuity does not depend on PMC profile or entitlement after start', () => {
+  const helper = source.slice(source.indexOf('async function assertSessionIdentity'), source.indexOf('async function authorizeCommercialExamInTransaction'));
+  assert.match(helper, /commercialStudents\//);
+  assert.doesNotMatch(helper, /commercialEntitlements|authorizeCommercialExamInTransaction/);
+  assert.match(helper, /requireVerifiedCommercialIdentity/);
 });
 
 test('Commercial exam access reuses the existing CBT player and keeps server-owned answer keys private', () => {
