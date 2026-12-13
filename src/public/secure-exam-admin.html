@@ -1492,6 +1492,7 @@ async function loadSecureExams() {
             closeButton.disabled = !availableToStudents;
             closeButton.addEventListener("click", () => applyExamAvailability(exam.manuallyClosed === true ? "reopen" : "close", [exam.id], closeButton));
 
+            card.append(heading, detail, selectionLabel, edit, copy, correctKey, availabilityButton, closeButton);
             if (exam.answerReleasePolicy !== "immediate" && exam.answersReleased !== true) {
                 const releaseButton = document.createElement("button");
                 releaseButton.type = "button";
@@ -1518,7 +1519,6 @@ async function loadSecureExams() {
                 released.textContent = "Answers & explanations released";
                 card.appendChild(released);
             }
-            card.append(heading, detail, selectionLabel, edit, copy, correctKey, availabilityButton, closeButton);
             list.appendChild(card);
         });
         syncAvailabilitySelectionControls();
