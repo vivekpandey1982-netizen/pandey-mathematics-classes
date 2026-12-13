@@ -86,10 +86,10 @@ test('Entitlement and audit collections remain inaccessible to client SDKs', () 
 test('PMC student portal keeps its existing learning routes and offers a separate commercial switch only to dual-profile users', () => {
   const portal = fs.readFileSync(path.join(root, 'src/public/student-portal.html'), 'utf8');
   assert.doesNotMatch(portal, /My Test Series/);
-  assert.match(portal, /secure-exam\\.html/);
+  assert.match(portal, /secure-exam\.html/);
   assert.match(portal, /id="commercialSwitch" hidden/);
   assert.match(portal, /getCommercialStudentProfile/);
-  assert.match(portal, /location\\.replace\\('commercial-dashboard\\.html'\\)/);
+  assert.match(portal, /location\.replace\('commercial-dashboard\.html'\)/);
 });
 
 
