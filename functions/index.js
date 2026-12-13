@@ -2133,23 +2133,29 @@ async function preparePaymentEntitlement(tx, paymentRef, paymentRecord, paymentI
   const entitlementRef = db.doc('commercialEntitlements/' + commercialEntitlementId(uid, seriesId));
   const seriesRef = db.doc('testSeries/' + seriesId);
   const [seriesSnap, entitlementSnap] = await Promise.all([tx.get(seriesRef), tx.get(entitlementRef)]);
-  if (!seriesSnap.exists) throw new HttpsError('failed-precondition', 'The purchased test series no longer exists.');
-  const series = seriesSnap.data();
+  if (!seriesSnap.exists && !Array.isArray(paymentRecord.testsSnapshot)) {
+    throw new HttpsError('failed-precondition', 'The purchased test series and its checkout snapshot are unavailable.');
+  }
+  const series = seriesSnap.exists ? seriesSnap.data() : {};
   const existing = entitlementSnap.exists ? entitlementSnap.data() : null;
   const samePayment = existing && existing.paymentId === paymentId;
   const now = FieldValue.serverTimestamp();
-  const currentTestsSnapshot = Array.isArray(series.tests) ? series.tests.map(item => ({
-    examId: String(item.examId || ''), category: String(item.category || 'Other'), order: Number(item.order || 1)
-  })) : [];
+  const currentTestsSnapshot = Array.isArray(paymentRecord.testsSnapshot)
+    ? paymentRecord.testsSnapshot.map(item => ({
+      examId: String(item.examId || ''), category: String(item.category || 'Other'), order: Number(item.order || 1)
+    }))
+    : (Array.isArray(series.tests) ? series.tests.map(item => ({
+      examId: String(item.examId || ''), category: String(item.category || 'Other'), order: Number(item.order || 1)
+    })) : []);
   const testsSnapshot = samePayment && Array.isArray(existing.testsSnapshot)
     ? existing.testsSnapshot : currentTestsSnapshot;
   const entitlement = {
     uid, seriesId, seriesTitle: String(samePayment && existing.seriesTitle
       ? existing.seriesTitle : (paymentRecord.seriesTitle || series.title || 'Test Series')),
     seriesDescription: String(samePayment && existing.seriesDescription
-      ? existing.seriesDescription : (series.description || '')),
+      ? existing.seriesDescription : (paymentRecord.seriesDescription || series.description || '')),
     seriesSubject: String(samePayment && existing.seriesSubject
-      ? existing.seriesSubject : (series.subject || '')),
+      ? existing.seriesSubject : (paymentRecord.seriesSubject || series.subject || '')),
     testsSnapshot,
     status: samePayment ? String(existing.status || 'active') : 'active',
     grantSource: 'payment', paymentId,
@@ -2207,6 +2213,10 @@ exports.createRazorpayOrder = onCall({ region: REGION, secrets: [RAZORPAY_KEY_ID
   }
   await paymentRef.create({
     uid, email, seriesId, seriesTitle: String(series.title || 'Test Series'),
+    seriesDescription: String(series.description || ''), seriesSubject: String(series.subject || ''),
+    testsSnapshot: mappedTests.map(item => ({
+      examId: String(item.examId || ''), category: String(item.category || 'Other'), order: Number(item.order || 1)
+    })),
     amountPaise, currency: 'INR', razorpayOrderId: String(order.id),
     status: 'created', mode: 'test', createdAt: FieldValue.serverTimestamp(),
     updatedAt: FieldValue.serverTimestamp()
