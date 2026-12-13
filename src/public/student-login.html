@@ -263,6 +263,7 @@ import "./js/student-active-exam-guard.js";
 import { app, auth, db, functions } from "./js/firebase-client.js";
 import { createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, updateProfile } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
 import { doc, getDoc, serverTimestamp, setDoc } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
+import { httpsCallable } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
 
 
 
@@ -369,9 +370,19 @@ import { doc, getDoc, serverTimestamp, setDoc } from "https://www.gstatic.com/fi
                 const studentSnapshot = await getDoc(studentRef);
 
                 if (!studentSnapshot.exists()) {
-                    await signOut(auth);
-                    showMessage(loginMessage, "Student profile not found. Please contact the institute.", "error");
-                    return;
+                    try {
+                        const getCommercialStudentProfile = httpsCallable(functions, "getCommercialStudentProfile");
+                        await getCommercialStudentProfile();
+
+                        document.getElementById("loginForm").reset();
+                        window.location.href = "commercial-dashboard.html";
+                        return;
+                    } catch (commercialError) {
+                        console.warn("Commercial profile verification failed:", commercialError);
+                        await signOut(auth);
+                        showMessage(loginMessage, "No active PMC or commercial student profile was found. Please contact the institute.", "error");
+                        return;
+                    }
                 }
 
                 const studentData = studentSnapshot.data();
