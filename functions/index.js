@@ -61,10 +61,9 @@ async function resolveExamCandidate(request) {
   return { uid, candidateType: 'commercial', profile: commercialSnap.data() };
 }
 
-async function authorizeCommercialExamInTransaction(tx, uid, examId, exam, profile) {
-  if (String(profile.class || '') !== String(exam.targetClass || '')) {
-    throw new HttpsError('permission-denied', 'This examination is not available for your commercial student class.');
-  }
+async function authorizeCommercialExamInTransaction(tx, uid, examId, exam) {
+  // Commercial access is granted by the purchased series, not the buyer's
+  // self-reported school class. Exam targetClass remains descriptive metadata.
   const entitlementQuery = db.collection('commercialEntitlements')
     .where('uid', '==', uid).where('status', '==', 'active');
   const entitlementSnap = await tx.get(entitlementQuery);
@@ -768,7 +767,7 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
     }
 
     if (candidate.candidateType === 'commercial') {
-      await authorizeCommercialExamInTransaction(tx, uid, examId, exam, studentRecord);
+      await authorizeCommercialExamInTransaction(tx, uid, examId, exam);
     }
     const participation = participationSnap.exists ? participationSnap.data() : { attemptCount: 0, activeSessionId: null };
     if (exam.manuallyClosed === true) throw new HttpsError('failed-precondition', 'This examination has been closed by the institute.');
@@ -1846,8 +1845,8 @@ function normalizeCommercialStudentProfile(data) {
   if (fullName.length < 2 || fullName.length > 100) {
     throw new HttpsError('invalid-argument', 'Enter a name between 2 and 100 characters.');
   }
-  if (!/^(6|7|8|9|10|11|12)$/.test(studentClass)) {
-    throw new HttpsError('invalid-argument', 'Choose a class from 6 to 12.');
+  if (studentClass && !/^(6|7|8|9|10|11|12|Dropper|Other)$/i.test(studentClass)) {
+    throw new HttpsError('invalid-argument', 'Choose a valid academic level or leave it blank.');
   }
   return { fullName, class: studentClass };
 }
