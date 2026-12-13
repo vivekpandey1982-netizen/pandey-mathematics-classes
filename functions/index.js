@@ -1102,6 +1102,7 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
     }, 0);
     const percentage = maxScore > 0 ? Math.round((score / maxScore) * 10000) / 100 : 0;
     const attempt = {
+      candidateType: session.candidateType || 'pmc',
       studentUid: uid, studentName: session.studentName, studentClass: session.studentClass,
       examId: session.examId, examTitle: session.examTitle, sessionId,
       score: Math.round(score * 100) / 100, maxScore: Math.round(maxScore * 100) / 100, percentage,
@@ -1148,6 +1149,50 @@ exports.getMyExamAttemptResult = onCall({ region: REGION }, async (request) => {
   }
   if (!examSnap.exists) throw new HttpsError('not-found', 'The examination is no longer available.');
   return studentFacingAttempt({ ...attempt, attemptId }, examSnap.data(), Timestamp.now());
+});
+
+// Commercial-owned attempt history. Return summaries only; detailed answers remain behind
+// getMyExamAttemptResult, which verifies ownership and applies the answer-release policy.
+exports.getMyCommercialExamHistory = onCall({ region: REGION }, async (request) => {
+  const { uid, email } = requireVerifiedCommercialIdentity(request, HttpsError, requireAuth);
+  const profileSnap = await db.doc('commercialStudents/' + uid).get();
+  if (!profileSnap.exists || profileSnap.data().accountStatus !== 'active') {
+    throw new HttpsError('permission-denied', 'Your active commercial student profile is required.');
+  }
+  requireVerifiedCommercialIdentity(request, HttpsError, requireAuth, profileSnap.data().email || email);
+
+  const snapshot = await db.collection('examAttempts').where('studentUid', '==', uid).get();
+  const rows = await Promise.all(snapshot.docs.map(async attemptDoc => {
+    const attempt = attemptDoc.data();
+    let candidateType = attempt.candidateType;
+    // Older attempts predate the candidateType snapshot on the attempt record.
+    if (!candidateType && attempt.sessionId) {
+      const sessionSnap = await db.doc('examSessions/' + String(attempt.sessionId)).get();
+      candidateType = sessionSnap.exists ? (sessionSnap.data().candidateType || 'pmc') : 'pmc';
+    }
+    if (candidateType !== 'commercial') return null;
+    const submittedAt = attempt.submittedAt?.toDate?.()?.toISOString?.() || null;
+    return {
+      attemptId: attemptDoc.id,
+      examId: String(attempt.examId || ''),
+      examTitle: String(attempt.examTitle || 'Secure examination'),
+      score: Number(attempt.score || 0),
+      maxScore: Number(attempt.maxScore || 0),
+      percentage: Number(attempt.percentage || 0),
+      totalQuestions: Number(attempt.totalQuestions || 0),
+      correctCount: Number(attempt.correctCount || 0),
+      incorrectCount: Number(attempt.incorrectCount || 0),
+      unattemptedCount: Number(attempt.unattemptedCount || 0),
+      partialCount: Number(attempt.partialCount || 0),
+      elapsedSeconds: Number(attempt.elapsedSeconds || 0),
+      durationMinutes: Number(attempt.durationMinutes || 0),
+      submittedAt,
+      autoSubmitted: attempt.autoSubmitted === true
+    };
+  }));
+  return {
+    attempts: rows.filter(Boolean).sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')))
+  };
 });
 
 // Admin-only, audited re-evaluation of an individual submitted attempt.
