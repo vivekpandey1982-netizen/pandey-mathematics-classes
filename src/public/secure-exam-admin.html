@@ -490,6 +490,15 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
             <div><label for="examStatus">Student availability</label><select id="examStatus"><option value="publish-now">Publish immediately</option><option value="scheduled">Schedule for later</option><option value="inactive">Inactive (not visible)</option></select><p class="hint">Scheduled examinations appear as Upcoming. Students can start only during the configured time window. All times are interpreted in Indian Standard Time (IST).</p></div>
             <div><label for="examStart">Start date and time (optional)</label><input type="datetime-local" id="examStart"></div>
             <div><label for="examEnd">End date and time (optional)</label><input type="datetime-local" id="examEnd"></div>
+            <div>
+                <label for="examAnswerReleasePolicy">Correct answers &amp; explanations</label>
+                <select id="examAnswerReleasePolicy">
+                    <option value="immediate">Immediately after each submission</option>
+                    <option value="after_scheduled_end">After scheduled examination closing time</option>
+                    <option value="admin_manual">Only when administrator releases them</option>
+                </select>
+                <p class="hint">Marks and performance report are always shown immediately. This setting controls only correct answers and explanations. Scheduled release requires an examination closing time. Admins can also release delayed answers early.</p>
+            </div>
             <div><label for="examAttemptsAllowed">Attempts allowed per student</label><select id="examAttemptsAllowed"><option value="1">1 attempt</option><option value="2">2 attempts</option><option value="3">3 attempts</option><option value="unlimited">Unlimited</option></select></div>
             <div><label for="examShuffle">Question order</label><select id="examShuffle"><option value="fixed">Fixed order</option><option value="shuffle">Shuffle questions</option></select></div>
             <div class="full-width"><label for="examInstructions">Instructions for students</label><textarea id="examInstructions" placeholder="Enter examination instructions (optional)"></textarea></div>
@@ -912,6 +921,7 @@ function collectExamConfiguration() {
         availability: $("examStatus").value,
         scheduledStart: istInputToIso($("examStart").value),
         scheduledEnd: istInputToIso($("examEnd").value),
+        answerReleasePolicy: $("examAnswerReleasePolicy").value || "immediate",
         attemptsAllowed: $("examAttemptsAllowed").value === "unlimited" ? "unlimited" : Number($("examAttemptsAllowed").value),
         questionOrder: $("examShuffle").value,
         instructions: $("examInstructions").value.trim()
@@ -1243,6 +1253,9 @@ async function saveSecureExam(action) {
             if (config.scheduledStart && config.scheduledEnd && new Date(config.scheduledEnd) <= new Date(config.scheduledStart)) {
                 throw new Error("The closing time must be later than the opening time.");
             }
+            if (config.answerReleasePolicy === "after_scheduled_end" && !config.scheduledEnd) {
+                throw new Error("Choose an examination closing time for scheduled answer release.");
+            }
             if (config.availability === "scheduled") {
                 if (!config.scheduledStart) throw new Error("Choose an opening date and time before scheduling this examination.");
                 if (new Date(config.scheduledStart).getTime() <= Date.now()) {
@@ -1381,6 +1394,7 @@ async function populateExamCreator(fullExam, examId, copyMode = false) {
     $("examAttemptsAllowed").value = String(fullExam.attemptsAllowed ?? 1);
     $("examStart").value = copyMode ? "" : dateToIstInput(fullExam.scheduledStart);
     $("examEnd").value = copyMode ? "" : dateToIstInput(fullExam.scheduledEnd);
+    $("examAnswerReleasePolicy").value = copyMode ? "immediate" : (["immediate","after_scheduled_end","admin_manual"].includes(fullExam.answerReleasePolicy) ? fullExam.answerReleasePolicy : "immediate");
     const loadedStart = fullExam.scheduledStart ? new Date(fullExam.scheduledStart).getTime() : 0;
     $("examStatus").value = copyMode ? "inactive" : (fullExam.status === "inactive" ? "inactive" : loadedStart > Date.now() ? "scheduled" : "publish-now");
     examDraftQuestions = Array.isArray(fullExam.questions) ? JSON.parse(JSON.stringify(fullExam.questions)) : [];
@@ -1478,6 +1492,32 @@ async function loadSecureExams() {
             closeButton.disabled = !availableToStudents;
             closeButton.addEventListener("click", () => applyExamAvailability(exam.manuallyClosed === true ? "reopen" : "close", [exam.id], closeButton));
 
+            if (exam.answerReleasePolicy !== "immediate" && exam.answersReleased !== true) {
+                const releaseButton = document.createElement("button");
+                releaseButton.type = "button";
+                releaseButton.className = "secondary-button";
+                releaseButton.textContent = "Release Answers Now";
+                releaseButton.title = "Make correct answers and explanations available to students who have submitted this examination.";
+                releaseButton.addEventListener("click", async () => {
+                    if (!window.confirm("Release correct answers and explanations to all students who have submitted this examination? This cannot be undone.")) return;
+                    releaseButton.disabled = true;
+                    try {
+                        await httpsCallable(functions, "adminReleaseExamAnswers")({ examId: exam.id });
+                        exam.answersReleased = true;
+                        releaseButton.textContent = "Answers Released";
+                    } catch (error) {
+                        console.error(error);
+                        releaseButton.disabled = false;
+                        window.alert(error?.message || "Could not release answers.");
+                    }
+                });
+                card.appendChild(releaseButton);
+            } else if (exam.answersReleased === true) {
+                const released = document.createElement("span");
+                released.className = "resource-meta";
+                released.textContent = "Answers & explanations released";
+                card.appendChild(released);
+            }
             card.append(heading, detail, selectionLabel, edit, copy, correctKey, availabilityButton, closeButton);
             list.appendChild(card);
         });
