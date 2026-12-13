@@ -1039,3 +1039,13 @@ test('A suspended commercial profile remains an explicit administrator restricti
   );
 });
 
+test('A purchased exam remains commercially accessible if its audience metadata is later changed', async () => {
+  seedCommercialExam({ audience: 'commercial', pmcStatus: 'inactive' });
+  store.get('exams/commercial-exam').accessType = 'pmc';
+  const started = await functions.startExam({ ...commercialAuth, data: { examId: 'commercial-exam' } });
+  assert.equal(started.candidateType, 'commercial');
+  const owned = await functions.getMyCommercialTestSeries(commercialAuth);
+  assert.equal(owned.series.length, 1);
+  assert.equal(owned.series[0].tests.length, 1);
+});
+
