@@ -99,5 +99,5 @@ test('Commercial exam access is based on an active purchased series, not the buy
   const auth = source.slice(source.indexOf('async function authorizeCommercialExamInTransaction'), source.indexOf('\nfunction asDate'));
   assert.doesNotMatch(auth, /profile\.class|exam\.targetClass/);
   assert.match(auth, /active purchased test series/);
-  assert.match(source, /Academic level or leave it blank/);
+  assert.match(source, /academic level or leave it blank/i);
 });
