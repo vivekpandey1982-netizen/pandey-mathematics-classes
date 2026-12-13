@@ -87,19 +87,26 @@ async function assertSessionIdentity(request, uid, session, tx) {
   throw new HttpsError('permission-denied', 'This examination session has an invalid account type.');
 }
 
-async function authorizeCommercialExamInTransaction(tx, uid, examId, exam) {
-  // Commercial access is granted by the purchased series, not the buyer's
-  // self-reported school class. Exam targetClass remains descriptive metadata.
+async function hasCommercialExamEntitlementInTransaction(tx, uid, examId) {
   const entitlementQuery = db.collection('commercialEntitlements')
     .where('uid', '==', uid).where('status', '==', 'active');
   const entitlementSnap = await tx.get(entitlementQuery);
-  const seriesIds = [...new Set(entitlementSnap.docs.map(doc => String(doc.data().seriesId || '')).filter(Boolean))];
-  if (!seriesIds.length) throw new HttpsError('permission-denied', 'You do not have an active entitlement for this examination.');
-  const seriesSnaps = await Promise.all(seriesIds.map(seriesId => tx.get(db.doc('testSeries/' + seriesId))));
-  const entitled = seriesSnaps.some(snapshot => snapshot.exists
+  const legacySeriesIds = new Set();
+  for (const doc of entitlementSnap.docs) {
+    const entitlement = doc.data();
+    // New purchases retain the exact mapped tests included at purchase time.
+    if (Array.isArray(entitlement.testsSnapshot)) {
+      if (entitlement.testsSnapshot.some(item => String(item.examId || '') === String(examId))) return true;
+      continue;
+    }
+    // Backward compatibility for entitlements created before purchase snapshots.
+    const seriesId = String(entitlement.seriesId || '');
+    if (seriesId) legacySeriesIds.add(seriesId);
+  }
+  const seriesSnaps = await Promise.all([...legacySeriesIds].map(seriesId => tx.get(db.doc('testSeries/' + seriesId))));
+  return seriesSnaps.some(snapshot => snapshot.exists
     && Array.isArray(snapshot.data().tests)
     && snapshot.data().tests.some(item => String(item.examId || '') === String(examId)));
-  if (!entitled) throw new HttpsError('permission-denied', 'This examination is not included in your active purchased test series.');
 }
 
 function asDate(value, fieldName) {
@@ -777,18 +784,24 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
     const pmcEligible = audience !== 'commercial' && isPmcExamIdentity(pmc)
       && String(exam.targetClass) === String(pmc.class) && assignmentAllowed;
     const commercialEligible = audience !== 'pmc' && isCommercialExamIdentity(request, uid, commercial);
+    // A purchased commercial path takes precedence for Both-audience exams.
+    // This keeps a buyer's independent entitlement independent of PMC enrolment.
+    const commercialEntitled = commercialEligible
+      ? await hasCommercialExamEntitlementInTransaction(tx, uid, examId)
+      : false;
     if (audience === 'commercial') {
       if (!commercialEligible) throw new HttpsError('permission-denied', 'An active verified commercial account is required.');
+      if (!commercialEntitled) throw new HttpsError('permission-denied', 'This examination is not included in your active purchased test series.');
+      candidateType = 'commercial'; studentRecord = commercial;
+    } else if (commercialEntitled) {
       candidateType = 'commercial'; studentRecord = commercial;
     } else if (pmcEligible) {
       candidateType = 'pmc'; studentRecord = pmc;
     } else if (commercialEligible) {
-      candidateType = 'commercial'; studentRecord = commercial;
+      throw new HttpsError('permission-denied', 'This examination is not included in your active purchased test series.');
     } else {
       throw new HttpsError('permission-denied', 'This examination is not available to your account.');
     }
-
-    if (candidateType === 'commercial') await authorizeCommercialExamInTransaction(tx, uid, examId, exam);
     const participation = participationSnap.exists ? participationSnap.data() : { attemptCount: 0, activeSessionId: null };
     if (exam.manuallyClosed === true) throw new HttpsError('failed-precondition', 'This examination has been closed by the institute.');
     if (exam.scheduledStart && now.toMillis() < exam.scheduledStart.toMillis()) throw new HttpsError('failed-precondition', 'This exam has not started yet.');
@@ -1947,9 +1960,12 @@ exports.getMyCommercialTestSeries = onCall({ region: REGION }, async (request) =
   const entries = await Promise.all(entitlementSnap.docs.map(async doc => {
     const entitlement = doc.data();
     const seriesSnap = await db.doc('testSeries/' + String(entitlement.seriesId)).get();
-    if (!seriesSnap.exists) return null;
-    const series = seriesSnap.data();
-    const exams = await Promise.all((Array.isArray(series.tests) ? series.tests : []).map(async item => {
+    const series = seriesSnap.exists ? seriesSnap.data() : {};
+    const mappings = Array.isArray(entitlement.testsSnapshot)
+      ? entitlement.testsSnapshot
+      : (Array.isArray(series.tests) ? series.tests : []);
+    if (!seriesSnap.exists && !Array.isArray(entitlement.testsSnapshot)) return null;
+    const exams = await Promise.all(mappings.map(async item => {
       const examSnap = await db.doc('exams/' + String(item.examId || '')).get();
       if (!examSnap.exists) return null;
       const exam = examSnap.data();
@@ -1969,8 +1985,9 @@ exports.getMyCommercialTestSeries = onCall({ region: REGION }, async (request) =
     }));
     return {
       id: String(entitlement.seriesId), entitlementId: doc.id,
-      title: String(series.title || entitlement.seriesTitle || 'Test Series'),
-      description: String(series.description || ''), subject: String(series.subject || ''),
+      title: String(entitlement.seriesTitle || series.title || 'Test Series'),
+      description: String(entitlement.seriesDescription || series.description || ''),
+      subject: String(entitlement.seriesSubject || series.subject || ''),
       purchasedAt: entitlement.purchasedAt?.toDate?.()?.toISOString?.() || null,
       tests: exams.filter(Boolean).sort((a,b) => a.category.localeCompare(b.category) || a.order-b.order)
     };
@@ -2024,8 +2041,17 @@ exports.adminGrantCommercialEntitlement = onCall({ region: REGION }, async (requ
     const previous = entitlementSnap.exists ? entitlementSnap.data() : null;
     if (previous?.status === 'active') throw new HttpsError('already-exists', 'This student already has active access to this series.');
     const now = FieldValue.serverTimestamp();
+    const series = seriesSnap.data();
+    const testsSnapshot = Array.isArray(previous?.testsSnapshot)
+      ? previous.testsSnapshot
+      : (Array.isArray(series.tests) ? series.tests.map(item => ({
+        examId: String(item.examId || ''), category: String(item.category || 'Other'), order: Number(item.order || 1)
+      })) : []);
     tx.set(entitlementRef, {
-      uid, seriesId, seriesTitle: String(seriesSnap.data().title || 'Test Series'),
+      uid, seriesId, seriesTitle: String(previous?.seriesTitle || series.title || 'Test Series'),
+      seriesDescription: String(previous?.seriesDescription || series.description || ''),
+      seriesSubject: String(previous?.seriesSubject || series.subject || ''),
+      testsSnapshot,
       status: 'active', grantSource: 'admin', grantedBy: adminUid, grantReason: reason,
       createdAt: previous?.createdAt || now, updatedAt: now, restoredAt: previous ? now : null
     }, { merge: true });
@@ -2112,8 +2138,19 @@ async function preparePaymentEntitlement(tx, paymentRef, paymentRecord, paymentI
   const existing = entitlementSnap.exists ? entitlementSnap.data() : null;
   const samePayment = existing && existing.paymentId === paymentId;
   const now = FieldValue.serverTimestamp();
+  const currentTestsSnapshot = Array.isArray(series.tests) ? series.tests.map(item => ({
+    examId: String(item.examId || ''), category: String(item.category || 'Other'), order: Number(item.order || 1)
+  })) : [];
+  const testsSnapshot = samePayment && Array.isArray(existing.testsSnapshot)
+    ? existing.testsSnapshot : currentTestsSnapshot;
   const entitlement = {
-    uid, seriesId, seriesTitle: String(paymentRecord.seriesTitle || series.title || 'Test Series'),
+    uid, seriesId, seriesTitle: String(samePayment && existing.seriesTitle
+      ? existing.seriesTitle : (paymentRecord.seriesTitle || series.title || 'Test Series')),
+    seriesDescription: String(samePayment && existing.seriesDescription
+      ? existing.seriesDescription : (series.description || '')),
+    seriesSubject: String(samePayment && existing.seriesSubject
+      ? existing.seriesSubject : (series.subject || '')),
+    testsSnapshot,
     status: samePayment ? String(existing.status || 'active') : 'active',
     grantSource: 'payment', paymentId,
     amountPaise: Number(paymentRecord.amountPaise), currency: 'INR',
