@@ -4,7 +4,7 @@
 :root{--navy:#102a56;--gold:#d4a33d;--ink:#1c2b40;--muted:#64748b;--line:#dbe3ed;--paper:#f4f7fb}*{box-sizing:border-box}body{margin:0;background:var(--paper);font-family:Arial,sans-serif;color:var(--ink)}header{background:var(--navy);color:#fff;padding:25px 16px;text-align:center;border-bottom:4px solid var(--gold)}header h1{font-size:23px;margin:0 0 6px}header p{margin:0;color:#dce6f3}.wrap{max-width:900px;margin:28px auto;padding:0 16px}.panel{background:#fff;border:1px solid var(--line);border-radius:13px;padding:22px;margin-bottom:16px}.muted{color:var(--muted);line-height:1.6}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:15px}.empty{border:1px dashed #cbd5e1;border-radius:10px;padding:22px;text-align:center;color:var(--muted);line-height:1.6}button,a.action{display:inline-block;border:0;border-radius:8px;padding:11px 15px;background:var(--navy);color:#fff;text-decoration:none;font-weight:700;cursor:pointer}footer{text-align:center;color:var(--muted);font-size:12px;padding:22px}
 </style></head><body><header><h1>Pandey Mathematics Classes</h1><p>Commercial Student Dashboard</p></header>
 <main class="wrap"><section class="panel"><h2 id="greeting">Loading your account…</h2><p id="status" class="muted">Verifying your commercial profile.</p><div id="profile" hidden class="muted"></div></section>
-<section class="grid"><article class="panel"><h2>My Test Series</h2><div id="mySeries" class="empty">Loading your purchased test series…</div></article><article class="panel"><h2>Explore Test Series</h2><p class="muted">Browse the test series offered by Pandey Mathematics Classes.</p><a class="action" href="test-series.html">View Test Series</a></article></section>
+<section class="grid"><article class="panel"><h2>My Test Series</h2><div id="mySeries" class="empty">Loading your purchased test series…</div></article><article class="panel"><h2>Explore Test Series</h2><p class="muted">Browse the test series offered by Pandey Mathematics Classes.</p><a class="action" href="test-series.html">View Test Series</a></article></section><section class="panel"><h2>My Examination Attempts</h2><p class="muted">Your completed commercial examinations and score summaries.</p><div id="myAttempts" class="empty">Loading your attempt history…</div></section>
 <p id="pmcSwitch" hidden style="color:#64748b">You also have active PMC student access. <a href="student-portal.html">Open Student Portal</a></p><p><button id="logout" hidden>Sign out</button></p></main><footer>PMC · Rohtak, Haryana</footer>
 <script type="module">
 import {auth,db,functions} from "./js/firebase-client.js";
@@ -14,6 +14,7 @@ import {doc,getDoc} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-fir
 const status=document.getElementById("status"),profile=document.getElementById("profile"),logout=document.getElementById("logout"),pmcSwitch=document.getElementById("pmcSwitch");
 const getProfile = httpsCallable(functions, "getCommercialStudentProfile");
 const getMySeries = httpsCallable(functions, "getMyCommercialTestSeries");
+const getMyHistory = httpsCallable(functions, "getMyCommercialExamHistory");
 const startExam = httpsCallable(functions, "startExam");
 onAuthStateChanged(auth,async user=>{
  if(!user){location.replace("commercial-login.html");return;}
@@ -67,6 +68,36 @@ onAuthStateChanged(auth,async user=>{
    });
   }
   logout.hidden=false;
+  const attemptsHost=document.getElementById("myAttempts");
+  try{
+   const historyResult=await getMyHistory();
+   const attempts=Array.isArray(historyResult.data.attempts)?historyResult.data.attempts:[];
+   attemptsHost.replaceChildren();
+   if(!attempts.length){
+    attemptsHost.className="empty";
+    attemptsHost.textContent="No completed commercial examinations yet. Your submitted attempts will appear here.";
+   }else{
+    attemptsHost.className="";
+    attempts.forEach(attempt=>{
+     const card=document.createElement("article");
+     card.style.cssText="border:1px solid #dbe3ed;border-radius:10px;padding:15px;margin:10px 0";
+     const title=document.createElement("h3");title.textContent=attempt.examTitle;
+     const date=document.createElement("p");date.className="muted";
+     date.textContent=attempt.submittedAt?new Date(attempt.submittedAt).toLocaleString():"Submission date unavailable";
+     const score=document.createElement("p");
+     score.textContent="Score: "+attempt.score+" / "+attempt.maxScore+" ("+attempt.percentage+"%)";
+     const counts=document.createElement("p");counts.className="muted";
+     counts.textContent="Questions: "+attempt.totalQuestions+" · Correct: "+attempt.correctCount+" · Incorrect: "+attempt.incorrectCount+" · Unattempted: "+attempt.unattemptedCount+(attempt.partialCount?" · Partial: "+attempt.partialCount:"");
+     const duration=document.createElement("p");duration.className="muted";
+     duration.textContent="Time used: "+Math.floor(attempt.elapsedSeconds/60)+" min "+(attempt.elapsedSeconds%60)+" sec"+(attempt.autoSubmitted?" · Auto-submitted":"");
+     card.append(title,date,score,counts,duration);attemptsHost.append(card);
+    });
+   }
+  }catch(historyError){
+   console.error("Commercial attempt history could not be loaded:",historyError);
+   attemptsHost.className="empty";
+   attemptsHost.textContent="Unable to load your attempt history right now. Please refresh the page.";
+  }
   const pmcSnap=await getDoc(doc(db,"students",user.uid));
   const pmc=pmcSnap.exists()?pmcSnap.data():null;
   if(pmc&&pmc.status==="approved"&&(!pmc.lifecycleStatus||pmc.lifecycleStatus==="active"))pmcSwitch.hidden=false;
