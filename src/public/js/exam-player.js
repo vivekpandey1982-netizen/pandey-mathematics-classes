@@ -17,6 +17,8 @@ const ui = {
   tabWarningMessage: $("tabSwitchWarningMessage"), tabWarningAcknowledge: $("acknowledgeTabSwitchWarning")
 };
 let student = null, exam = null, timerHandle = null, saveHandle = null, mutationVersion = 0;
+const reviewAttemptId = new URLSearchParams(window.location.search).get("reviewAttemptId");
+let historicalReview = false;
 let saveInFlight = false, saveQueued = false, submitting = false, submitted = false, deadlineReached = false, revisionConflict = false;
 let tabSwitchCount = 0, pendingKey = "", tabWarningKey = "", lastAcknowledgedTabSwitchCount = 0, visibilityAttached = false, initializedUid = "";
 const errorText = error => error?.message || error?.details || "An unexpected error occurred.";
@@ -161,8 +163,8 @@ function showResult(result) {
   submitted=true;
   if(ui.tabWarningDialog?.open) ui.tabWarningDialog.close();if(saveHandle)clearTimeout(saveHandle);if(timerHandle)clearInterval(timerHandle);if(visibilityAttached)document.removeEventListener("visibilitychange",onVisibility);sessionStorage.removeItem(pendingKey);
   ui.main.hidden=true;ui.loading.hidden=true;ui.result.hidden=false;ui.title.textContent="Examination submitted";ui.save.textContent="Submission recorded";ui.save.className="save-status";ui.timer.textContent="SUBMITTED";
-  const panel=document.createElement("div");panel.className="result-panel";const h=document.createElement("h1");h.textContent="Examination Submitted Successfully";const score=document.createElement("div");score.className="result-score";score.textContent=`${result.score??"—"} / ${result.maxScore??"—"} marks`;const summary=document.createElement("p");const partialText=result.partialCount==null?"":` · ${result.partialCount} partial`;summary.textContent=`${result.percentage??0}% · ${result.correctCount??0} correct · ${result.incorrectCount??0} incorrect${partialText} · ${result.unattemptedCount??0} unattempted`;
-  const note=document.createElement("p");note.textContent=result.autoSubmitted?"The server recorded this as a time-expired submission.":"Your answers have been saved and graded.";panel.append(h,score,summary,note);
+  const panel=document.createElement("div");panel.className="result-panel";const h=document.createElement("h1");h.textContent=historicalReview?"Examination Review":"Examination Submitted Successfully";const score=document.createElement("div");score.className="result-score";score.textContent=`${result.score??"—"} / ${result.maxScore??"—"} marks`;const summary=document.createElement("p");const partialText=result.partialCount==null?"":` · ${result.partialCount} partial`;summary.textContent=`${result.percentage??0}% · ${result.correctCount??0} correct · ${result.incorrectCount??0} incorrect${partialText} · ${result.unattemptedCount??0} unattempted`;
+  const note=document.createElement("p");note.textContent=historicalReview?"This is your previously submitted and graded examination.":result.autoSubmitted?"The server recorded this as a time-expired submission.":"Your answers have been saved and graded.";panel.append(h,score,summary,note);
   const reportHeading=document.createElement("h2");reportHeading.textContent="Mathematical Performance Report";panel.appendChild(reportHeading);
   const reportIntro=document.createElement("p");reportIntro.textContent="A quick analysis of this attempt. Chapter analysis appears where chapter/topic tags were added to the questions.";panel.appendChild(reportIntro);
   if(Number.isFinite(Number(result.elapsedSeconds))){const pace=document.createElement("p");const elapsed=Number(result.elapsedSeconds);const minutes=Math.floor(elapsed/60),seconds=elapsed%60;pace.textContent=`Elapsed time: ${minutes}m ${seconds}s · Average pace: ${Number(result.averageSecondsPerQuestion)||0}s per question`;panel.appendChild(pace);}
@@ -184,7 +186,7 @@ function showResult(result) {
       panel.appendChild(refresh);
     }
   } else if(Array.isArray(result.questionSnapshot)){const rh=document.createElement("h2");rh.textContent="Answer Review";panel.appendChild(rh);result.questionSnapshot.forEach((q,i)=>{const row=document.createElement("section");row.className="review-item";const prompt=document.createElement("p");prompt.textContent=`${i+1}. ${q.text||"Question"}`;const answer=document.createElement("p");if(q.questionType==="multiple"){const fmt=indices=>(indices||[]).map(index=>`${String.fromCharCode(65+index)}. ${q.options?.[index]??""}`).join("; ")||"Not attempted";answer.textContent=`Your answer: ${fmt(q.selectedIndices)} · Correct answer: ${fmt(q.correctIndices)}`;}else if(q.questionType==="numerical"){answer.textContent=`Your answer: ${q.response||"Not attempted"} · Correct answer: ${q.correctAnswer} (tolerance ±${q.tolerance})`;}else{answer.textContent=`Your answer: ${q.options?.[q.selectedIndex]??"Not attempted"} · Correct answer: ${q.options?.[q.correctIndex]??"Unavailable"}`;}const status=document.createElement("p");status.textContent=`${String(q.status||"").toUpperCase()} · ${q.marksAwarded??0} marks`;row.append(prompt,answer,status);if(q.explanation){const e=document.createElement("p");e.textContent=`Explanation: ${q.explanation}`;row.appendChild(e);}panel.appendChild(row);});}
-  const back=document.createElement("button");back.className="btn btn-primary";back.textContent="Return to Student Portal";back.addEventListener("click",()=>location.replace("student-portal.html"));panel.appendChild(back);ui.result.replaceChildren(panel);
+  const back=document.createElement("button");back.className="btn btn-primary";back.textContent=historicalReview?"Return to Commercial Dashboard":"Return to Student Portal";back.addEventListener("click",()=>location.replace(historicalReview?"commercial-dashboard.html":"student-portal.html"));panel.appendChild(back);ui.result.replaceChildren(panel);
   if(window.MathJax?.typesetPromise)window.MathJax.typesetPromise([panel]).catch(()=>{});
 }
 async function submitCurrentAttempt(auto=false) {
@@ -285,6 +287,19 @@ function initializeExam(data) {
 async function initializeForUser(user){
   if(!user){let commercial=false;try{commercial=sessionStorage.getItem("pmc-cbt-commercial-entry")==="1";}catch(_){}location.replace(commercial?"commercial-login.html":"student-login.html");return;}if(initializedUid===user.uid)return;
   ui.loadingMessage.textContent="Verifying your examination account…";
+  if(reviewAttemptId) {
+    historicalReview = true;
+    initializedUid = user.uid;
+    ui.loadingMessage.textContent = "Loading your submitted examination review…";
+    const result = await getMyExamAttemptResult({ attemptId: reviewAttemptId });
+    const attempt = result.data || {};
+    ui.title.textContent = "Examination review";
+    ui.student.textContent = String(attempt.studentName || "Commercial student");
+    ui.timer.textContent = "SUBMITTED";
+    showResult(attempt);
+    return;
+  }
+  initializedUid = user.uid;
   const response=await getActiveExamSession();
   if(!response.data?.active){location.replace(response.data?.candidateType==="commercial"?"commercial-dashboard.html":"secure-exam.html");return;}
   const activeData=response.data;
