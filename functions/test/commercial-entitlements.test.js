@@ -135,3 +135,10 @@ test('New payment and admin entitlements preserve the test mapping purchased or 
   assert.match(source, /Array\.isArray\(entitlement\.testsSnapshot\)/);
   assert.match(source, /hasCommercialExamEntitlementInTransaction/);
 });
+
+test('Razorpay order captures the exact advertised series mapping before payment confirmation', () => {
+  const create = source.slice(source.indexOf('exports.createRazorpayOrder'), source.indexOf('exports.verifyRazorpayPayment'));
+  assert.match(create, /testsSnapshot: mappedTests\.map/);
+  assert.match(source, /Array\.isArray\(paymentRecord\.testsSnapshot\)/);
+  assert.match(source, /!seriesSnap\.exists && !Array\.isArray\(paymentRecord\.testsSnapshot\)/);
+});
