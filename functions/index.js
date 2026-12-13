@@ -87,6 +87,43 @@ async function assertSessionIdentity(request, uid, session, tx) {
   throw new HttpsError('permission-denied', 'This examination session has an invalid account type.');
 }
 
+function normalizeAnswerReleasePolicy(value) {
+  const policy = value == null || value === '' ? 'immediate' : String(value);
+  if (!['immediate', 'after_scheduled_end', 'admin_manual'].includes(policy)) {
+    throw new HttpsError('invalid-argument', 'Choose a valid answer and explanation release policy.');
+  }
+  return policy;
+}
+
+function isAttemptAnswerReviewReleased(attempt, exam, now = Timestamp.now()) {
+  if (exam?.answersReleased === true) return true;
+  const policy = ['immediate', 'after_scheduled_end', 'admin_manual'].includes(attempt?.answerReleasePolicy)
+    ? attempt.answerReleasePolicy
+    : (['immediate', 'after_scheduled_end', 'admin_manual'].includes(exam?.answerReleasePolicy)
+      ? exam.answerReleasePolicy : 'immediate');
+  if (policy === 'immediate') return true;
+  if (policy === 'admin_manual') return false;
+  const releaseAt = attempt?.answerReleaseAt || exam?.scheduledEnd;
+  const releaseMillis = releaseAt?.toMillis?.()
+    ?? (releaseAt instanceof Date ? releaseAt.getTime() : Number(releaseAt));
+  return Number.isFinite(releaseMillis) && now.toMillis() >= releaseMillis;
+}
+
+function studentFacingAttempt(attempt, exam, now = Timestamp.now()) {
+  const policy = ['immediate', 'after_scheduled_end', 'admin_manual'].includes(attempt?.answerReleasePolicy)
+    ? attempt.answerReleasePolicy
+    : (['immediate', 'after_scheduled_end', 'admin_manual'].includes(exam?.answerReleasePolicy)
+      ? exam.answerReleasePolicy : 'immediate');
+  const answersReleased = isAttemptAnswerReviewReleased(attempt, exam, now);
+  const response = { ...attempt, answerReleasePolicy: policy, answersReleased };
+  if (answersReleased) return response;
+  response.questionSnapshot = (Array.isArray(attempt.questionSnapshot) ? attempt.questionSnapshot : []).map(question => {
+    const { correctIndex, correctIndices, correctAnswer, tolerance, explanation, ...studentQuestion } = question || {};
+    return studentQuestion;
+  });
+  return response;
+}
+
 async function hasCommercialExamEntitlementInTransaction(tx, uid, examId) {
   const entitlementQuery = db.collection('commercialEntitlements')
     .where('uid', '==', uid).where('status', '==', 'active');
@@ -242,6 +279,10 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
     }
     const startAt = asDate(d.scheduledStart, 'scheduled start');
     const endAt = asDate(d.scheduledEnd, 'scheduled end');
+    const answerReleasePolicy = normalizeAnswerReleasePolicy(d.answerReleasePolicy);
+    if (answerReleasePolicy === 'after_scheduled_end' && !endAt) {
+      throw new HttpsError('invalid-argument', 'A scheduled closing time is required for delayed answer release.');
+    }
     if (startAt && endAt && endAt.toMillis() <= startAt.toMillis()) {
       throw new HttpsError('invalid-argument', 'Exam end must be later than exam start.');
     }
@@ -270,6 +311,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
       markingScheme: { correct, incorrect, unattempted },
       attemptsAllowed,
       questionOrder: d.questionOrder === 'shuffle' ? 'shuffle' : 'fixed',
+      answerReleasePolicy,
       instructions: String(d.instructions || ''),
       status,
       active: status === 'published',
@@ -309,6 +351,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
             JSON.stringify(existing.markingScheme || {}) === JSON.stringify(publicData.markingScheme) &&
             existing.attemptsAllowed === publicData.attemptsAllowed &&
             existing.questionOrder === publicData.questionOrder &&
+            (existing.answerReleasePolicy || 'immediate') === publicData.answerReleasePolicy &&
             existing.instructions === publicData.instructions &&
             sameDate(existing.scheduledStart, publicData.scheduledStart) &&
             sameDate(existing.scheduledEnd, publicData.scheduledEnd) &&
@@ -346,6 +389,10 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
   const status = ['draft', 'published', 'inactive'].includes(d.status) ? d.status : 'draft';
   const startAt = asDate(d.scheduledStart, 'scheduled start');
   const endAt = asDate(d.scheduledEnd, 'scheduled end');
+  const answerReleasePolicy = normalizeAnswerReleasePolicy(d.answerReleasePolicy);
+  if (answerReleasePolicy === 'after_scheduled_end' && !endAt) {
+    throw new HttpsError('invalid-argument', 'A scheduled closing time is required for delayed answer release.');
+  }
   if (startAt && endAt && endAt.toMillis() <= startAt.toMillis()) {
     throw new HttpsError('invalid-argument', 'Exam end must be later than exam start.');
   }
@@ -384,6 +431,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
     markingScheme: { correct, incorrect, unattempted },
     attemptsAllowed,
     questionOrder: d.questionOrder === 'shuffle' ? 'shuffle' : 'fixed',
+    answerReleasePolicy,
     instructions: String(d.instructions || ''),
     status,
     active: status === 'published',
@@ -416,6 +464,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
         JSON.stringify(existing.markingScheme || {}) === JSON.stringify(publicData.markingScheme) &&
         existing.attemptsAllowed === publicData.attemptsAllowed &&
         existing.questionOrder === publicData.questionOrder &&
+        (existing.answerReleasePolicy || 'immediate') === publicData.answerReleasePolicy &&
         existing.instructions === publicData.instructions &&
         sameDate(existing.scheduledStart, publicData.scheduledStart) &&
         sameDate(existing.scheduledEnd, publicData.scheduledEnd) &&
@@ -461,6 +510,8 @@ exports.adminGetExam = onCall({ region: REGION }, async (request) => {
       questionFormat: exam.questionFormat, subjects: exam.subjects, durationMinutes: exam.durationMinutes,
       totalQuestions: exam.totalQuestions, markingScheme: exam.markingScheme,
       attemptsAllowed: exam.attemptsAllowed, questionOrder: exam.questionOrder,
+      answerReleasePolicy: ['immediate','after_scheduled_end','admin_manual'].includes(exam.answerReleasePolicy) ? exam.answerReleasePolicy : 'immediate',
+      answersReleased: exam.answersReleased === true,
       instructions: exam.instructions, status: exam.status,
       scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
       scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null,
@@ -923,9 +974,15 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
     const lockRef = db.doc(`activeExamLocks/${uid}`);
     const lockSnap = await tx.get(lockRef);
     if (session.status === 'submitted' && session.attemptId) {
-      const previous = await tx.get(db.doc(`examAttempts/${session.attemptId}`));
+      const [previous, previousExam] = await Promise.all([
+        tx.get(db.doc(`examAttempts/${session.attemptId}`)),
+        tx.get(db.doc(`exams/${session.examId}`))
+      ]);
       if (lockSnap.exists && lockSnap.data().activeSessionId === sessionId) tx.set(lockRef, { activeSessionId: null, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-      return previous.exists ? { ...previous.data(), attemptId: previous.id, alreadySubmitted: true } : { alreadySubmitted: true };
+      return previous.exists
+        ? studentFacingAttempt({ ...previous.data(), attemptId: previous.id, alreadySubmitted: true },
+          previousExam.exists ? previousExam.data() : {}, Timestamp.now())
+        : { alreadySubmitted: true };
     }
     if (session.status !== 'in_progress') throw new HttpsError('failed-precondition', 'This exam session is not active.');
     const examRef = db.doc(`exams/${session.examId}`);
@@ -1051,6 +1108,9 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
       averageSecondsPerQuestion: session.questionCount > 0 ? Math.round((now.toMillis() - session.startedAt.toMillis()) / 1000 / session.questionCount) : 0,
       totalQuestions: session.questionCount, correctCount, incorrectCount, unattemptedCount,
       ...(isSchemaV2 ? { partialCount, responses } : {}),
+      answerReleasePolicy: normalizeAnswerReleasePolicy(exam.answerReleasePolicy),
+      ...(normalizeAnswerReleasePolicy(exam.answerReleasePolicy) === 'after_scheduled_end'
+        ? { answerReleaseAt: exam.scheduledEnd } : {}),
       answers, visited, marked, questionSnapshot: review, subjectBreakdown, chapterBreakdown, questionTypeBreakdown,
       durationMinutes: session.durationMinutes, startedAt: session.startedAt, submittedAt: now,
       tabSwitchCount: savedTabSwitchCount, tabSwitchReviewFlag, autoSubmitted: expired
@@ -1062,7 +1122,7 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
     const participationRef = db.doc(`examParticipation/${session.examId}_${uid}`);
     tx.set(participationRef, { activeSessionId: null, lastSubmittedAt: now, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     if (lockSnap.exists && lockSnap.data().activeSessionId === sessionId) tx.set(lockRef, { activeSessionId: null, lastSubmittedAt: now, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-    return { ...attempt, attemptId: attemptRef.id, alreadySubmitted: false };
+    return studentFacingAttempt({ ...attempt, attemptId: attemptRef.id, alreadySubmitted: false }, exam, now);
   });
   return result;
 });
@@ -1635,6 +1695,36 @@ exports.adminApplyExamAnswerKeyCorrection = onCall({ region: REGION }, async (re
     };
   });
   return result;
+});
+
+// Admin-only, one-way release of correct answers and explanations for a published examination.
+exports.adminReleaseExamAnswers = onCall({ region: REGION }, async (request) => {
+  const adminUid = requireAdmin(request);
+  const examId = String(request.data?.examId || '').trim();
+  if (!examId) throw new HttpsError('invalid-argument', 'Exam ID is required.');
+  const examRef = db.doc('exams/' + examId);
+  const auditRef = db.collection('examAnswerReleaseAuditLogs').doc();
+  return db.runTransaction(async tx => {
+    const examSnap = await tx.get(examRef);
+    if (!examSnap.exists) throw new HttpsError('not-found', 'Examination not found.');
+    const exam = examSnap.data();
+    const policy = ['immediate','after_scheduled_end','admin_manual'].includes(exam.answerReleasePolicy)
+      ? exam.answerReleasePolicy : 'immediate';
+    if (policy === 'immediate') return { released: true, alreadyReleased: true, policy };
+    if (exam.answersReleased === true) return { released: true, alreadyReleased: true, policy };
+    if (exam.status === 'draft') throw new HttpsError('failed-precondition', 'Publish the examination before releasing answers.');
+    const now = Timestamp.now();
+    tx.update(examRef, {
+      answersReleased: true, answersReleasedAt: now, answersReleasedBy: adminUid,
+      updatedAt: FieldValue.serverTimestamp()
+    });
+    tx.create(auditRef, {
+      examId, examTitle: String(exam.title || 'Secure Examination'), policy,
+      actorUid: adminUid, actorEmail: request.auth?.token?.email || null,
+      releasedAt: now, action: 'release_answers'
+    });
+    return { released: true, alreadyReleased: false, policy, auditId: auditRef.id };
+  });
 });
 
 // Admin-only retrieval of the full audit trail for one submitted attempt.
