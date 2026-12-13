@@ -133,3 +133,18 @@ test('Inactive and archived students are denied access across student surfaces',
   assert.match(studentResources, /lifecycleStatus !== "active"/);
   assert.match(practiceDashboard, /lifecycleStatus !== "active"/);
 });
+
+test('Commercial students can return through student login without bypassing PMC lifecycle checks', () => {
+  const missingProfileIndex = studentLogin.indexOf('if (!studentSnapshot.exists())');
+  const commercialCheckIndex = studentLogin.indexOf('getCommercialStudentProfile', missingProfileIndex);
+  const commercialRedirectIndex = studentLogin.indexOf('commercial-dashboard.html', missingProfileIndex);
+  const pmcApprovalIndex = studentLogin.indexOf('studentData.status !== "approved"');
+  const pmcLifecycleIndex = studentLogin.indexOf('studentData.lifecycleStatus !== "active"');
+
+  assert.ok(missingProfileIndex >= 0);
+  assert.ok(commercialCheckIndex > missingProfileIndex);
+  assert.ok(commercialRedirectIndex > commercialCheckIndex);
+  assert.ok(pmcApprovalIndex > commercialRedirectIndex);
+  assert.ok(pmcLifecycleIndex > pmcApprovalIndex);
+  assert.match(studentLogin, /httpsCallable\(functions,\s*"getCommercialStudentProfile"\)/);
+});

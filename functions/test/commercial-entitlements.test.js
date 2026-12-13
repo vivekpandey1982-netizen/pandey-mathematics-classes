@@ -72,3 +72,24 @@ test('Existing PMC student portal structure and CBT route are not modified by co
   assert.doesNotMatch(portal, /My Test Series|commercial-dashboard/);
   assert.match(portal, /secure-exam\.html/);
 });
+
+
+test('Commercial exam sessions require verified identity and an active mapped series entitlement', () => {
+  assert.match(source, /async function resolveExamCandidate\(request\)/);
+  assert.match(source, /requireVerifiedCommercialIdentity\(request, HttpsError, requireAuth/);
+  assert.match(source, /async function authorizeCommercialExamInTransaction\(tx, uid, examId, exam, profile\)/);
+  assert.match(source, /where\('uid', '==', uid\)\.where\('status', '==', 'active'\)/);
+  assert.match(source, /item\.examId \|\| ''\) === String\(examId\)/);
+  assert.match(source, /candidateType: candidate\.candidateType/);
+  assert.match(source, /candidateType: 'commercial'/);
+});
+
+test('Commercial exam access reuses the existing CBT player and keeps server-owned answer keys private', () => {
+  const dashboard = fs.readFileSync(path.join(root, 'src/public/commercial-dashboard.html'), 'utf8');
+  const player = fs.readFileSync(path.join(root, 'src/public/js/exam-player.js'), 'utf8');
+  assert.match(dashboard, /httpsCallable\(functions, "startExam"\)/);
+  assert.match(dashboard, /location\.assign\("exam-player\.html"\)/);
+  assert.match(player, /getActiveExamSession\(\)/);
+  assert.doesNotMatch(player, /getDoc\(doc\(db,\s*"exams"/);
+  assert.match(source, /examAnswerKeys\//);
+});
