@@ -41,7 +41,7 @@ onAuthStateChanged(auth,async user=>{
      if(test.scheduledEnd)schedule.push("Ends "+new Date(test.scheduledEnd).toLocaleString());
      if(test.manuallyClosed)schedule.push("Closed by PMC Admin");
      const titleLine=document.createElement("span");
-     titleLine.textContent=test.title+" · Class "+test.targetClass+" · "+test.totalQuestions+" questions · "+test.durationMinutes+" min"+(schedule.length?" · "+schedule.join(" · "):"");
+     titleLine.textContent=test.title+" · Intended level: "+test.targetClass+" · "+test.totalQuestions+" questions · "+test.durationMinutes+" min"+(schedule.length?" · "+schedule.join(" · "):"");
      li.append(titleLine);
      const now=Date.now(),start=test.scheduledStart?new Date(test.scheduledStart).getTime():0,end=test.scheduledEnd?new Date(test.scheduledEnd).getTime():0;
      const available=!test.manuallyClosed&&(!start||now>=start)&&(!end||now<end);
