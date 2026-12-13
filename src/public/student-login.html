@@ -362,47 +362,40 @@ import { httpsCallable } from "https://www.gstatic.com/firebasejs/13.2.0/firebas
 
             try {
                 showMessage(loginMessage, "Logging in...", "info");
-
                 const userCredential = await signInWithEmailAndPassword(auth, email, password);
                 const user = userCredential.user;
+                const studentSnapshot = await getDoc(doc(db, "students", user.uid));
+                const studentData = studentSnapshot.exists() ? studentSnapshot.data() : null;
+                const pmcActive = Boolean(studentData
+                    && studentData.status === "approved"
+                    && (!studentData.lifecycleStatus || studentData.lifecycleStatus === "active"));
 
-                const studentRef = doc(db, "students", user.uid);
-                const studentSnapshot = await getDoc(studentRef);
-
-                if (!studentSnapshot.exists()) {
-                    try {
-                        const getCommercialStudentProfile = httpsCallable(functions, "getCommercialStudentProfile");
-                        await getCommercialStudentProfile();
-
-                        document.getElementById("loginForm").reset();
-                        window.location.href = "commercial-dashboard.html";
-                        return;
-                    } catch (commercialError) {
-                        console.warn("Commercial profile verification failed:", commercialError);
-                        await signOut(auth);
-                        showMessage(loginMessage, "No active PMC or commercial student profile was found. Please contact the institute.", "error");
-                        return;
-                    }
-                }
-
-                const studentData = studentSnapshot.data();
-
-                if (studentData.status !== "approved") {
-                    await signOut(auth);
-                    showMessage(loginMessage, "Your registration is awaiting admin approval.", "info");
-                    return;
-                }
-                if (studentData.lifecycleStatus && studentData.lifecycleStatus !== "active") {
-                    await signOut(auth);
-                    showMessage(loginMessage, "Your PMC account is " + studentData.lifecycleStatus.replaceAll("_", " ") + ". Please contact the institute.", "error");
+                if (pmcActive) {
+                    document.getElementById("loginForm").reset();
+                    window.location.href = "student-portal.html";
                     return;
                 }
 
-                document.getElementById("loginForm").reset();
+                // A commercial entitlement/profile is independent of PMC enrolment.
+                // This fallback also covers users whose PMC profile is pending/inactive.
+                try {
+                    const getCommercialStudentProfile = httpsCallable(functions, "getCommercialStudentProfile");
+                    await getCommercialStudentProfile();
+                    document.getElementById("loginForm").reset();
+                    window.location.href = "commercial-dashboard.html";
+                    return;
+                } catch (commercialError) {
+                    console.warn("Commercial profile verification failed:", commercialError);
+                }
 
-                // Continue to the integrated student portal.
-                window.location.href = "student-portal.html";
-
+                await signOut(auth);
+                if (studentData && studentData.status !== "approved") {
+                    showMessage(loginMessage, "Your PMC registration is awaiting admin approval, and no active commercial profile was found.", "info");
+                } else if (studentData && studentData.lifecycleStatus && studentData.lifecycleStatus !== "active") {
+                    showMessage(loginMessage, "Your PMC account is " + studentData.lifecycleStatus.replaceAll("_", " ") + ", and no active commercial profile was found. Please contact the institute.", "error");
+                } else {
+                    showMessage(loginMessage, "No active PMC or commercial student profile was found. Please contact the institute.", "error");
+                }
             } catch (error) {
                 console.error(error);
                 showMessage(loginMessage, "Login failed. Please check your email and password.", "error");
