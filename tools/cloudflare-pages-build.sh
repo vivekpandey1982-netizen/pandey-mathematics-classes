@@ -9,6 +9,8 @@ ALLOWED_BRANCHES=(
   "feature/commercial-test-series-entitlements-v1"
   "feature/commercial-exam-authorization-v1"
   "feature/commercial-launch-readiness-v1"
+  "review/pr14-staging-functions-deploy"
+  "fix/pr14-cloudflare-preview-branch-allowlist"
 )
 
 if [[ ! " ${ALLOWED_BRANCHES[*]} " =~ " ${BRANCH} " ]]; then
