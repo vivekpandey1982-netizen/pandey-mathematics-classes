@@ -107,7 +107,7 @@ test('Commercial session continuity does not depend on PMC profile or entitlemen
   const helper = source.slice(source.indexOf('async function assertSessionIdentity'), source.indexOf('async function authorizeCommercialExamInTransaction'));
   assert.match(helper, /commercialStudents\//);
   assert.doesNotMatch(helper, /commercialEntitlements|authorizeCommercialExamInTransaction/);
-  assert.match(helper, /requireVerifiedCommercialIdentity/);
+  assert.match(helper, /isCommercialExamIdentity\(request, uid, snap\.data\(\)\)/);
 });
 
 test('Commercial exam access reuses the existing CBT player and keeps server-owned answer keys private', () => {
