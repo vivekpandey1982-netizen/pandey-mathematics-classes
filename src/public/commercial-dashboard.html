@@ -90,7 +90,15 @@ onAuthStateChanged(auth,async user=>{
      counts.textContent="Questions: "+attempt.totalQuestions+" · Correct: "+attempt.correctCount+" · Incorrect: "+attempt.incorrectCount+" · Unattempted: "+attempt.unattemptedCount+(attempt.partialCount?" · Partial: "+attempt.partialCount:"");
      const duration=document.createElement("p");duration.className="muted";
      duration.textContent="Time used: "+Math.floor(attempt.elapsedSeconds/60)+" min "+(attempt.elapsedSeconds%60)+" sec"+(attempt.autoSubmitted?" · Auto-submitted":"");
-     card.append(title,date,score,counts,duration);attemptsHost.append(card);
+     const review=document.createElement("button");
+     review.type="button";
+     review.textContent="View Result & Review Paper";
+     review.style.marginTop="8px";
+     review.addEventListener("click",()=>{
+      if(!attempt.attemptId)return;
+      location.assign("exam-player.html?reviewAttemptId="+encodeURIComponent(attempt.attemptId));
+     });
+     card.append(title,date,score,counts,duration,review);attemptsHost.append(card);
     });
    }
   }catch(historyError){
