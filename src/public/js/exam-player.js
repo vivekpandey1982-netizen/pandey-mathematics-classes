@@ -160,34 +160,179 @@ function renderQuestion() {
 }
 function goToQuestion(index) { if(submitted||!Number.isInteger(index)||index<0||index>=exam.questions.length)return;exam.currentQuestionIndex=index;renderQuestion();ui.question.scrollTop=0;markDirty(0); }
 function showResult(result) {
-  submitted=true;
-  if(ui.tabWarningDialog?.open) ui.tabWarningDialog.close();if(saveHandle)clearTimeout(saveHandle);if(timerHandle)clearInterval(timerHandle);if(visibilityAttached)document.removeEventListener("visibilitychange",onVisibility);sessionStorage.removeItem(pendingKey);
-  ui.main.hidden=true;ui.loading.hidden=true;ui.result.hidden=false;ui.title.textContent=historicalReview?"Examination review":"Examination submitted";ui.save.textContent="Submission recorded";ui.save.className="save-status";ui.timer.textContent="SUBMITTED";
-  const panel=document.createElement("div");panel.className="result-panel";const h=document.createElement("h1");h.textContent=historicalReview?"Examination Review":"Examination Submitted Successfully";const score=document.createElement("div");score.className="result-score";score.textContent=`${result.score??"—"} / ${result.maxScore??"—"} marks`;const summary=document.createElement("p");const partialText=result.partialCount==null?"":` · ${result.partialCount} partial`;summary.textContent=`${result.percentage??0}% · ${result.correctCount??0} correct · ${result.incorrectCount??0} incorrect${partialText} · ${result.unattemptedCount??0} unattempted`;
-  const note=document.createElement("p");note.textContent=historicalReview?"This is your previously submitted and graded examination.":result.autoSubmitted?"The server recorded this as a time-expired submission.":"Your answers have been saved and graded.";panel.append(h,score,summary,note);
-  const reportHeading=document.createElement("h2");reportHeading.textContent="Mathematical Performance Report";panel.appendChild(reportHeading);
-  const reportIntro=document.createElement("p");reportIntro.textContent="A quick analysis of this attempt. Chapter analysis appears where chapter/topic tags were added to the questions.";panel.appendChild(reportIntro);
-  if(Number.isFinite(Number(result.elapsedSeconds))){const pace=document.createElement("p");const elapsed=Number(result.elapsedSeconds);const minutes=Math.floor(elapsed/60),seconds=elapsed%60;pace.textContent=`Elapsed time: ${minutes}m ${seconds}s · Average pace: ${Number(result.averageSecondsPerQuestion)||0}s per question`;panel.appendChild(pace);}
-  const addBreakdown=(title,data)=>{if(!data||!Object.keys(data).length)return;const heading=document.createElement("h3");heading.textContent=title;panel.appendChild(heading);const table=document.createElement("table");table.style.cssText="width:100%;border-collapse:collapse;margin:8px 0 16px;font-size:13px";const tbody=document.createElement("tbody");const rows=[["Area","Questions","Marks","Correct","Incorrect","Partial","Unattempted"],...Object.entries(data).sort((a,b)=>a[0].localeCompare(b[0])).map(([name,item])=>[name,item.total??0,item.score??"—",item.correct??0,item.incorrect??0,item.partial??0,item.unattempted??0])];rows.forEach((values,index)=>{const tr=document.createElement("tr");values.forEach(value=>{const cell=document.createElement(index===0?"th":"td");cell.textContent=String(value);cell.style.cssText="text-align:left;padding:7px;border-bottom:1px solid #dbe4f0";tr.appendChild(cell);});tbody.appendChild(tr);});table.appendChild(tbody);panel.appendChild(table);};
-  addBreakdown("Subject-wise performance",result.subjectBreakdown);
-  addBreakdown("Chapter / topic performance",result.chapterBreakdown);
-  const typeLabels={single:"Single-correct MCQ",multiple:"Multiple-correct MCQ",numerical:"Numerical"};
-  if(result.questionTypeBreakdown){const typed={};Object.entries(result.questionTypeBreakdown).forEach(([key,value])=>typed[typeLabels[key]||key]=value);addBreakdown("Question-type performance",typed);}
-  if(result.answersReleased===false){
-    const releaseNotice=document.createElement("p");
-    releaseNotice.className="release-notice";
-    releaseNotice.textContent=result.answerReleasePolicy==="after_scheduled_end"
-      ?"Correct answers and explanations will become available after the scheduled examination closing time."
-      :"The administrator will release correct answers and explanations when ready.";
-    panel.appendChild(releaseNotice);
-    if(result.attemptId){
-      const refresh=document.createElement("button");refresh.className="btn btn-primary";refresh.textContent="Check for Released Answers";
-      refresh.addEventListener("click",async()=>{refresh.disabled=true;refresh.textContent="Checking…";try{const latest=await getMyExamAttemptResult({attemptId:result.attemptId});showResult(latest.data||{});}catch(error){refresh.disabled=false;refresh.textContent="Check for Released Answers";const msg=document.createElement("p");msg.textContent=errorText(error);panel.appendChild(msg);}});
+  submitted = true;
+  if (ui.tabWarningDialog?.open) ui.tabWarningDialog.close();
+  if (saveHandle) clearTimeout(saveHandle);
+  if (timerHandle) clearInterval(timerHandle);
+  if (visibilityAttached) document.removeEventListener("visibilitychange", onVisibility);
+  if (pendingKey) sessionStorage.removeItem(pendingKey);
+  ui.main.hidden = true;
+  ui.loading.hidden = true;
+  ui.result.hidden = false;
+  ui.title.textContent = historicalReview ? "Submitted examination review" : "Examination submitted";
+  ui.save.textContent = "Submission recorded";
+  ui.save.className = "save-status";
+  ui.timer.textContent = "SUBMITTED";
+
+  const panel = document.createElement("div");
+  panel.className = "result-panel";
+  const heading = document.createElement("h1");
+  heading.textContent = historicalReview ? "Your Examination Result" : "Examination Submitted Successfully";
+  const examName = document.createElement("h2");
+  examName.textContent = String(result.examTitle || result.title || "");
+  const score = document.createElement("div");
+  score.className = "result-score";
+  score.textContent = `${result.score ?? "—"} / ${result.maxScore ?? "—"} marks`;
+  const summary = document.createElement("p");
+  const partialText = result.partialCount == null ? "" : ` · ${result.partialCount} partial`;
+  summary.textContent = `${result.percentage ?? 0}% · ${result.correctCount ?? 0} correct · ${result.incorrectCount ?? 0} incorrect${partialText} · ${result.unattemptedCount ?? 0} unattempted`;
+  panel.append(heading);
+  if (examName.textContent) panel.appendChild(examName);
+  panel.append(score, summary);
+
+  if (result.submittedAt) {
+    const submittedAt = result.submittedAt.toDate ? result.submittedAt.toDate() : new Date(result.submittedAt);
+    if (Number.isFinite(submittedAt.getTime())) {
+      const date = document.createElement("p");
+      date.className = "review-meta";
+      date.textContent = "Submitted: " + new Intl.DateTimeFormat("en-IN", {
+        timeZone: "Asia/Kolkata", dateStyle: "long", timeStyle: "short"
+      }).format(submittedAt) + " IST";
+      panel.appendChild(date);
+    }
+  }
+  const note = document.createElement("p");
+  note.textContent = historicalReview
+    ? "This is your previously submitted and graded examination."
+    : result.autoSubmitted
+      ? "The server recorded this as a time-expired submission."
+      : "Your answers have been saved and graded.";
+  panel.appendChild(note);
+
+  const report = document.createElement("details");
+  report.className = "review-section";
+  const reportSummary = document.createElement("summary");
+  reportSummary.textContent = "Mathematical Performance Report";
+  report.appendChild(reportSummary);
+  const reportIntro = document.createElement("p");
+  reportIntro.textContent = "A summary of your performance in this attempt.";
+  report.appendChild(reportIntro);
+  if (Number.isFinite(Number(result.elapsedSeconds))) {
+    const pace = document.createElement("p");
+    const elapsed = Math.max(0, Number(result.elapsedSeconds));
+    pace.textContent = `Elapsed time: ${Math.floor(elapsed / 60)}m ${elapsed % 60}s · Average pace: ${Number(result.averageSecondsPerQuestion) || 0}s per question`;
+    report.appendChild(pace);
+  }
+  const addBreakdown = (title, data) => {
+    if (!data || !Object.keys(data).length) return;
+    const subheading = document.createElement("h3");
+    subheading.textContent = title;
+    report.appendChild(subheading);
+    const table = document.createElement("table");
+    table.className = "performance-table";
+    const body = document.createElement("tbody");
+    const rows = [["Area", "Questions", "Marks", "Correct", "Incorrect", "Partial", "Unattempted"],
+      ...Object.entries(data).sort((a, b) => a[0].localeCompare(b[0])).map(([name, item]) =>
+        [name, item.total ?? 0, item.score ?? "—", item.correct ?? 0, item.incorrect ?? 0, item.partial ?? 0, item.unattempted ?? 0])];
+    rows.forEach((values, index) => {
+      const tr = document.createElement("tr");
+      values.forEach(value => {
+        const cell = document.createElement(index === 0 ? "th" : "td");
+        cell.textContent = String(value);
+        tr.appendChild(cell);
+      });
+      body.appendChild(tr);
+    });
+    table.appendChild(body);
+    report.appendChild(table);
+  };
+  addBreakdown("Subject-wise performance", result.subjectBreakdown);
+  addBreakdown("Chapter / topic performance", result.chapterBreakdown);
+  const typeLabels = {single: "Single-correct MCQ", multiple: "Multiple-correct MCQ", numerical: "Numerical"};
+  const typed = {};
+  Object.entries(result.questionTypeBreakdown || {}).forEach(([key, value]) => typed[typeLabels[key] || key] = value);
+  addBreakdown("Question-type performance", typed);
+  if (!result.subjectBreakdown && !result.chapterBreakdown && !result.questionTypeBreakdown && !Number.isFinite(Number(result.elapsedSeconds))) {
+    const unavailable = document.createElement("p");
+    unavailable.textContent = "A detailed performance report is not available for this attempt.";
+    report.appendChild(unavailable);
+  }
+  panel.appendChild(report);
+
+  if (result.answersReleased === false) {
+    const notice = document.createElement("p");
+    notice.className = "release-notice";
+    notice.textContent = result.answerReleasePolicy === "after_scheduled_end"
+      ? "Correct answers and explanations will become available after the scheduled examination closing time."
+      : "The administrator will release correct answers and explanations when ready.";
+    panel.appendChild(notice);
+    if (result.attemptId) {
+      const refresh = document.createElement("button");
+      refresh.className = "btn btn-primary";
+      refresh.textContent = "Check for Released Answers";
+      refresh.addEventListener("click", async () => {
+        refresh.disabled = true;
+        refresh.textContent = "Checking…";
+        try {
+          const latest = await getMyExamAttemptResult({attemptId: result.attemptId});
+          showResult(latest.data || {});
+        } catch (error) {
+          refresh.disabled = false;
+          refresh.textContent = "Check for Released Answers";
+          const message = document.createElement("p");
+          message.textContent = errorText(error);
+          panel.appendChild(message);
+        }
+      });
       panel.appendChild(refresh);
     }
-  } else if(Array.isArray(result.questionSnapshot)){const rh=document.createElement("h2");rh.textContent="Answer Review";panel.appendChild(rh);result.questionSnapshot.forEach((q,i)=>{const row=document.createElement("section");row.className="review-item";const prompt=document.createElement("p");prompt.textContent=`${i+1}. ${q.text||"Question"}`;const answer=document.createElement("p");if(q.questionType==="multiple"){const fmt=indices=>(indices||[]).map(index=>`${String.fromCharCode(65+index)}. ${q.options?.[index]??""}`).join("; ")||"Not attempted";answer.textContent=`Your answer: ${fmt(q.selectedIndices)} · Correct answer: ${fmt(q.correctIndices)}`;}else if(q.questionType==="numerical"){answer.textContent=`Your answer: ${q.response||"Not attempted"} · Correct answer: ${q.correctAnswer} (tolerance ±${q.tolerance})`;}else{answer.textContent=`Your answer: ${q.options?.[q.selectedIndex]??"Not attempted"} · Correct answer: ${q.options?.[q.correctIndex]??"Unavailable"}`;}const status=document.createElement("p");status.textContent=`${String(q.status||"").toUpperCase()} · ${q.marksAwarded??0} marks`;row.append(prompt,answer,status);if(q.explanation){const e=document.createElement("p");e.textContent=`Explanation: ${q.explanation}`;row.appendChild(e);}panel.appendChild(row);});}
-  const back=document.createElement("button");back.className="btn btn-primary";back.textContent=historicalReview?"Return to Commercial Dashboard":"Return to Student Portal";back.addEventListener("click",()=>location.replace(historicalReview?"commercial-dashboard.html":"student-portal.html"));panel.appendChild(back);ui.result.replaceChildren(panel);
-  if(window.MathJax?.typesetPromise)window.MathJax.typesetPromise([panel]).catch(()=>{});
+  } else if (Array.isArray(result.questionSnapshot)) {
+    const review = document.createElement("details");
+    review.className = "review-section";
+    const reviewSummary = document.createElement("summary");
+    reviewSummary.textContent = "Answer Review";
+    review.appendChild(reviewSummary);
+    result.questionSnapshot.forEach((q, index) => {
+      const row = document.createElement("section");
+      row.className = "review-item";
+      const prompt = document.createElement("p");
+      prompt.className = "review-question";
+      prompt.textContent = `${index + 1}. ${q.text || "Question"}`;
+      const type = q.questionType || "single";
+      const typeLine = document.createElement("p");
+      typeLine.className = "review-meta";
+      typeLine.textContent = type === "multiple" ? "Multiple Correct" : type === "numerical" ? "Numerical Answer" : "Single Correct";
+      const answer = document.createElement("p");
+      if (type === "multiple") {
+        const format = indices => (indices || []).map(i => `${String.fromCharCode(65 + i)}. ${q.options?.[i] ?? ""}`).join("; ") || "Not attempted";
+        answer.textContent = `Your answer: ${format(q.selectedIndices)} · Correct answer: ${format(q.correctIndices)}`;
+      } else if (type === "numerical") {
+        answer.textContent = `Your answer: ${q.response || "Not attempted"} · Correct answer: ${q.correctAnswer ?? "Unavailable"}${q.tolerance == null ? "" : ` (tolerance ±${q.tolerance})`}`;
+      } else {
+        answer.textContent = `Your answer: ${q.options?.[q.selectedIndex] ?? "Not attempted"} · Correct answer: ${q.options?.[q.correctIndex] ?? "Unavailable"}`;
+      }
+      const status = document.createElement("p");
+      status.className = "review-status";
+      status.textContent = `${String(q.status || "").toUpperCase()} · ${q.marksAwarded ?? 0} marks`;
+      row.append(prompt, typeLine, answer, status);
+      if (q.explanation) {
+        const explanation = document.createElement("p");
+        explanation.className = "review-explanation";
+        explanation.textContent = `Explanation: ${q.explanation}`;
+        row.appendChild(explanation);
+      }
+      review.appendChild(row);
+    });
+    panel.appendChild(review);
+  }
+
+  const back = document.createElement("button");
+  back.className = "btn btn-primary";
+  back.textContent = historicalReview ? "Return to Commercial Dashboard" : "Return to Student Portal";
+  back.addEventListener("click", () => location.replace(historicalReview ? "commercial-dashboard.html" : "student-portal.html"));
+  panel.appendChild(back);
+  ui.result.replaceChildren(panel);
+  if (window.MathJax?.typesetPromise) window.MathJax.typesetPromise([panel]).catch(() => {});
 }
 async function submitCurrentAttempt(auto=false) {
   if(!exam||submitted||submitting)return;
