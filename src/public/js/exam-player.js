@@ -434,6 +434,7 @@ async function initializeForUser(user){
   ui.loadingMessage.textContent="Verifying your examination account…";
   if(reviewAttemptId) {
     historicalReview = true;
+    document.getElementById("examApp")?.classList.add("historical-review");
     initializedUid = user.uid;
     ui.loadingMessage.textContent = "Loading your submitted examination review…";
     const result = await getMyExamAttemptResult({ attemptId: reviewAttemptId });
@@ -457,4 +458,4 @@ async function initializeForUser(user){
 window.addEventListener("offline",()=>{ui.network.textContent="Offline · changes will wait to synchronize";if(!submitted)setSave("Offline · waiting to sync","pending");});
 window.addEventListener("online",()=>{ui.network.textContent="Connection restored";if(!exam||submitted)return;if(Date.now()+exam.serverTimeOffsetMillis>=exam.deadlineMillis){deadlineReached=true;submitCurrentAttempt(true);}else flushSaves();});
 ui.network.textContent=navigator.onLine?"Online":"Offline";ui.save.addEventListener("click",()=>{if(!exam||submitted)return;if(revisionConflict){location.reload();return;}if(navigator.onLine)flushSaves();});
-onAuthStateChanged(auth,user=>{initializeForUser(user).catch(error=>{console.error("Unable to restore Secure CBT:",error);initializedUid="";ui.loadingMessage.textContent=`Unable to restore the active examination: ${errorText(error)}. Restore your connection and reload this page.`;setSave("Session recovery needs attention","failed");});});
+onAuthStateChanged(auth,user=>{initializeForUser(user).catch(error=>{console.error(historicalReview?"Unable to load historical examination review:":"Unable to restore Secure CBT:",error);initializedUid="";ui.loadingMessage.textContent=historicalReview?`Unable to load this submitted review: ${errorText(error)}. Please return to your dashboard and try again.`:`Unable to restore the active examination: ${errorText(error)}. Restore your connection and reload this page.`;if(historicalReview){ui.save.textContent="";ui.save.className="save-status";}else setSave("Session recovery needs attention","failed");});});
