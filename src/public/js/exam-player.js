@@ -169,7 +169,7 @@ function showResult(result) {
   ui.main.hidden = true;
   ui.loading.hidden = true;
   ui.result.hidden = false;
-  ui.title.textContent = historicalReview ? "Submitted examination review" : "Examination submitted";
+  ui.title.textContent = historicalReview ? "Examination Review" : "Examination submitted";
   ui.save.textContent = "Submission recorded";
   ui.save.className = "save-status";
   ui.timer.textContent = "SUBMITTED";
