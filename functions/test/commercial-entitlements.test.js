@@ -199,6 +199,10 @@ test('Available PMC exams retain exhausted exams and return server-authoritative
   assert.match(start, /where\('studentUid', '==', uid\)/);
   assert.match(start, /legacySubmittedAttempts/);
   assert.match(start, /Math\.max\(Number\(participation\.attemptCount \|\| 0\), legacySubmittedAttempts\)/);
+  assert.match(start, /examId \+ '_' \+ uid \+ '_pmc'/);
+  assert.match(start, /examId \+ '_' \+ uid \+ '_commercial'/);
+  assert.match(start, /candidateType, attemptCount/);
+  assert.match(source, /examParticipation\/\$\{session\.examId\}_\$\{uid\}_\$\{session\.candidateType \|\| 'pmc'\}/);
 });
 
 test('PMC exam portal uses backend attempt usage rather than result-history availability', () => {
