@@ -191,8 +191,8 @@ test('Available PMC exams exclude students who have exhausted their attempt allo
   const available = source.slice(source.indexOf('exports.getAvailableSecureExams'), source.indexOf('exports.startExam'));
   assert.ok(available.includes("examParticipation/' + doc.id + '_' + uid"));
   assert.match(available, /attemptCount >= attemptsAllowed/);
-  assert.match(available, /exam\\.attemptsAllowed === 'unlimited'/);
-  assert.match(available, /filter\\(Boolean\\)/);
+  assert.ok(available.includes("exam.attemptsAllowed === 'unlimited'"));
+  assert.ok(available.includes('.filter(Boolean)'));
 });
 
 test('PMC exam history callable returns owner-scoped summaries without answer-key fields', () => {
