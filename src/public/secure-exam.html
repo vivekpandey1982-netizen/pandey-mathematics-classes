@@ -179,6 +179,7 @@ function renderReview(container, attempt) {
    if (await waitForMathJax()) await window.MathJax.typesetPromise([details, card]).catch(() => {});
   } catch (error) {
    loading.textContent = error?.message || "Unable to load this result. Close and reopen to retry.";
+   if (!loading.isConnected) details.appendChild(loading);
    console.error("Secure CBT historical review load failed:", error);
   } finally { details.dataset.loading = "false"; }
  });
