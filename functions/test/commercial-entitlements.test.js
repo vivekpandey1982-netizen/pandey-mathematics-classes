@@ -48,7 +48,7 @@ test('Commercial attempt history is owner-scoped and returns summaries without a
   assert.match(history, /candidateType !== 'commercial'/);
   assert.match(history, /examSessions\//);
   assert.doesNotMatch(history, /questionSnapshot|correctAnswer|correctIndices|explanation/);
-  assert.match(source, /candidateType: session\.candidateType \|\|assert.match(history, /candidateType \\|\\| 'pmc'/);
+  assert.match(source, /candidateType: session\.candidateType \|\| 'pmc'/);
   const dashboard = fs.readFileSync(path.join(root, 'src/public/commercial-dashboard.html'), 'utf8');
   assert.match(dashboard, /getMyCommercialExamHistory/);
   assert.match(dashboard, /id="myAttempts"/);
