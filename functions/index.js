@@ -777,6 +777,7 @@ exports.getAvailableSecureExams = onCall({ region: REGION }, async (request) => 
   const startedByExam = new Map();
   participationSnap.docs.forEach(participationDoc => {
     const participation = participationDoc.data();
+    if (participation.candidateType !== 'pmc') return;
     const id = String(participation.examId || '');
     if (id) startedByExam.set(id, Number(participation.attemptCount) || 0);
   });
@@ -800,16 +801,17 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
   if (!examId) throw new HttpsError('invalid-argument', 'Exam ID is required.');
   const examRef = db.doc('exams/' + examId);
   const keyRef = db.doc('examAnswerKeys/' + examId);
-  const participationRef = db.doc('examParticipation/' + examId + '_' + uid);
+  const pmcParticipationRef = db.doc('examParticipation/' + examId + '_' + uid + '_pmc');
+  const commercialParticipationRef = db.doc('examParticipation/' + examId + '_' + uid + '_commercial');
   const lockRef = db.doc('activeExamLocks/' + uid);
   const allParticipationQuery = db.collection('examParticipation').where('studentUid', '==', uid);
   const sessionRef = db.collection('examSessions').doc();
   const now = Timestamp.now();
 
   return db.runTransaction(async tx => {
-    const [examSnap, pmcSnap, commercialSnap, participationSnap, keySnap, lockSnap, allParticipationSnap, submittedAttemptsSnap] = await Promise.all([
+    const [examSnap, pmcSnap, commercialSnap, pmcParticipationSnap, commercialParticipationSnap, keySnap, lockSnap, allParticipationSnap, submittedAttemptsSnap] = await Promise.all([
       tx.get(examRef), tx.get(db.doc('students/' + uid)), tx.get(db.doc('commercialStudents/' + uid)),
-      tx.get(participationRef), tx.get(keyRef), tx.get(lockRef), tx.get(allParticipationQuery),
+      tx.get(pmcParticipationRef), tx.get(commercialParticipationRef), tx.get(keyRef), tx.get(lockRef), tx.get(allParticipationQuery),
       tx.get(db.collection('examAttempts').where('studentUid', '==', uid))
     ]);
     if (!examSnap.exists) throw new HttpsError('permission-denied', 'Student or exam is unavailable.');
@@ -878,6 +880,8 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
     } else {
       throw new HttpsError('permission-denied', 'This examination is not available to your account.');
     }
+    const participationSnap = candidateType === 'commercial' ? commercialParticipationSnap : pmcParticipationSnap;
+    const participationRef = candidateType === 'commercial' ? commercialParticipationRef : pmcParticipationRef;
     const participation = participationSnap.exists ? participationSnap.data() : { attemptCount: 0, activeSessionId: null };
     if (exam.manuallyClosed === true) throw new HttpsError('failed-precondition', 'This examination has been closed by the institute.');
     if (exam.scheduledStart && now.toMillis() < exam.scheduledStart.toMillis()) throw new HttpsError('failed-precondition', 'This exam has not started yet.');
@@ -885,7 +889,7 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
     const legacySubmittedAttempts = submittedAttemptsSnap.docs.filter(attemptDoc => {
       const attempt = attemptDoc.data();
       return String(attempt.examId || '') === examId
-        && (!attempt.candidateType || attempt.candidateType === 'pmc');
+        && (attempt.candidateType ? attempt.candidateType === candidateType : candidateType === 'pmc');
     }).length;
     const attemptsUsed = Math.max(Number(participation.attemptCount || 0), legacySubmittedAttempts);
     if (exam.attemptsAllowed !== 'unlimited' && attemptsUsed >= Number(exam.attemptsAllowed || 1)) {
@@ -908,7 +912,7 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
       marked: Array(questions.length).fill(false), currentQuestionIndex: 0, progressRevision: 0,
       createdAt: FieldValue.serverTimestamp(), markingScheme: exam.markingScheme
     });
-    tx.set(participationRef, { studentUid: uid, examId, attemptCount: Number(participation.attemptCount || 0) + 1,
+    tx.set(participationRef, { studentUid: uid, examId, candidateType, attemptCount: Number(participation.attemptCount || 0) + 1,
       activeSessionId: sessionRef.id, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     tx.set(lockRef, { studentUid: uid, activeSessionId: sessionRef.id, examId, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     return { sessionId: sessionRef.id, serverNowMillis: Timestamp.now().toMillis(), deadlineMillis,
@@ -1151,7 +1155,7 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
     tx.update(sessionRef, { status: 'submitted', submittedAt: now, attemptId: attemptRef.id,
       answers, ...(isSchemaV2 ? { responses } : {}), visited, marked,
       tabSwitchCount: attempt.tabSwitchCount, tabSwitchReviewFlag: attempt.tabSwitchReviewFlag, autoSubmitted: expired });
-    const participationRef = db.doc(`examParticipation/${session.examId}_${uid}`);
+    const participationRef = db.doc(`examParticipation/${session.examId}_${uid}_${session.candidateType || 'pmc'}`);
     tx.set(participationRef, { activeSessionId: null, lastSubmittedAt: now, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     if (lockSnap.exists && lockSnap.data().activeSessionId === sessionId) tx.set(lockRef, { activeSessionId: null, lastSubmittedAt: now, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     return studentFacingAttempt({ ...attempt, attemptId: attemptRef.id, alreadySubmitted: false }, exam, now);
