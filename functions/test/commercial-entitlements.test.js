@@ -231,3 +231,13 @@ test('Student clients cannot read raw secure exam attempts directly', () => {
   assert.match(block, /allow read: if isAdmin\(\)/);
   assert.doesNotMatch(block.split('match /examParticipation/')[0], /isApprovedStudent\(\).*resource\.data\.studentUid/);
 });
+
+
+test('Commercial attempt history returns the same saved performance breakdown and answer-release status as PMC history', async () => {
+  const history = source.slice(source.indexOf('exports.getMyCommercialExamHistory'), source.indexOf('// Admin-only, audited re-evaluation'));
+  for (const field of ['subjectBreakdown', 'chapterBreakdown', 'questionTypeBreakdown', 'averageSecondsPerQuestion', 'answersReleased', 'answerReleasePolicy']) {
+    assert.match(history, new RegExp(field), field + ' is included in the commercial summary');
+  }
+  assert.match(history, /isAttemptAnswerReviewReleased\(attempt, exam, Timestamp\.now\(\)\)/);
+  assert.doesNotMatch(history, /questionSnapshot|correctAnswer|correctIndices|explanation/);
+});

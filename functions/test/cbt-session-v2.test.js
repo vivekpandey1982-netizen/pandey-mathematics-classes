@@ -1136,3 +1136,58 @@ test('Immediate answer release remains the backward-compatible default', async (
   assert.equal(submitted.questionSnapshot[2].correctIndex, 3);
 });
 
+
+
+test('getMyExamAttemptResult verifies active account identity and session-to-attempt linkage', async () => {
+  seedMixedSession();
+  const attemptId = 'attempt-result-ownership';
+  const submittedAt = MockTimestamp.now();
+  store.set('examSessions/session-phase3', {
+    ...store.get('examSessions/session-phase3'),
+    candidateType: 'pmc',
+    status: 'submitted',
+    attemptId
+  });
+  store.set('examAttempts/' + attemptId, {
+    attemptId, studentUid, sessionId: 'session-phase3', examId: 'exam-phase3',
+    candidateType: 'pmc', examTitle: 'Phase 3 Mixed Test', score: 12,
+    maxScore: 12, questionSnapshot: [{ correctIndex: 3, text: '2+2?' }],
+    submittedAt, answerReleasePolicy: 'immediate'
+  });
+  const result = await functions.getMyExamAttemptResult({ ...auth, data: { attemptId } });
+  assert.equal(result.score, 12);
+  assert.equal(result.answersReleased, true);
+  assert.equal(result.questionSnapshot[0].correctIndex, 3);
+
+  await assert.rejects(
+    functions.getMyExamAttemptResult({ auth: { uid: 'another-student' }, data: { attemptId } }),
+    error => error.code === 'permission-denied'
+  );
+
+  store.set('examSessions/session-phase3', {
+    ...store.get('examSessions/session-phase3'), examId: 'different-exam'
+  });
+  await assert.rejects(
+    functions.getMyExamAttemptResult({ ...auth, data: { attemptId } }),
+    error => error.code === 'failed-precondition'
+  );
+});
+
+test('getMyExamAttemptResult rejects a deactivated PMC account', async () => {
+  seedMixedSession();
+  const attemptId = 'attempt-result-lifecycle';
+  store.set('examSessions/session-phase3', {
+    ...store.get('examSessions/session-phase3'),
+    status: 'submitted', attemptId, candidateType: 'pmc'
+  });
+  store.set('examAttempts/' + attemptId, {
+    studentUid, sessionId: 'session-phase3', examId: 'exam-phase3',
+    candidateType: 'pmc', score: 4, maxScore: 12,
+    questionSnapshot: [], answerReleasePolicy: 'immediate'
+  });
+  store.set('students/' + studentUid, { ...student, lifecycleStatus: 'inactive' });
+  await assert.rejects(
+    functions.getMyExamAttemptResult({ ...auth, data: { attemptId } }),
+    error => error.code === 'permission-denied'
+  );
+});
