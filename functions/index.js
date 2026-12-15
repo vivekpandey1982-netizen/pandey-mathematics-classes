@@ -754,19 +754,43 @@ exports.getAvailableSecureExams = onCall({ region: REGION }, async (request) => 
     .where('targetClass', '==', targetClass)
     .where('status', '==', 'published')
     .get();
-  const exams = snapshot.docs
-    .filter(doc => {
-      const exam = doc.data();
-      const audience = ['pmc', 'commercial', 'both'].includes(exam.accessType) ? exam.accessType : 'pmc';
-      return (audience === 'pmc' || audience === 'both') && (exam.assignmentMode !== 'selected'
-        || (Array.isArray(exam.assignedStudentUids) && exam.assignedStudentUids.includes(uid)));
-    })
-    .map(doc => {
-      const exam = doc.data();
-      return { id: doc.id, ...exam,
-        scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
-        scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null };
-    });
+  const eligibleExams = snapshot.docs.filter(doc => {
+    const exam = doc.data();
+    const audience = ['pmc', 'commercial', 'both'].includes(exam.accessType) ? exam.accessType : 'pmc';
+    return (audience === 'pmc' || audience === 'both') && (exam.assignmentMode !== 'selected'
+      || (Array.isArray(exam.assignedStudentUids) && exam.assignedStudentUids.includes(uid)));
+  });
+
+  // Started attempts are authoritative. Submitted legacy attempts are included
+  // as a floor so records created before examParticipation remain enforceable.
+  const [attemptsSnap, participationSnap] = await Promise.all([
+    db.collection('examAttempts').where('studentUid', '==', uid).get(),
+    db.collection('examParticipation').where('studentUid', '==', uid).get()
+  ]);
+  const submittedByExam = new Map();
+  attemptsSnap.docs.forEach(attemptDoc => {
+    const attempt = attemptDoc.data();
+    if (!attempt.examId || (attempt.candidateType && attempt.candidateType !== 'pmc')) return;
+    const id = String(attempt.examId);
+    submittedByExam.set(id, (submittedByExam.get(id) || 0) + 1);
+  });
+  const startedByExam = new Map();
+  participationSnap.docs.forEach(participationDoc => {
+    const participation = participationDoc.data();
+    if (participation.candidateType !== 'pmc') return;
+    const id = String(participation.examId || '');
+    if (id) startedByExam.set(id, Number(participation.attemptCount) || 0);
+  });
+
+  const exams = eligibleExams.map(doc => {
+    const exam = doc.data();
+    const attemptsAllowed = exam.attemptsAllowed === 'unlimited'
+      ? 'unlimited' : Math.max(1, Number(exam.attemptsAllowed) || 1);
+    const attemptsUsed = Math.max(startedByExam.get(doc.id) || 0, submittedByExam.get(doc.id) || 0);
+    return { id: doc.id, ...exam, attemptsUsed, attemptsAllowed,
+      scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
+      scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null };
+  });
   return { exams };
 });
 
@@ -777,16 +801,18 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
   if (!examId) throw new HttpsError('invalid-argument', 'Exam ID is required.');
   const examRef = db.doc('exams/' + examId);
   const keyRef = db.doc('examAnswerKeys/' + examId);
-  const participationRef = db.doc('examParticipation/' + examId + '_' + uid);
+  const pmcParticipationRef = db.doc('examParticipation/' + examId + '_' + uid + '_pmc');
+  const commercialParticipationRef = db.doc('examParticipation/' + examId + '_' + uid + '_commercial');
   const lockRef = db.doc('activeExamLocks/' + uid);
   const allParticipationQuery = db.collection('examParticipation').where('studentUid', '==', uid);
   const sessionRef = db.collection('examSessions').doc();
   const now = Timestamp.now();
 
   return db.runTransaction(async tx => {
-    const [examSnap, pmcSnap, commercialSnap, participationSnap, keySnap, lockSnap, allParticipationSnap] = await Promise.all([
+    const [examSnap, pmcSnap, commercialSnap, pmcParticipationSnap, commercialParticipationSnap, keySnap, lockSnap, allParticipationSnap, submittedAttemptsSnap] = await Promise.all([
       tx.get(examRef), tx.get(db.doc('students/' + uid)), tx.get(db.doc('commercialStudents/' + uid)),
-      tx.get(participationRef), tx.get(keyRef), tx.get(lockRef), tx.get(allParticipationQuery)
+      tx.get(pmcParticipationRef), tx.get(commercialParticipationRef), tx.get(keyRef), tx.get(lockRef), tx.get(allParticipationQuery),
+      tx.get(db.collection('examAttempts').where('studentUid', '==', uid))
     ]);
     if (!examSnap.exists) throw new HttpsError('permission-denied', 'Student or exam is unavailable.');
     const exam = examSnap.data();
@@ -854,11 +880,19 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
     } else {
       throw new HttpsError('permission-denied', 'This examination is not available to your account.');
     }
+    const participationSnap = candidateType === 'commercial' ? commercialParticipationSnap : pmcParticipationSnap;
+    const participationRef = candidateType === 'commercial' ? commercialParticipationRef : pmcParticipationRef;
     const participation = participationSnap.exists ? participationSnap.data() : { attemptCount: 0, activeSessionId: null };
     if (exam.manuallyClosed === true) throw new HttpsError('failed-precondition', 'This examination has been closed by the institute.');
     if (exam.scheduledStart && now.toMillis() < exam.scheduledStart.toMillis()) throw new HttpsError('failed-precondition', 'This exam has not started yet.');
     if (exam.scheduledEnd && now.toMillis() >= exam.scheduledEnd.toMillis()) throw new HttpsError('failed-precondition', 'The exam availability window has ended.');
-    if (exam.attemptsAllowed !== 'unlimited' && Number(participation.attemptCount || 0) >= Number(exam.attemptsAllowed || 1)) {
+    const legacySubmittedAttempts = submittedAttemptsSnap.docs.filter(attemptDoc => {
+      const attempt = attemptDoc.data();
+      return String(attempt.examId || '') === examId
+        && (attempt.candidateType ? attempt.candidateType === candidateType : candidateType === 'pmc');
+    }).length;
+    const attemptsUsed = Math.max(Number(participation.attemptCount || 0), legacySubmittedAttempts);
+    if (exam.attemptsAllowed !== 'unlimited' && attemptsUsed >= Number(exam.attemptsAllowed || 1)) {
       throw new HttpsError('resource-exhausted', 'You have used all allowed attempts for this exam.');
     }
     const order = exam.questionOrder === 'shuffle' ? shuffleOrder(exam.questions.length) : exam.questions.map((_, i) => i);
@@ -878,7 +912,7 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
       marked: Array(questions.length).fill(false), currentQuestionIndex: 0, progressRevision: 0,
       createdAt: FieldValue.serverTimestamp(), markingScheme: exam.markingScheme
     });
-    tx.set(participationRef, { studentUid: uid, examId, attemptCount: Number(participation.attemptCount || 0) + 1,
+    tx.set(participationRef, { studentUid: uid, examId, candidateType, attemptCount: Number(participation.attemptCount || 0) + 1,
       activeSessionId: sessionRef.id, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     tx.set(lockRef, { studentUid: uid, activeSessionId: sessionRef.id, examId, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     return { sessionId: sessionRef.id, serverNowMillis: Timestamp.now().toMillis(), deadlineMillis,
@@ -1121,7 +1155,7 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
     tx.update(sessionRef, { status: 'submitted', submittedAt: now, attemptId: attemptRef.id,
       answers, ...(isSchemaV2 ? { responses } : {}), visited, marked,
       tabSwitchCount: attempt.tabSwitchCount, tabSwitchReviewFlag: attempt.tabSwitchReviewFlag, autoSubmitted: expired });
-    const participationRef = db.doc(`examParticipation/${session.examId}_${uid}`);
+    const participationRef = db.doc(`examParticipation/${session.examId}_${uid}_${session.candidateType || 'pmc'}`);
     tx.set(participationRef, { activeSessionId: null, lastSubmittedAt: now, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     if (lockSnap.exists && lockSnap.data().activeSessionId === sessionId) tx.set(lockRef, { activeSessionId: null, lastSubmittedAt: now, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     return studentFacingAttempt({ ...attempt, attemptId: attemptRef.id, alreadySubmitted: false }, exam, now);
@@ -1149,6 +1183,52 @@ exports.getMyExamAttemptResult = onCall({ region: REGION }, async (request) => {
   }
   if (!examSnap.exists) throw new HttpsError('not-found', 'The examination is no longer available.');
   return studentFacingAttempt({ ...attempt, attemptId }, examSnap.data(), Timestamp.now());
+});
+
+// PMC-owned attempt history. Return summaries only; detailed review is loaded
+// through getMyExamAttemptResult so answer-release filtering is always enforced.
+exports.getMyPmcExamHistory = onCall({ region: REGION }, async (request) => {
+  const uid = requireAuth(request);
+  await requireApprovedStudent(uid);
+  const snapshot = await db.collection('examAttempts').where('studentUid', '==', uid).get();
+  const now = Timestamp.now();
+  const rows = await Promise.all(snapshot.docs.map(async attemptDoc => {
+    const attempt = attemptDoc.data();
+    let candidateType = attempt.candidateType;
+    if (!candidateType && attempt.sessionId) {
+      const sessionSnap = await db.doc('examSessions/' + String(attempt.sessionId)).get();
+      candidateType = sessionSnap.exists ? (sessionSnap.data().candidateType || 'pmc') : 'pmc';
+    }
+    if ((candidateType || 'pmc') !== 'pmc') return null;
+    const examSnap = attempt.examId ? await db.doc('exams/' + String(attempt.examId)).get() : null;
+    const exam = examSnap?.exists ? examSnap.data() : {};
+    const answersReleased = isAttemptAnswerReviewReleased(attempt, exam, now);
+    return {
+      attemptId: attemptDoc.id,
+      examId: String(attempt.examId || ''),
+      examTitle: String(attempt.examTitle || 'Secure examination'),
+      score: Number(attempt.score || 0),
+      maxScore: Number(attempt.maxScore || 0),
+      percentage: Number(attempt.percentage || 0),
+      totalQuestions: Number(attempt.totalQuestions || 0),
+      correctCount: Number(attempt.correctCount || 0),
+      incorrectCount: Number(attempt.incorrectCount || 0),
+      unattemptedCount: Number(attempt.unattemptedCount || 0),
+      partialCount: Number(attempt.partialCount || 0),
+      elapsedSeconds: Number(attempt.elapsedSeconds || 0),
+      averageSecondsPerQuestion: Number(attempt.averageSecondsPerQuestion || 0),
+      subjectBreakdown: attempt.subjectBreakdown || null,
+      chapterBreakdown: attempt.chapterBreakdown || null,
+      questionTypeBreakdown: attempt.questionTypeBreakdown || null,
+      submittedAt: attempt.submittedAt?.toDate?.()?.toISOString?.() || null,
+      autoSubmitted: attempt.autoSubmitted === true,
+      answersReleased,
+      answerReleasePolicy: String(attempt.answerReleasePolicy || exam.answerReleasePolicy || 'immediate')
+    };
+  }));
+  return {
+    attempts: rows.filter(Boolean).sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')))
+  };
 });
 
 // Commercial-owned attempt history. Return summaries only; detailed answers remain behind

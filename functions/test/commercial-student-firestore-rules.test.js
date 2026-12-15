@@ -30,6 +30,14 @@ test('commercial student Firestore rules enforce owner-read-only and server-writ
         email: 'student-a@example.com',
         accountStatus: 'active'
       });
+      await context.firestore().doc('students/pmc-student').set({
+        name: 'PMC Student', email: 'pmc@example.com', class: '12',
+        status: 'approved', createdAt: new Date()
+      });
+      await context.firestore().doc('examAttempts/attempt-private').set({
+        studentUid: 'pmc-student', examId: 'exam-1',
+        questionSnapshot: [{ text: 'Q', correctIndex: 2, explanation: 'Private key' }]
+      });
     });
 
     const ownerDb = env.authenticatedContext('student-a', {
@@ -44,6 +52,11 @@ test('commercial student Firestore rules enforce owner-read-only and server-writ
     await assertFails(getDoc(doc(otherDb, 'commercialStudents/student-a')));
     await assertFails(getDoc(doc(unauthenticatedDb, 'commercialStudents/student-a')));
     await assertSucceeds(getDoc(doc(adminDb, 'commercialStudents/student-a')));
+    
+    const pmcDb = env.authenticatedContext('pmc-student').firestore();
+    await assertFails(getDoc(doc(pmcDb, 'examAttempts/attempt-private')));
+    await assertSucceeds(getDoc(doc(adminDb, 'examAttempts/attempt-private')));
+    await assertFails(getDoc(doc(otherDb, 'examAttempts/attempt-private')));
 
     await assertFails(setDoc(doc(ownerDb, 'commercialStudents/student-a'), {
       uid: 'student-a',

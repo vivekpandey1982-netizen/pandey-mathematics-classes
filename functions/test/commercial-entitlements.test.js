@@ -181,7 +181,53 @@ test('Commercial attempt cards link to the existing authenticated attempt-review
   assert.match(dashboard, /exam-player\.html\?reviewAttemptId=/);
   assert.match(dashboard, /encodeURIComponent\(attempt\.attemptId\)/);
   assert.match(player, /getMyExamAttemptResult\(\{ attemptId: reviewAttemptId \}\)/);
-  assert.match(player, /historicalReview\?"Examination Review"/);
+  assert.match(player, /historicalReview\s*\?\s*"Submitted examination review"/);
   assert.match(player, /Return to Commercial Dashboard/);
   assert.match(player, /getActiveExamSession\(\)/);
+});
+
+
+test('Available PMC exams retain exhausted exams and return server-authoritative attempt usage', () => {
+  const available = source.slice(source.indexOf('exports.getAvailableSecureExams'), source.indexOf('exports.startExam'));
+  assert.match(available, /where\('studentUid', '==', uid\)/);
+  assert.match(available, /submittedByExam/);
+  assert.match(available, /startedByExam/);
+  assert.match(available, /Math\.max\(startedByExam\.get\(doc\.id\) \|\| 0, submittedByExam\.get\(doc\.id\) \|\| 0\)/);
+  assert.match(available, /attemptsUsed, attemptsAllowed/);
+  assert.doesNotMatch(available, /attemptCount >= attemptsAllowed|\.filter\(Boolean\)/);
+  const start = source.slice(source.indexOf('exports.startExam'), source.indexOf('exports.saveExamProgress'));
+  assert.match(start, /where\('studentUid', '==', uid\)/);
+  assert.match(start, /legacySubmittedAttempts/);
+  assert.match(start, /Math\.max\(Number\(participation\.attemptCount \|\| 0\), legacySubmittedAttempts\)/);
+  assert.match(start, /examId \+ '_' \+ uid \+ '_pmc'/);
+  assert.match(start, /examId \+ '_' \+ uid \+ '_commercial'/);
+  assert.match(start, /candidateType, attemptCount/);
+  assert.match(source, /examParticipation\/\$\{session\.examId\}_\$\{uid\}_\$\{session\.candidateType \|\| 'pmc'\}/);
+});
+
+test('PMC exam portal uses backend attempt usage rather than result-history availability', () => {
+  const portal = fs.readFileSync(path.join(root, 'src/public/secure-exam.html'), 'utf8');
+  assert.match(portal, /function studentExamAvailability\(exam, nowMillis\)/);
+  assert.match(portal, /Number\(exam\.attemptsUsed\)/);
+  assert.match(portal, /studentExamAvailability\(exam, Date\.now\(\)\)/);
+});
+
+test('PMC exam history callable returns owner-scoped summaries without answer-key fields', () => {
+  const history = source.slice(source.indexOf('exports.getMyPmcExamHistory'), source.indexOf('// Commercial-owned attempt history'));
+  assert.match(history, /requireApprovedStudent\(uid\)/);
+  assert.match(history, /where\('studentUid', '==', uid\)/);
+  assert.match(history, /candidateType \|\| 'pmc'/);
+  assert.match(history, /\(candidateType \|\| 'pmc'\) !== 'pmc'/);
+  assert.match(history, /answersReleased/);
+  assert.doesNotMatch(history, /questionSnapshot|correctAnswer|correctIndices|explanation/);
+  const portal = fs.readFileSync(path.join(root, 'src/public/secure-exam.html'), 'utf8');
+  assert.match(portal, /getMyPmcExamHistory/);
+  assert.match(portal, /getMyExamAttemptResult\(\{ attemptId: attempt\.attemptId \}\)/);
+  assert.doesNotMatch(portal, /getDocs\(query\(collection\(db, "examAttempts"/);
+});
+
+test('Student clients cannot read raw secure exam attempts directly', () => {
+  const block = rules.slice(rules.indexOf('match /examAttempts/{attemptId}'));
+  assert.match(block, /allow read: if isAdmin\(\)/);
+  assert.doesNotMatch(block.split('match /examParticipation/')[0], /isApprovedStudent\(\).*resource\.data\.studentUid/);
 });
