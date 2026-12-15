@@ -198,7 +198,7 @@ test('Available PMC exams retain exhausted exams and return server-authoritative
   const start = source.slice(source.indexOf('exports.startExam'), source.indexOf('exports.saveExamProgress'));
   assert.match(start, /where\('studentUid', '==', uid\)/);
   assert.match(start, /legacySubmittedAttempts/);
-  assert.match(start, /Math\.max\(Number\(participation\.attemptCount \|\| 0\), legacySubmittedAttempts\)/);
+  assert.match(start, /effectiveAttemptUsage\(participation\.attemptCount, legacySubmittedAttempts\)/);
   assert.match(start, /examId \+ '_' \+ uid \+ '_pmc'/);
   assert.match(start, /examId \+ '_' \+ uid \+ '_commercial'/);
   assert.match(start, /candidateType, attemptCount/);
