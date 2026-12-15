@@ -273,9 +273,23 @@ onAuthStateChanged(auth, async user => {
   const active = await getActiveExamSession();
   if (active.data?.active) { location.replace("exam-player.html"); return; }
   message("No examination is currently in progress. Choose an available examination below.");
-  await loadHistory();
-  await loadExams();
- } catch (e) { console.error(e); message("Unable to load the examination centre. Please try again.", true); }
+  // History and exam availability are independent services. A history failure
+  // must not prevent the student from seeing or starting an available exam.
+  try {
+   await loadHistory();
+  } catch (historyError) {
+   console.error("Unable to load Secure CBT history:", historyError);
+   const historyHost = $("examHistory");
+   empty(historyHost, "Examination history is temporarily unavailable. Please try again later.");
+  }
+  try {
+   await loadExams();
+  } catch (examError) {
+   console.error("Unable to load available Secure CBT examinations:", examError);
+   $("availableExams").replaceChildren();
+   message("Unable to load available examinations. Please try again.", true);
+  }
+ } catch (e) { console.error(e); message("Unable to verify your student account or examination session. Please try again.", true); }
 });
 $("logout").addEventListener("click",async()=>{await signOut(auth);location.replace("student-login.html");});$("backToPortal").addEventListener("click",()=>location.assign("student-portal.html"));
 </script></body></html>
