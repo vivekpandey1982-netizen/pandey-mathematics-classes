@@ -1151,6 +1151,52 @@ exports.getMyExamAttemptResult = onCall({ region: REGION }, async (request) => {
   return studentFacingAttempt({ ...attempt, attemptId }, examSnap.data(), Timestamp.now());
 });
 
+// PMC-owned attempt history. Return summaries only; detailed review is loaded
+// through getMyExamAttemptResult so answer-release filtering is always enforced.
+exports.getMyPmcExamHistory = onCall({ region: REGION }, async (request) => {
+  const uid = requireAuth(request);
+  await requireApprovedStudent(uid);
+  const snapshot = await db.collection('examAttempts').where('studentUid', '==', uid).get();
+  const now = Timestamp.now();
+  const rows = await Promise.all(snapshot.docs.map(async attemptDoc => {
+    const attempt = attemptDoc.data();
+    let candidateType = attempt.candidateType;
+    if (!candidateType && attempt.sessionId) {
+      const sessionSnap = await db.doc('examSessions/' + String(attempt.sessionId)).get();
+      candidateType = sessionSnap.exists ? (sessionSnap.data().candidateType || 'pmc') : 'pmc';
+    }
+    if ((candidateType || 'pmc') !== 'pmc') return null;
+    const examSnap = attempt.examId ? await db.doc('exams/' + String(attempt.examId)).get() : null;
+    const exam = examSnap?.exists ? examSnap.data() : {};
+    const answersReleased = isAttemptAnswerReviewReleased(attempt, exam, now);
+    return {
+      attemptId: attemptDoc.id,
+      examId: String(attempt.examId || ''),
+      examTitle: String(attempt.examTitle || 'Secure examination'),
+      score: Number(attempt.score || 0),
+      maxScore: Number(attempt.maxScore || 0),
+      percentage: Number(attempt.percentage || 0),
+      totalQuestions: Number(attempt.totalQuestions || 0),
+      correctCount: Number(attempt.correctCount || 0),
+      incorrectCount: Number(attempt.incorrectCount || 0),
+      unattemptedCount: Number(attempt.unattemptedCount || 0),
+      partialCount: Number(attempt.partialCount || 0),
+      elapsedSeconds: Number(attempt.elapsedSeconds || 0),
+      averageSecondsPerQuestion: Number(attempt.averageSecondsPerQuestion || 0),
+      subjectBreakdown: attempt.subjectBreakdown || null,
+      chapterBreakdown: attempt.chapterBreakdown || null,
+      questionTypeBreakdown: attempt.questionTypeBreakdown || null,
+      submittedAt: attempt.submittedAt?.toDate?.()?.toISOString?.() || null,
+      autoSubmitted: attempt.autoSubmitted === true,
+      answersReleased,
+      answerReleasePolicy: String(attempt.answerReleasePolicy || exam.answerReleasePolicy || 'immediate')
+    };
+  }));
+  return {
+    attempts: rows.filter(Boolean).sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')))
+  };
+});
+
 // Commercial-owned attempt history. Return summaries only; detailed answers remain behind
 // getMyExamAttemptResult, which verifies ownership and applies the answer-release policy.
 exports.getMyCommercialExamHistory = onCall({ region: REGION }, async (request) => {
