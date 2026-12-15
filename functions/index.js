@@ -761,20 +761,35 @@ exports.getAvailableSecureExams = onCall({ region: REGION }, async (request) => 
       || (Array.isArray(exam.assignedStudentUids) && exam.assignedStudentUids.includes(uid)));
   });
 
-  // Do not advertise exams for which this student has exhausted the allowed
-  // attempts. The participation record is also enforced transactionally by
-  // startExam; this filter keeps the available-exam list consistent with it.
-  const exams = (await Promise.all(eligibleExams.map(async doc => {
+  // Started attempts are authoritative. Submitted legacy attempts are included
+  // as a floor so records created before examParticipation remain enforceable.
+  const [attemptsSnap, participationSnap] = await Promise.all([
+    db.collection('examAttempts').where('studentUid', '==', uid).get(),
+    db.collection('examParticipation').where('studentUid', '==', uid).get()
+  ]);
+  const submittedByExam = new Map();
+  attemptsSnap.docs.forEach(attemptDoc => {
+    const attempt = attemptDoc.data();
+    if (!attempt.examId || (attempt.candidateType && attempt.candidateType !== 'pmc')) return;
+    const id = String(attempt.examId);
+    submittedByExam.set(id, (submittedByExam.get(id) || 0) + 1);
+  });
+  const startedByExam = new Map();
+  participationSnap.docs.forEach(participationDoc => {
+    const participation = participationDoc.data();
+    const id = String(participation.examId || '');
+    if (id) startedByExam.set(id, Number(participation.attemptCount) || 0);
+  });
+
+  const exams = eligibleExams.map(doc => {
     const exam = doc.data();
-    const participationSnap = await db.doc('examParticipation/' + doc.id + '_' + uid).get();
-    const attemptCount = Number(participationSnap.data()?.attemptCount || 0);
     const attemptsAllowed = exam.attemptsAllowed === 'unlimited'
-      ? Infinity : Math.max(1, Number(exam.attemptsAllowed) || 1);
-    if (attemptCount >= attemptsAllowed) return null;
-    return { id: doc.id, ...exam,
+      ? 'unlimited' : Math.max(1, Number(exam.attemptsAllowed) || 1);
+    const attemptsUsed = Math.max(startedByExam.get(doc.id) || 0, submittedByExam.get(doc.id) || 0);
+    return { id: doc.id, ...exam, attemptsUsed, attemptsAllowed,
       scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
       scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null };
-  }))).filter(Boolean);
+  });
   return { exams };
 });
 
@@ -792,9 +807,10 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
   const now = Timestamp.now();
 
   return db.runTransaction(async tx => {
-    const [examSnap, pmcSnap, commercialSnap, participationSnap, keySnap, lockSnap, allParticipationSnap] = await Promise.all([
+    const [examSnap, pmcSnap, commercialSnap, participationSnap, keySnap, lockSnap, allParticipationSnap, submittedAttemptsSnap] = await Promise.all([
       tx.get(examRef), tx.get(db.doc('students/' + uid)), tx.get(db.doc('commercialStudents/' + uid)),
-      tx.get(participationRef), tx.get(keyRef), tx.get(lockRef), tx.get(allParticipationQuery)
+      tx.get(participationRef), tx.get(keyRef), tx.get(lockRef), tx.get(allParticipationQuery),
+      tx.get(db.collection('examAttempts').where('studentUid', '==', uid).where('examId', '==', examId))
     ]);
     if (!examSnap.exists) throw new HttpsError('permission-denied', 'Student or exam is unavailable.');
     const exam = examSnap.data();
@@ -866,7 +882,12 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
     if (exam.manuallyClosed === true) throw new HttpsError('failed-precondition', 'This examination has been closed by the institute.');
     if (exam.scheduledStart && now.toMillis() < exam.scheduledStart.toMillis()) throw new HttpsError('failed-precondition', 'This exam has not started yet.');
     if (exam.scheduledEnd && now.toMillis() >= exam.scheduledEnd.toMillis()) throw new HttpsError('failed-precondition', 'The exam availability window has ended.');
-    if (exam.attemptsAllowed !== 'unlimited' && Number(participation.attemptCount || 0) >= Number(exam.attemptsAllowed || 1)) {
+    const legacySubmittedAttempts = submittedAttemptsSnap.docs.filter(attemptDoc => {
+      const attempt = attemptDoc.data();
+      return !attempt.candidateType || attempt.candidateType === 'pmc';
+    }).length;
+    const attemptsUsed = Math.max(Number(participation.attemptCount || 0), legacySubmittedAttempts);
+    if (exam.attemptsAllowed !== 'unlimited' && attemptsUsed >= Number(exam.attemptsAllowed || 1)) {
       throw new HttpsError('resource-exhausted', 'You have used all allowed attempts for this exam.');
     }
     const order = exam.questionOrder === 'shuffle' ? shuffleOrder(exam.questions.length) : exam.questions.map((_, i) => i);
