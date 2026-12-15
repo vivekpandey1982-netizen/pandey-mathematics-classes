@@ -754,19 +754,27 @@ exports.getAvailableSecureExams = onCall({ region: REGION }, async (request) => 
     .where('targetClass', '==', targetClass)
     .where('status', '==', 'published')
     .get();
-  const exams = snapshot.docs
-    .filter(doc => {
-      const exam = doc.data();
-      const audience = ['pmc', 'commercial', 'both'].includes(exam.accessType) ? exam.accessType : 'pmc';
-      return (audience === 'pmc' || audience === 'both') && (exam.assignmentMode !== 'selected'
-        || (Array.isArray(exam.assignedStudentUids) && exam.assignedStudentUids.includes(uid)));
-    })
-    .map(doc => {
-      const exam = doc.data();
-      return { id: doc.id, ...exam,
-        scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
-        scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null };
-    });
+  const eligibleExams = snapshot.docs.filter(doc => {
+    const exam = doc.data();
+    const audience = ['pmc', 'commercial', 'both'].includes(exam.accessType) ? exam.accessType : 'pmc';
+    return (audience === 'pmc' || audience === 'both') && (exam.assignmentMode !== 'selected'
+      || (Array.isArray(exam.assignedStudentUids) && exam.assignedStudentUids.includes(uid)));
+  });
+
+  // Do not advertise exams for which this student has exhausted the allowed
+  // attempts. The participation record is also enforced transactionally by
+  // startExam; this filter keeps the available-exam list consistent with it.
+  const exams = (await Promise.all(eligibleExams.map(async doc => {
+    const exam = doc.data();
+    const participationSnap = await db.doc('examParticipation/' + doc.id + '_' + uid).get();
+    const attemptCount = Number(participationSnap.data()?.attemptCount || 0);
+    const attemptsAllowed = exam.attemptsAllowed === 'unlimited'
+      ? Infinity : Math.max(1, Number(exam.attemptsAllowed) || 1);
+    if (attemptCount >= attemptsAllowed) return null;
+    return { id: doc.id, ...exam,
+      scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
+      scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null };
+  }))).filter(Boolean);
   return { exams };
 });
 
