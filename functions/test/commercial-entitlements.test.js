@@ -48,7 +48,7 @@ test('Commercial attempt history is owner-scoped and returns summaries without a
   assert.match(history, /candidateType !== 'commercial'/);
   assert.match(history, /examSessions\//);
   assert.doesNotMatch(history, /questionSnapshot|correctAnswer|correctIndices|explanation/);
-  assert.match(source, /candidateType: session\.candidateType \|\| 'pmc'/);
+  assert.match(source, /candidateType: session\.candidateType \|\|assert.match(history, /candidateType \\|\\| 'pmc'/);
   const dashboard = fs.readFileSync(path.join(root, 'src/public/commercial-dashboard.html'), 'utf8');
   assert.match(dashboard, /getMyCommercialExamHistory/);
   assert.match(dashboard, /id="myAttempts"/);
@@ -181,7 +181,7 @@ test('Commercial attempt cards link to the existing authenticated attempt-review
   assert.match(dashboard, /exam-player\.html\?reviewAttemptId=/);
   assert.match(dashboard, /encodeURIComponent\(attempt\.attemptId\)/);
   assert.match(player, /getMyExamAttemptResult\(\{ attemptId: reviewAttemptId \}\)/);
-  assert.match(player, /historicalReview\?"Examination Review"/);
+  assert.match(player, /historicalReview\s*\?\s*"Examination Review"/);
   assert.match(player, /Return to Commercial Dashboard/);
   assert.match(player, /getActiveExamSession\(\)/);
 });
@@ -192,7 +192,7 @@ test('PMC exam history callable returns owner-scoped summaries without answer-ke
   assert.match(history, /requireApprovedStudent\(uid\)/);
   assert.match(history, /where\('studentUid', '==', uid\)/);
   assert.match(history, /candidateType \|\| 'pmc'/);
-  assert.match(history, /candidateType !== 'pmc'/);
+  assert.match(history, /\(candidateType \\|\\| 'pmc'\) !== 'pmc'/);
   assert.match(history, /answersReleased/);
   assert.doesNotMatch(history, /questionSnapshot|correctAnswer|correctIndices|explanation/);
   const portal = fs.readFileSync(path.join(root, 'src/public/secure-exam.html'), 'utf8');
