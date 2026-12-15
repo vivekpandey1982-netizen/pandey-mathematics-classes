@@ -187,12 +187,25 @@ test('Commercial attempt cards link to the existing authenticated attempt-review
 });
 
 
-test('Available PMC exams exclude students who have exhausted their attempt allowance', () => {
+test('Available PMC exams retain exhausted exams and return server-authoritative attempt usage', () => {
   const available = source.slice(source.indexOf('exports.getAvailableSecureExams'), source.indexOf('exports.startExam'));
-  assert.ok(available.includes("examParticipation/' + doc.id + '_' + uid"));
-  assert.match(available, /attemptCount >= attemptsAllowed/);
-  assert.ok(available.includes("exam.attemptsAllowed === 'unlimited'"));
-  assert.ok(available.includes('.filter(Boolean)'));
+  assert.match(available, /where\('studentUid', '==', uid\)/);
+  assert.match(available, /submittedByExam/);
+  assert.match(available, /startedByExam/);
+  assert.match(available, /Math\.max\(startedByExam\.get\(doc\.id\) \|\| 0, submittedByExam\.get\(doc\.id\) \|\| 0\)/);
+  assert.match(available, /attemptsUsed, attemptsAllowed/);
+  assert.doesNotMatch(available, /attemptCount >= attemptsAllowed|\.filter\(Boolean\)/);
+  const start = source.slice(source.indexOf('exports.startExam'), source.indexOf('exports.saveExamProgress'));
+  assert.match(start, /where\('studentUid', '==', uid\)\.where\('examId', '==', examId\)/);
+  assert.match(start, /legacySubmittedAttempts/);
+  assert.match(start, /Math\.max\(Number\(participation\.attemptCount \|\| 0\), legacySubmittedAttempts\)/);
+});
+
+test('PMC exam portal uses backend attempt usage rather than result-history availability', () => {
+  const portal = fs.readFileSync(path.join(root, 'src/public/secure-exam.html'), 'utf8');
+  assert.match(portal, /function studentExamAvailability\(exam, nowMillis\)/);
+  assert.match(portal, /Number\(exam\.attemptsUsed\)/);
+  assert.match(portal, /studentExamAvailability\(exam, Date\.now\(\)\)/);
 });
 
 test('PMC exam history callable returns owner-scoped summaries without answer-key fields', () => {
