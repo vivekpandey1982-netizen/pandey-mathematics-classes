@@ -176,7 +176,15 @@ function renderReview(container, attempt) {
    });
    renderPerformanceReport(card, fullAttempt);
    details.dataset.loaded = "true";
-   if (await waitForMathJax()) await window.MathJax.typesetPromise([details, card]).catch(() => {});
+   if (await waitForMathJax()) {
+    // Typeset the opened review subtree once. Passing both a parent and its
+    // nested <details> element can make MathJax process overlapping roots.
+    try {
+     await window.MathJax.typesetPromise([details]);
+    } catch (error) {
+     console.error("Secure CBT historical review MathJax typesetting failed:", error);
+    }
+   }
   } catch (error) {
    loading.textContent = error?.message || "Unable to load this result. Close and reopen to retry.";
    if (!loading.isConnected) details.appendChild(loading);
