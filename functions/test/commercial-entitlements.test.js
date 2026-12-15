@@ -189,7 +189,7 @@ test('Commercial attempt cards link to the existing authenticated attempt-review
 
 test('Available PMC exams exclude students who have exhausted their attempt allowance', () => {
   const available = source.slice(source.indexOf('exports.getAvailableSecureExams'), source.indexOf('exports.startExam'));
-  assert.match(available, /examParticipation\\/' \\+ doc\\.id \\+ '_' \\+ uid/);
+  assert.ok(available.includes("examParticipation/' + doc.id + '_' + uid"));
   assert.match(available, /attemptCount >= attemptsAllowed/);
   assert.match(available, /exam\\.attemptsAllowed === 'unlimited'/);
   assert.match(available, /filter\\(Boolean\\)/);
