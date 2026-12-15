@@ -46,9 +46,9 @@ button{border:0;border-radius:7px;padding:10px 15px;background:var(--blue);color
 <script type="module">
 import { auth, db, functions } from "./js/firebase-client.js";
 import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
-import { doc, getDoc, collection, query, where, getDocs } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
+import { doc, getDoc } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
-const $=id=>document.getElementById(id), startExam=httpsCallable(functions,"startExam"), getActiveExamSession=httpsCallable(functions,"getActiveExamSession"), getAvailableSecureExams=httpsCallable(functions,"getAvailableSecureExams");
+const $=id=>document.getElementById(id), startExam=httpsCallable(functions,"startExam"), getActiveExamSession=httpsCallable(functions,"getActiveExamSession"), getAvailableSecureExams=httpsCallable(functions,"getAvailableSecureExams"), getMyPmcExamHistory=httpsCallable(functions,"getMyPmcExamHistory"), getMyExamAttemptResult=httpsCallable(functions,"getMyExamAttemptResult");
 let student=null;
 function message(value,error=false){$("examMessage").textContent=value;$("examMessage").style.color=error?"#b42318":"#64748b";}
 function empty(container,text){const p=document.createElement("p");p.className="empty";p.textContent=text;container.replaceChildren(p);}
@@ -147,18 +147,41 @@ function renderReview(container, attempt) {
  meta.textContent = `${attempt.totalQuestions || 0} questions · Score ${attempt.score ?? 0}/${attempt.maxScore ?? 0} · ${attempt.percentage ?? 0}% · ${attempt.correctCount ?? 0} correct · ${attempt.incorrectCount ?? 0} incorrect · ${attempt.unattemptedCount ?? 0} unattempted`;
  const result = document.createElement("p"); result.className = "result-line"; result.textContent = formatDateTimeIST(attempt.submittedAt);
  const details = document.createElement("details"); const summary = document.createElement("summary"); summary.textContent = "View answer review"; details.appendChild(summary);
- details.addEventListener("toggle", async () => { if (!details.open || details.dataset.mathTypeset === "true") return; try { if (await waitForMathJax()) { await window.MathJax.typesetPromise([details]); details.dataset.mathTypeset = "true"; } } catch (error) { console.error("Secure CBT answer-review MathJax error:", error); } });
- (attempt.questionSnapshot || []).forEach((q, index) => {
-  const row = document.createElement("div"); row.className = "review-item";
-  const prompt = document.createElement("p"); prompt.textContent = `${index + 1}. ${q.text || "Question"}`;
-  const type = q.questionType || "single"; const typeLine = document.createElement("p"); typeLine.className = "meta"; typeLine.textContent = type === "multiple" ? "Multiple Correct" : type === "numerical" ? "Numerical Answer" : "Single Correct";
-  const answer = document.createElement("p"); answer.textContent = historicalAnswerText(q);
-  const status = document.createElement("p"); status.textContent = `${String(q.status || "").toUpperCase()} · ${q.marksAwarded ?? 0} marks`;
-  row.append(prompt, typeLine, answer, status);
-  if (q.explanation) { const explanation = document.createElement("p"); explanation.textContent = `Explanation: ${q.explanation}`; row.appendChild(explanation); }
-  details.appendChild(row);
+ const loading = document.createElement("p"); loading.className = "meta"; loading.textContent = "Open to load the secured review."; details.appendChild(loading);
+ details.addEventListener("toggle", async () => {
+  if (!details.open || details.dataset.loaded === "true" || details.dataset.loading === "true") return;
+  details.dataset.loading = "true"; loading.textContent = "Loading your authorised result…";
+  try {
+   const response = await getMyExamAttemptResult({ attemptId: attempt.attemptId });
+   const fullAttempt = response.data || {};
+   details.replaceChildren(summary);
+   if (!fullAttempt.answersReleased) {
+    const notice = document.createElement("p"); notice.className = "meta";
+    notice.textContent = "The answer key and explanations have not yet been released. Your submitted responses and performance report are shown below.";
+    details.appendChild(notice);
+   }
+   (fullAttempt.questionSnapshot || []).forEach((q, index) => {
+    const row = document.createElement("div"); row.className = "review-item";
+    const prompt = document.createElement("p"); prompt.textContent = `${index + 1}. ${q.text || "Question"}`;
+    const type = q.questionType || "single"; const typeLine = document.createElement("p"); typeLine.className = "meta"; typeLine.textContent = type === "multiple" ? "Multiple Correct" : type === "numerical" ? "Numerical Answer" : "Single Correct";
+    const answer = document.createElement("p");
+    if (fullAttempt.answersReleased) answer.textContent = historicalAnswerText(q);
+    else if (type === "multiple") answer.textContent = "Your answer: " + formatMultipleReviewAnswer(q.options, q.selectedIndices) + " · Correct answer: Not yet released";
+    else if (type === "numerical") answer.textContent = "Your answer: " + (q.response == null || String(q.response).trim() === "" ? "Not attempted" : String(q.response)) + " · Correct answer: Not yet released";
+    else answer.textContent = "Your answer: " + (Number.isInteger(q.selectedIndex) && q.selectedIndex >= 0 ? (q.options?.[q.selectedIndex] ?? "Unavailable") : "Not attempted") + " · Correct answer: Not yet released";
+    const status = document.createElement("p"); status.textContent = `${String(q.status || "").toUpperCase()} · ${q.marksAwarded ?? 0} marks`;
+    row.append(prompt, typeLine, answer, status);
+    if (fullAttempt.answersReleased && q.explanation) { const explanation = document.createElement("p"); explanation.textContent = `Explanation: ${q.explanation}`; row.appendChild(explanation); }
+    details.appendChild(row);
+   });
+   renderPerformanceReport(card, fullAttempt);
+   details.dataset.loaded = "true";
+   if (await waitForMathJax()) await window.MathJax.typesetPromise([details, card]).catch(() => {});
+  } catch (error) {
+   loading.textContent = error?.message || "Unable to load this result. Close and reopen to retry.";
+   console.error("Secure CBT historical review load failed:", error);
+  } finally { details.dataset.loading = "false"; }
  });
- renderPerformanceReport(card, attempt);
  card.append(heading, meta, result, details); container.appendChild(card);
 }
 function examDateValue(value) {
@@ -221,9 +244,8 @@ async function loadExams() {
 }
 async function loadHistory() {
  const host = $("examHistory"); host.replaceChildren();
- const snap = await getDocs(query(collection(db, "examAttempts"), where("studentUid", "==", student.uid)));
- const attempts = snap.docs.map(d => ({ ...d.data(), attemptId: d.id }))
-  .sort((a,b) => (b.submittedAt?.toMillis?.() || 0) - (a.submittedAt?.toMillis?.() || 0));
+ const response = await getMyPmcExamHistory();
+ const attempts = response.data?.attempts || [];
  attemptsByExam = new Map();
  attempts.forEach(attempt => {
   if (!attempt.examId) return;
