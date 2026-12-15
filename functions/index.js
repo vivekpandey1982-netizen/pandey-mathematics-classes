@@ -9,7 +9,8 @@ const { requireVerifiedCommercialIdentity } = require('./commercial-identity');
 const {
   countSubmittedAttemptsByExam,
   resolveParticipationCandidateType,
-  effectiveAttemptUsage
+  effectiveAttemptUsage,
+  isAttemptLimitExhausted
 } = require('./cbt-attempt-accounting');
 const {
   QuestionValidationError,
@@ -796,7 +797,10 @@ exports.getAvailableSecureExams = onCall({ region: REGION }, async (request) => 
     return { id: doc.id, ...exam, attemptsUsed, attemptsAllowed,
       scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
       scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null };
-  });
+  }).filter(exam => !isAttemptLimitExhausted(exam.attemptsUsed, exam.attemptsAllowed));
+  // Exhausted exams belong in attempt history, not the available-exam list.
+  // Active sessions remain resumable through getActiveExamSession/startExam before
+  // this discovery response is rendered.
   return { exams };
 });
 
