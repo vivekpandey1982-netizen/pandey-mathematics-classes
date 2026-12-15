@@ -198,10 +198,11 @@ let publishedExamsForDisplay = [];
 let attemptsByExam = new Map();
 let availabilityRefreshTimer = null;
 
-function studentExamAvailability(exam, nowMillis, submittedAttempts) {
+function studentExamAvailability(exam, nowMillis) {
  const start = examDateValue(exam.scheduledStart), end = examDateValue(exam.scheduledEnd);
  const allowed = exam.attemptsAllowed === "unlimited" ? Infinity : Math.max(1, Number(exam.attemptsAllowed) || 1);
- if (submittedAttempts.length >= allowed) return { state: "submitted", label: "Attempt Submitted", detail: "You have used all " + allowed + " allowed attempt(s).", canStart: false };
+ const used = Math.max(0, Number(exam.attemptsUsed) || 0);
+ if (used >= allowed) return { state: "submitted", label: "Attempt Limit Reached", detail: "You have used all " + allowed + " allowed attempt(s).", canStart: false };
  if (exam.manuallyClosed === true) return { state: "closed", label: "Closed", detail: "Closed by the institute. New attempts are not available.", canStart: false };
  if (start && nowMillis < start.getTime()) return { state: "upcoming", label: "Upcoming", detail: "Opens " + formatExamTimeIST(start), canStart: false };
  if (end && nowMillis >= end.getTime()) return { state: "closed", label: "Closed", detail: "Closed " + formatExamTimeIST(end), canStart: false };
@@ -212,7 +213,7 @@ function renderExamCards() {
  if (!publishedExamsForDisplay.length) { empty(host, "No published examinations are currently available for your class."); return; }
  publishedExamsForDisplay.forEach(item => {
   const id = item.id, exam = item.exam, attempts = attemptsByExam.get(id) || [];
-  const availability = studentExamAvailability(exam, Date.now(), attempts);
+  const availability = studentExamAvailability(exam, Date.now());
   const card = document.createElement("article"); card.className = "exam-card";
   const title = document.createElement("h3"); title.textContent = exam.title || "Secure Examination";
   const status = document.createElement("span"); status.className = "availability-label availability-" + availability.state; status.textContent = availability.label;
