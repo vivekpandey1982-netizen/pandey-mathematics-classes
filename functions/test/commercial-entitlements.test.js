@@ -192,7 +192,7 @@ test('PMC exam history callable returns owner-scoped summaries without answer-ke
   assert.match(history, /requireApprovedStudent\(uid\)/);
   assert.match(history, /where\('studentUid', '==', uid\)/);
   assert.match(history, /candidateType \|\| 'pmc'/);
-  assert.match(history, /\(candidateType \\|\\| 'pmc'\) !== 'pmc'/);
+  assert.match(history, /\(candidateType \|\| 'pmc'\) !== 'pmc'/);
   assert.match(history, /answersReleased/);
   assert.doesNotMatch(history, /questionSnapshot|correctAnswer|correctIndices|explanation/);
   const portal = fs.readFileSync(path.join(root, 'src/public/secure-exam.html'), 'utf8');
