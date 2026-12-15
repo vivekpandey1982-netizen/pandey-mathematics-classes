@@ -187,14 +187,14 @@ test('Commercial attempt cards link to the existing authenticated attempt-review
 });
 
 
-test('Available PMC exams retain exhausted exams and return server-authoritative attempt usage', () => {
+test('Available PMC discovery excludes exhausted exams while preserving authoritative attempt accounting', () => {
   const available = source.slice(source.indexOf('exports.getAvailableSecureExams'), source.indexOf('exports.startExam'));
   assert.match(available, /where\('studentUid', '==', uid\)/);
   assert.match(available, /submittedByExam/);
   assert.match(available, /startedByExam/);
   assert.match(available, /effectiveAttemptUsage\(startedByExam\.get\(doc\.id\), submittedByExam\.get\(doc\.id\)\)/);
   assert.match(available, /attemptsUsed, attemptsAllowed/);
-  assert.doesNotMatch(available, /attemptCount >= attemptsAllowed|\.filter\(Boolean\)/);
+  assert.match(available, /filter\(exam => !isAttemptLimitExhausted\(exam\.attemptsUsed, exam\.attemptsAllowed\)\)/);
   const start = source.slice(source.indexOf('exports.startExam'), source.indexOf('exports.saveExamProgress'));
   assert.match(start, /where\('studentUid', '==', uid\)/);
   assert.match(start, /legacySubmittedAttempts/);
@@ -203,6 +203,9 @@ test('Available PMC exams retain exhausted exams and return server-authoritative
   assert.match(start, /examId \+ '_' \+ uid \+ '_commercial'/);
   assert.match(start, /candidateType, attemptCount/);
   assert.match(source, /examParticipation\/\$\{session\.examId\}_\$\{uid\}_\$\{session\.candidateType \|\| 'pmc'\}/);
+  // A completed purchased exam remains in the owned series; only the PMC available list is filtered.
+  const commercial = source.slice(source.indexOf('exports.getMyCommercialTestSeries'), source.indexOf('exports.adminListCommercialEntitlements'));
+  assert.match(commercial, /tests: exams\.filter\(Boolean\)/);
 });
 
 test('PMC exam portal uses backend attempt usage rather than result-history availability', () => {

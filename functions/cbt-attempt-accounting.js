@@ -43,9 +43,17 @@ function effectiveAttemptUsage(participationCount, submittedCount) {
   return Math.max(started, submitted);
 }
 
+function isAttemptLimitExhausted(attemptsUsed, attemptsAllowed) {
+  if (attemptsAllowed === 'unlimited') return false;
+  const allowed = Math.max(1, Number(attemptsAllowed) || 1);
+  const used = Math.max(0, Number(attemptsUsed) || 0);
+  return used >= allowed;
+}
+
 module.exports = {
   resolveAttemptCandidateType,
   countSubmittedAttemptsByExam,
   resolveParticipationCandidateType,
-  effectiveAttemptUsage
+  effectiveAttemptUsage,
+  isAttemptLimitExhausted
 };

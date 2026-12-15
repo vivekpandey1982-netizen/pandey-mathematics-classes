@@ -9,7 +9,8 @@ const {
   resolveAttemptCandidateType,
   countSubmittedAttemptsByExam,
   resolveParticipationCandidateType,
-  effectiveAttemptUsage
+  effectiveAttemptUsage,
+  isAttemptLimitExhausted
 } = require('../cbt-attempt-accounting');
 
 const root = path.resolve(__dirname, '../..');
@@ -77,6 +78,14 @@ test('Started and submitted records are combined without double-counting the sam
   assert.equal(effectiveAttemptUsage(1, 2), 2);
   assert.equal(effectiveAttemptUsage(undefined, 2), 2);
   assert.equal(effectiveAttemptUsage(-1, -4), 0);
+});
+
+test('Exhausted exams are excluded from discovery but unlimited exams remain available', () => {
+  assert.equal(isAttemptLimitExhausted(1, 1), true);
+  assert.equal(isAttemptLimitExhausted(2, 2), true);
+  assert.equal(isAttemptLimitExhausted(1, 2), false);
+  assert.equal(isAttemptLimitExhausted(0, 1), false);
+  assert.equal(isAttemptLimitExhausted(100, 'unlimited'), false);
 });
 
 test('Both portals consume server-authoritative attempt usage and preserve the existing CBT player', () => {
