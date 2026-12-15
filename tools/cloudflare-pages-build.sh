@@ -12,6 +12,7 @@ ALLOWED_BRANCHES=(
   "fix/secure-pmc-exam-attempt-history-v1"
   "fix/pr18-cloudflare-preview-allowlist"
   "fix/pr18-cumulative-preview-v2"
+  "fix/cumulative-available-exam-discovery-v1"
 )
 
 if [[ ! " ${ALLOWED_BRANCHES[*]} " =~ " ${BRANCH} " ]]; then
