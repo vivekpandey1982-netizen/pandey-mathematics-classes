@@ -286,7 +286,7 @@ onAuthStateChanged(auth, async user => {
    await loadExams();
   } catch (examError) {
    console.error("Unable to load available Secure CBT examinations:", examError);
-   $("availableExams").replaceChildren();
+   $("examList").replaceChildren();
    message("Unable to load available examinations. Please try again.", true);
   }
  } catch (e) { console.error(e); message("Unable to verify your student account or examination session. Please try again.", true); }
