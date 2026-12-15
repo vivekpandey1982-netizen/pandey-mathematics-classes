@@ -1173,7 +1173,7 @@ test('getMyExamAttemptResult verifies active account identity and session-to-att
   );
 });
 
-test('getMyExamAttemptResult rejects a deactivated PMC account but preserves historical access after entitlement-only changes', async () => {
+test('getMyExamAttemptResult rejects a deactivated PMC account', async () => {
   seedMixedSession();
   const attemptId = 'attempt-result-lifecycle';
   store.set('examSessions/session-phase3', {
