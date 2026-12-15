@@ -16,6 +16,18 @@ const getProfile = httpsCallable(functions, "getCommercialStudentProfile");
 const getMySeries = httpsCallable(functions, "getMyCommercialTestSeries");
 const getMyHistory = httpsCallable(functions, "getMyCommercialExamHistory");
 const startExam = httpsCallable(functions, "startExam");
+function commercialExamAvailability(test, nowMillis) {
+ const start = test.scheduledStart ? new Date(test.scheduledStart).getTime() : 0;
+ const end = test.scheduledEnd ? new Date(test.scheduledEnd).getTime() : 0;
+ const allowed = test.attemptsAllowed === "unlimited" ? Infinity : Math.max(1, Number(test.attemptsAllowed) || 1);
+ const used = Math.max(0, Number(test.attemptsUsed) || 0);
+ if (used >= allowed) return { state: "submitted", label: "Attempt Limit Reached", detail: "Attempts used: " + used + " / " + allowed, canStart: false };
+ if (test.manuallyClosed === true) return { state: "closed", label: "Closed by PMC", detail: "Closed by PMC Admin", canStart: false };
+ if (start && nowMillis < start) return { state: "upcoming", label: "Upcoming", detail: "Opens " + new Date(start).toLocaleString(), canStart: false };
+ if (end && nowMillis >= end) return { state: "closed", label: "Closed", detail: "Availability window ended", canStart: false };
+ const limit = allowed === Infinity ? "Unlimited attempts" : "Attempts used: " + used + " / " + allowed;
+ return { state: "available", label: "Available", detail: limit, canStart: true };
+}
 onAuthStateChanged(auth,async user=>{
  if(!user){location.replace("commercial-login.html");return;}
  let commercialVerified=false;
@@ -47,11 +59,11 @@ onAuthStateChanged(auth,async user=>{
      const titleLine=document.createElement("span");
      titleLine.textContent=test.title+" · Intended level: "+test.targetClass+" · "+test.totalQuestions+" questions · "+test.durationMinutes+" min"+(schedule.length?" · "+schedule.join(" · "):"");
      li.append(titleLine);
-     const now=Date.now(),start=test.scheduledStart?new Date(test.scheduledStart).getTime():0,end=test.scheduledEnd?new Date(test.scheduledEnd).getTime():0;
-     const available=!test.manuallyClosed&&(!start||now>=start)&&(!end||now<end);
+     const availability=commercialExamAvailability(test,Date.now());
+     titleLine.textContent+=" · "+availability.detail;
      const launch=document.createElement("button");launch.type="button";launch.style.margin="8px 0 0 8px";
-     launch.textContent=test.manuallyClosed?"Closed by PMC":start&&now<start?"Upcoming":"Read Instructions & Start";
-     launch.disabled=!available;
+     launch.textContent=availability.state==="submitted"?"Attempt Limit Reached":availability.state==="closed"?"Examination Closed":availability.state==="upcoming"?"Upcoming":"Read Instructions & Start";
+     launch.disabled=!availability.canStart;
      launch.addEventListener("click",async()=>{
       if(!confirm(String(test.instructions||"No additional instructions have been provided.")+"\n\nProceed to this examination?"))return;
       launch.disabled=true;

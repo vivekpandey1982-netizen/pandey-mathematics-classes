@@ -7,6 +7,11 @@ const { getFirestore, Timestamp, FieldValue } = require('firebase-admin/firestor
 const { prepareV2ExamQuestions, assertV2PublishCompatibility } = require('./cbt-exam-publisher');
 const { requireVerifiedCommercialIdentity } = require('./commercial-identity');
 const {
+  countSubmittedAttemptsByExam,
+  resolveParticipationCandidateType,
+  effectiveAttemptUsage
+} = require('./cbt-attempt-accounting');
+const {
   QuestionValidationError,
   normalizeTypedResponses,
   validateLegacyAnswersForQuestions,
@@ -767,17 +772,18 @@ exports.getAvailableSecureExams = onCall({ region: REGION }, async (request) => 
     db.collection('examAttempts').where('studentUid', '==', uid).get(),
     db.collection('examParticipation').where('studentUid', '==', uid).get()
   ]);
-  const submittedByExam = new Map();
-  attemptsSnap.docs.forEach(attemptDoc => {
-    const attempt = attemptDoc.data();
-    if (!attempt.examId || (attempt.candidateType && attempt.candidateType !== 'pmc')) return;
-    const id = String(attempt.examId);
-    submittedByExam.set(id, (submittedByExam.get(id) || 0) + 1);
-  });
+  // Older attempts may not contain candidateType. Resolve those through their
+  // linked session so PMC and commercial histories never consume each other's limits.
+  const legacySessionIds = [...new Set(attemptsSnap.docs
+    .filter(doc => !doc.data().candidateType && doc.data().sessionId)
+    .map(doc => String(doc.data().sessionId)))];
+  const legacySessionSnaps = await Promise.all(legacySessionIds.map(id => db.doc('examSessions/' + id).get()));
+  const sessionsById = new Map(legacySessionSnaps.filter(snap => snap.exists).map(snap => [snap.id, snap.data()]));
+  const submittedByExam = countSubmittedAttemptsByExam(attemptsSnap.docs, 'pmc', sessionsById);
   const startedByExam = new Map();
   participationSnap.docs.forEach(participationDoc => {
     const participation = participationDoc.data();
-    if (participation.candidateType !== 'pmc') return;
+    if (resolveParticipationCandidateType(participation, participationDoc.id) !== 'pmc') return;
     const id = String(participation.examId || '');
     if (id) startedByExam.set(id, Number(participation.attemptCount) || 0);
   });
@@ -786,7 +792,7 @@ exports.getAvailableSecureExams = onCall({ region: REGION }, async (request) => 
     const exam = doc.data();
     const attemptsAllowed = exam.attemptsAllowed === 'unlimited'
       ? 'unlimited' : Math.max(1, Number(exam.attemptsAllowed) || 1);
-    const attemptsUsed = Math.max(startedByExam.get(doc.id) || 0, submittedByExam.get(doc.id) || 0);
+    const attemptsUsed = effectiveAttemptUsage(startedByExam.get(doc.id), submittedByExam.get(doc.id));
     return { id: doc.id, ...exam, attemptsUsed, attemptsAllowed,
       scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
       scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null };
@@ -886,12 +892,17 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
     if (exam.manuallyClosed === true) throw new HttpsError('failed-precondition', 'This examination has been closed by the institute.');
     if (exam.scheduledStart && now.toMillis() < exam.scheduledStart.toMillis()) throw new HttpsError('failed-precondition', 'This exam has not started yet.');
     if (exam.scheduledEnd && now.toMillis() >= exam.scheduledEnd.toMillis()) throw new HttpsError('failed-precondition', 'The exam availability window has ended.');
-    const legacySubmittedAttempts = submittedAttemptsSnap.docs.filter(attemptDoc => {
-      const attempt = attemptDoc.data();
-      return String(attempt.examId || '') === examId
-        && (attempt.candidateType ? attempt.candidateType === candidateType : candidateType === 'pmc');
-    }).length;
-    const attemptsUsed = Math.max(Number(participation.attemptCount || 0), legacySubmittedAttempts);
+    // Resolve legacy submitted attempts from their linked session in the same
+    // transaction, preserving the candidate identity used by the history APIs.
+    const legacySessionIds = [...new Set(submittedAttemptsSnap.docs
+      .filter(doc => String(doc.data().examId || '') === examId
+        && !doc.data().candidateType && doc.data().sessionId)
+      .map(doc => String(doc.data().sessionId)))];
+    const legacySessionSnaps = await Promise.all(legacySessionIds.map(id => tx.get(db.doc('examSessions/' + id))));
+    const sessionsById = new Map(legacySessionSnaps.filter(snap => snap.exists).map(snap => [snap.id, snap.data()]));
+    const submittedByExam = countSubmittedAttemptsByExam(submittedAttemptsSnap.docs, candidateType, sessionsById);
+    const legacySubmittedAttempts = submittedByExam.get(examId) || 0;
+    const attemptsUsed = effectiveAttemptUsage(participation.attemptCount, legacySubmittedAttempts);
     if (exam.attemptsAllowed !== 'unlimited' && attemptsUsed >= Number(exam.attemptsAllowed || 1)) {
       throw new HttpsError('resource-exhausted', 'You have used all allowed attempts for this exam.');
     }
@@ -2194,7 +2205,24 @@ exports.getMyCommercialTestSeries = onCall({ region: REGION }, async (request) =
     throw new HttpsError('permission-denied', 'Your active commercial student profile is required.');
   }
   requireVerifiedCommercialIdentity(request, HttpsError, requireAuth, profileSnap.data().email || email);
-  const entitlementSnap = await db.collection('commercialEntitlements').where('uid', '==', uid).where('status', '==', 'active').get();
+  const [entitlementSnap, attemptsSnap, participationSnap] = await Promise.all([
+    db.collection('commercialEntitlements').where('uid', '==', uid).where('status', '==', 'active').get(),
+    db.collection('examAttempts').where('studentUid', '==', uid).get(),
+    db.collection('examParticipation').where('studentUid', '==', uid).get()
+  ]);
+  const legacySessionIds = [...new Set(attemptsSnap.docs
+    .filter(doc => !doc.data().candidateType && doc.data().sessionId)
+    .map(doc => String(doc.data().sessionId)))];
+  const legacySessionSnaps = await Promise.all(legacySessionIds.map(id => db.doc('examSessions/' + id).get()));
+  const sessionsById = new Map(legacySessionSnaps.filter(snap => snap.exists).map(snap => [snap.id, snap.data()]));
+  const submittedByExam = countSubmittedAttemptsByExam(attemptsSnap.docs, 'commercial', sessionsById);
+  const startedByExam = new Map();
+  participationSnap.docs.forEach(partDoc => {
+    const participation = partDoc.data();
+    if (resolveParticipationCandidateType(participation, partDoc.id) !== 'commercial') return;
+    const examId = String(participation.examId || '');
+    if (examId) startedByExam.set(examId, Number(participation.attemptCount) || 0);
+  });
   const entries = await Promise.all(entitlementSnap.docs.map(async doc => {
     const entitlement = doc.data();
     const seriesSnap = await db.doc('testSeries/' + String(entitlement.seriesId)).get();
@@ -2219,7 +2247,10 @@ exports.getMyCommercialTestSeries = onCall({ region: REGION }, async (request) =
         markingScheme: exam.markingScheme || { correct: 4, incorrect: -1, unattempted: 0 },
         scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
         scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null,
-        manuallyClosed: exam.manuallyClosed === true
+        manuallyClosed: exam.manuallyClosed === true,
+        attemptsUsed: effectiveAttemptUsage(startedByExam.get(examSnap.id), submittedByExam.get(examSnap.id)),
+        attemptsAllowed: exam.attemptsAllowed === 'unlimited'
+          ? 'unlimited' : Math.max(1, Number(exam.attemptsAllowed) || 1)
       };
     }));
     return {

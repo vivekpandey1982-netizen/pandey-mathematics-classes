@@ -192,13 +192,13 @@ test('Available PMC exams retain exhausted exams and return server-authoritative
   assert.match(available, /where\('studentUid', '==', uid\)/);
   assert.match(available, /submittedByExam/);
   assert.match(available, /startedByExam/);
-  assert.match(available, /Math\.max\(startedByExam\.get\(doc\.id\) \|\| 0, submittedByExam\.get\(doc\.id\) \|\| 0\)/);
+  assert.match(available, /effectiveAttemptUsage\(startedByExam\.get\(doc\.id\), submittedByExam\.get\(doc\.id\)\)/);
   assert.match(available, /attemptsUsed, attemptsAllowed/);
   assert.doesNotMatch(available, /attemptCount >= attemptsAllowed|\.filter\(Boolean\)/);
   const start = source.slice(source.indexOf('exports.startExam'), source.indexOf('exports.saveExamProgress'));
   assert.match(start, /where\('studentUid', '==', uid\)/);
   assert.match(start, /legacySubmittedAttempts/);
-  assert.match(start, /Math\.max\(Number\(participation\.attemptCount \|\| 0\), legacySubmittedAttempts\)/);
+  assert.match(start, /effectiveAttemptUsage\(participation\.attemptCount, legacySubmittedAttempts\)/);
   assert.match(start, /examId \+ '_' \+ uid \+ '_pmc'/);
   assert.match(start, /examId \+ '_' \+ uid \+ '_commercial'/);
   assert.match(start, /candidateType, attemptCount/);
