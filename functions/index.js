@@ -810,7 +810,7 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
     const [examSnap, pmcSnap, commercialSnap, participationSnap, keySnap, lockSnap, allParticipationSnap, submittedAttemptsSnap] = await Promise.all([
       tx.get(examRef), tx.get(db.doc('students/' + uid)), tx.get(db.doc('commercialStudents/' + uid)),
       tx.get(participationRef), tx.get(keyRef), tx.get(lockRef), tx.get(allParticipationQuery),
-      tx.get(db.collection('examAttempts').where('studentUid', '==', uid).where('examId', '==', examId))
+      tx.get(db.collection('examAttempts').where('studentUid', '==', uid))
     ]);
     if (!examSnap.exists) throw new HttpsError('permission-denied', 'Student or exam is unavailable.');
     const exam = examSnap.data();
@@ -884,7 +884,8 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
     if (exam.scheduledEnd && now.toMillis() >= exam.scheduledEnd.toMillis()) throw new HttpsError('failed-precondition', 'The exam availability window has ended.');
     const legacySubmittedAttempts = submittedAttemptsSnap.docs.filter(attemptDoc => {
       const attempt = attemptDoc.data();
-      return !attempt.candidateType || attempt.candidateType === 'pmc';
+      return String(attempt.examId || '') === examId
+        && (!attempt.candidateType || attempt.candidateType === 'pmc');
     }).length;
     const attemptsUsed = Math.max(Number(participation.attemptCount || 0), legacySubmittedAttempts);
     if (exam.attemptsAllowed !== 'unlimited' && attemptsUsed >= Number(exam.attemptsAllowed || 1)) {
