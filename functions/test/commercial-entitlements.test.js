@@ -53,10 +53,6 @@ test('Commercial attempt history is owner-scoped and returns summaries without a
   assert.match(dashboard, /getMyCommercialExamHistory/);
   assert.match(dashboard, /id="myAttempts"/);
   assert.match(dashboard, /attempt\.score/);
-  const dashboard = fs.readFileSync(path.join(root, 'src/public/commercial-dashboard.html'), 'utf8');
-  assert.match(dashboard, /getMyCommercialExamHistory/);
-  assert.match(dashboard, /id="myAttempts"/);
-  assert.match(dashboard, /attempt\.score/);
 });
 
 test('Admin entitlement management is admin-only and records reason and actor', () => {
