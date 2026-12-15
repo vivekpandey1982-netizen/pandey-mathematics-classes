@@ -895,7 +895,8 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
     // Resolve legacy submitted attempts from their linked session in the same
     // transaction, preserving the candidate identity used by the history APIs.
     const legacySessionIds = [...new Set(submittedAttemptsSnap.docs
-      .filter(doc => !doc.data().candidateType && doc.data().sessionId)
+      .filter(doc => String(doc.data().examId || '') === examId
+        && !doc.data().candidateType && doc.data().sessionId)
       .map(doc => String(doc.data().sessionId)))];
     const legacySessionSnaps = await Promise.all(legacySessionIds.map(id => tx.get(db.doc('examSessions/' + id))));
     const sessionsById = new Map(legacySessionSnaps.filter(snap => snap.exists).map(snap => [snap.id, snap.data()]));
