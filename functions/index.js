@@ -1188,10 +1188,21 @@ exports.getMyExamAttemptResult = onCall({ region: REGION }, async (request) => {
     db.doc('examSessions/' + String(attempt.sessionId || '')).get(),
     db.doc('exams/' + String(attempt.examId || '')).get()
   ]);
-  if (!sessionSnap.exists || sessionSnap.data().studentUid !== uid
-      || sessionSnap.data().status !== 'submitted' || sessionSnap.data().attemptId !== attemptId) {
+  if (!sessionSnap.exists) {
     throw new HttpsError('failed-precondition', 'The submitted examination session could not be verified.');
   }
+  const session = sessionSnap.data();
+  const sessionCandidateType = session.candidateType || 'pmc';
+  const attemptCandidateType = attempt.candidateType || sessionCandidateType;
+  if (session.studentUid !== uid || session.status !== 'submitted'
+      || session.attemptId !== attemptId || String(session.examId || '') !== String(attempt.examId || '')
+      || attemptCandidateType !== sessionCandidateType) {
+    throw new HttpsError('failed-precondition', 'The submitted examination session could not be verified.');
+  }
+  // Apply the same active account-identity check used by the history endpoint.
+  // Deliberately do not recheck purchase entitlement: a completed attempt remains
+  // part of the student's academic record if a commercial entitlement is later revoked.
+  await assertSessionIdentity(request, uid, session);
   if (!examSnap.exists) throw new HttpsError('not-found', 'The examination is no longer available.');
   return studentFacingAttempt({ ...attempt, attemptId }, examSnap.data(), Timestamp.now());
 });
@@ -1262,6 +1273,8 @@ exports.getMyCommercialExamHistory = onCall({ region: REGION }, async (request) 
       candidateType = sessionSnap.exists ? (sessionSnap.data().candidateType || 'pmc') : 'pmc';
     }
     if (candidateType !== 'commercial') return null;
+    const examSnap = attempt.examId ? await db.doc('exams/' + String(attempt.examId)).get() : null;
+    const exam = examSnap?.exists ? examSnap.data() : {};
     const submittedAt = attempt.submittedAt?.toDate?.()?.toISOString?.() || null;
     return {
       attemptId: attemptDoc.id,
@@ -1276,9 +1289,15 @@ exports.getMyCommercialExamHistory = onCall({ region: REGION }, async (request) 
       unattemptedCount: Number(attempt.unattemptedCount || 0),
       partialCount: Number(attempt.partialCount || 0),
       elapsedSeconds: Number(attempt.elapsedSeconds || 0),
+      averageSecondsPerQuestion: Number(attempt.averageSecondsPerQuestion || 0),
       durationMinutes: Number(attempt.durationMinutes || 0),
+      subjectBreakdown: attempt.subjectBreakdown || null,
+      chapterBreakdown: attempt.chapterBreakdown || null,
+      questionTypeBreakdown: attempt.questionTypeBreakdown || null,
       submittedAt,
-      autoSubmitted: attempt.autoSubmitted === true
+      autoSubmitted: attempt.autoSubmitted === true,
+      answersReleased: isAttemptAnswerReviewReleased(attempt, exam, Timestamp.now()),
+      answerReleasePolicy: String(attempt.answerReleasePolicy || exam.answerReleasePolicy || 'immediate')
     };
   }));
   return {
