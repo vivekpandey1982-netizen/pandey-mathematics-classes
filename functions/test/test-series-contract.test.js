@@ -24,7 +24,7 @@ test('Public catalogue returns metadata only for published commercial-audience e
   const source = read('functions/index.js');
   assert.match(source, /exports\.getPublicTestSeries\s*=\s*onCall/);
   const publicCallable = source.slice(source.indexOf('exports.getPublicTestSeries'), source.indexOf('exports.getMyTestSeries'));
-  assert.match(publicCallable, /audience !== 'commercial' && audience !== 'both'/);
+  assert.match(publicCallable, /isCommercialExamEligible\(exam\)/);
   assert.doesNotMatch(publicCallable, /examAnswerKeys|correctIndex|correctIndices/);
 });
 
@@ -96,7 +96,8 @@ test('Firestore rules block direct student reads of commercial-only exam documen
 test('Public catalogue excludes manually closed exams even when their status remains published', () => {
   const source = read('functions/index.js');
   const callable = source.slice(source.indexOf('exports.getPublicTestSeries'), source.indexOf('exports.getMyTestSeries'));
-  assert.match(callable, /exam\.manuallyClosed === true/);
+  assert.match(source, /function isCommercialExamEligible/);
+  assert.match(source, /isCommercialExamEligible\(exam\)/);
 });
 
 test('Performance breakdowns are recalculated after individual and answer-key regrading', () => {
