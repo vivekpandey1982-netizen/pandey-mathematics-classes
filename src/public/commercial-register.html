@@ -27,13 +27,17 @@
 import {auth} from "./js/firebase-client.js";
 import {createUserWithEmailAndPassword,sendEmailVerification,signOut,updateProfile} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
 const form=document.getElementById("registerForm"),message=document.getElementById("message"),button=document.getElementById("submit");
+const selectedSeriesKey="pmc-commercial-selected-series";
+const selectedSeries=new URLSearchParams(location.search).get("seriesId");
+if(selectedSeries){try{localStorage.setItem(selectedSeriesKey,selectedSeries);}catch(_){}}
+function verificationContinueUrl(){let id=selectedSeries||"";try{id=id||localStorage.getItem(selectedSeriesKey)||"";}catch(_){}return location.origin+"/commercial-login.html"+(id?"?seriesId="+encodeURIComponent(id):"");}
 form.addEventListener("submit",async event=>{
  event.preventDefault();button.disabled=true;message.textContent="Creating your sign-in account…";
  const name=document.getElementById("name").value.trim(),email=document.getElementById("email").value.trim(),password=document.getElementById("password").value;
  try{
   const credential=await createUserWithEmailAndPassword(auth,email,password);
   await updateProfile(credential.user,{displayName:name});
-  await sendEmailVerification(credential.user);
+  await sendEmailVerification(credential.user,{url:verificationContinueUrl()});
   await signOut(auth);
   form.reset();
   message.textContent="Account created. Please verify your email, then sign in to continue.";
