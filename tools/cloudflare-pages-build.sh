@@ -14,6 +14,7 @@ ALLOWED_BRANCHES=(
   "fix/pr18-cumulative-preview-v2"
   "fix/cumulative-available-exam-discovery-v1"
   "fix/historical-review-mathjax-rendering-v1"
+  "feature/test-series-legal-policies-v1"
 )
 
 if [[ ! " ${ALLOWED_BRANCHES[*]} " =~ " ${BRANCH} " ]]; then
