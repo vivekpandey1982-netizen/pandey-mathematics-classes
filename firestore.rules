@@ -38,6 +38,14 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+
+    // Commercial purchaser profiles are separate from PMC enrolment records.
+    // Clients may read only their own profile; trusted Cloud Functions own writes.
+    match /commercialStudents/{studentId} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == studentId);
+      allow create, update, delete: if false;
+    }
+
     match /resources/{resourceId} {
       allow read: if isAdmin() || (isApprovedStudent()
         && (resource.data.targetClass == "all" || resource.data.targetClass == studentClass()));
@@ -84,6 +92,9 @@ service cloud.firestore {
       allow read: if isAdmin() || (isApprovedStudent()
         && resource.data.status == "published"
         && resource.data.targetClass == studentClass()
+        && (!('accessType' in resource.data)
+          || resource.data.accessType == "pmc"
+          || resource.data.accessType == "both")
         && ( !('assignmentMode' in resource.data)
           || resource.data.assignmentMode == "class"
           || (resource.data.assignmentMode == "selected"
@@ -105,7 +116,9 @@ service cloud.firestore {
     }
 
     match /examAttempts/{attemptId} {
-      allow read: if isAdmin() || (isApprovedStudent() && resource.data.studentUid == request.auth.uid);
+      // Raw attempts contain private answer-key fields. Student access is through
+      // owner-checked Cloud Functions that enforce the configured release policy.
+      allow read: if isAdmin();
       allow create, update, delete: if false;
     }
 

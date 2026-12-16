@@ -64,7 +64,7 @@ const mockDb = {
 const originalLoad = Module._load;
 Module._load = function(request, parent, isMain) {
   if (request === 'firebase-functions/v2/https') {
-    return { onCall: (_options, handler) => handler, HttpsError: MockHttpsError };
+    return { onCall: (_options, handler) => handler, onRequest: (_options, handler) => handler, HttpsError: MockHttpsError };
   }
   if (request === 'firebase-admin/app') return { initializeApp() {} };
   if (request === 'firebase-admin/firestore') {

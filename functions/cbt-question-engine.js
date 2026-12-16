@@ -146,12 +146,15 @@ function validateAndNormalizeQuestion(question, index, subjects) {
   if (!text) fail(`${label} has no question text.`);
   const subject = String(question.subject || subjects[0] || 'Mathematics');
   if (!subjects.includes(subject)) fail(`${label} uses a subject that was not selected for this exam.`);
+  if (question.chapter != null && typeof question.chapter !== 'string') fail(`${label} chapter/topic must be text.`);
+  const chapter = String(question.chapter || '').trim();
+  if (chapter.length > 100) fail(`${label} chapter/topic must be 100 characters or fewer.`);
   const questionType = question.questionType || 'single';
   if (!QUESTION_TYPES.has(questionType)) fail(`${label} has an unsupported question type.`);
   const explanation = String(question.explanation || '');
 
   if (questionType === 'numerical') {
-    assertOnlyKeys(question, ['questionType', 'text', 'subject', 'correctAnswer', 'tolerance', 'numericalMarking', 'explanation'], label);
+    assertOnlyKeys(question, ['questionType', 'text', 'subject', 'chapter', 'correctAnswer', 'tolerance', 'numericalMarking', 'explanation'], label);
     const correct = parseDecimal(question.correctAnswer, `${label} correct answer`);
     const tolerance = parseDecimal(question.tolerance ?? '0', `${label} tolerance`);
     if (tolerance.coefficient < 0n) fail(`${label} tolerance cannot be negative.`);
@@ -164,12 +167,12 @@ function validateAndNormalizeQuestion(question, index, subjects) {
       unattempted: finiteMark(marking.unattempted ?? 0, `${label} unattempted marks`, { min: 0, max: 0 })
     };
     return {
-      publicQuestion: { questionId: `q${index + 1}`, questionType, text, subject },
+      publicQuestion: { questionId: `q${index + 1}`, questionType, text, subject, ...(chapter ? { chapter } : {}) },
       privateQuestion: { correctAnswer: correct.text, tolerance: tolerance.text, numericalMarking, explanation }
     };
   }
 
-  assertOnlyKeys(question, ['questionType', 'text', 'subject', 'options', 'correctIndex', 'correctIndices', 'maxMarks', 'markingRules', 'explanation'], label);
+  assertOnlyKeys(question, ['questionType', 'text', 'subject', 'chapter', 'options', 'correctIndex', 'correctIndices', 'maxMarks', 'markingRules', 'explanation'], label);
   if (!Array.isArray(question.options) || question.options.length !== 4 || question.options.some((option) => typeof option !== 'string' || !option.trim())) {
     fail(`${label} must have four non-empty MCQ options.`);
   }
@@ -180,7 +183,7 @@ function validateAndNormalizeQuestion(question, index, subjects) {
       fail(`${label} has an invalid correct option.`);
     }
     return {
-      publicQuestion: { questionId: `q${index + 1}`, questionType, text, options, subject },
+      publicQuestion: { questionId: `q${index + 1}`, questionType, text, options, subject, ...(chapter ? { chapter } : {}) },
       privateQuestion: { correctIndex: question.correctIndex, explanation }
     };
   }
@@ -189,7 +192,7 @@ function validateAndNormalizeQuestion(question, index, subjects) {
   const maxMarks = finiteMark(question.maxMarks ?? 4, `${label} maximum marks`, { min: Number.MIN_VALUE, max: MAX_MARKS });
   const markingRules = normalizeMultipleMarkingRules(question.markingRules, maxMarks);
   return {
-    publicQuestion: { questionId: `q${index + 1}`, questionType, text, options, subject },
+    publicQuestion: { questionId: `q${index + 1}`, questionType, text, options, subject, ...(chapter ? { chapter } : {}) },
     privateQuestion: { correctIndices, maxMarks, markingRules, explanation }
   };
 }

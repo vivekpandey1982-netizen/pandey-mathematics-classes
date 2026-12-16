@@ -436,7 +436,14 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
                 </select>
             </div>
             <div class="full-width">
-                <label for="examAssignmentMode">Assign examination to</label>
+                <label for="examAccessType">Exam audience</label>
+                <select id="examAccessType">
+                    <option value="pmc">PMC Internal Examination</option>
+                    <option value="commercial">Commercial Test Series</option>
+                    <option value="both">Both PMC and Commercial</option>
+                </select>
+                <p class="hint">Academic class is independent of PMC membership. Existing exams without this setting remain PMC Internal by default.</p>
+                <label for="examAssignmentMode">PMC student assignment</label>
                 <select id="examAssignmentMode">
                     <option value="class">All active students in this class</option>
                     <option value="selected">Selected students only</option>
@@ -483,6 +490,15 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
             <div><label for="examStatus">Student availability</label><select id="examStatus"><option value="publish-now">Publish immediately</option><option value="scheduled">Schedule for later</option><option value="inactive">Inactive (not visible)</option></select><p class="hint">Scheduled examinations appear as Upcoming. Students can start only during the configured time window. All times are interpreted in Indian Standard Time (IST).</p></div>
             <div><label for="examStart">Start date and time (optional)</label><input type="datetime-local" id="examStart"></div>
             <div><label for="examEnd">End date and time (optional)</label><input type="datetime-local" id="examEnd"></div>
+            <div>
+                <label for="examAnswerReleasePolicy">Correct answers &amp; explanations</label>
+                <select id="examAnswerReleasePolicy">
+                    <option value="immediate">Immediately after each submission</option>
+                    <option value="after_scheduled_end">After scheduled examination closing time</option>
+                    <option value="admin_manual">Only when administrator releases them</option>
+                </select>
+                <p class="hint">Marks and performance report are always shown immediately. This setting controls only correct answers and explanations. Scheduled release requires an examination closing time. Admins can also release delayed answers early.</p>
+            </div>
             <div><label for="examAttemptsAllowed">Attempts allowed per student</label><select id="examAttemptsAllowed"><option value="1">1 attempt</option><option value="2">2 attempts</option><option value="3">3 attempts</option><option value="unlimited">Unlimited</option></select></div>
             <div><label for="examShuffle">Question order</label><select id="examShuffle"><option value="fixed">Fixed order</option><option value="shuffle">Shuffle questions</option></select></div>
             <div class="full-width"><label for="examInstructions">Instructions for students</label><textarea id="examInstructions" placeholder="Enter examination instructions (optional)"></textarea></div>
@@ -513,6 +529,8 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 25px 0; }
         </div>
         <label for="examQuestionSubject">Question subject</label>
         <select id="examQuestionSubject"><option>Mathematics</option><option>Physics</option><option>Chemistry</option></select>
+        <label for="examQuestionChapter">Chapter / Topic (optional)</label>
+        <input id="examQuestionChapter" maxlength="100" placeholder="e.g. Probability, Integration, Matrices">
         <label for="examQuestionType">Question type</label>
         <select id="examQuestionType"><option value="single">Single Correct MCQ</option><option value="multiple">Multiple Correct MCQ</option><option value="numerical">Numerical Answer</option></select>
         <label for="examQuestionText">Question</label><textarea id="examQuestionText" placeholder="Enter question text"></textarea>
@@ -887,6 +905,7 @@ function collectExamConfiguration() {
         mode: "exam",
         title: $("examTitle").value.trim(),
         targetClass: $("examClass").value,
+        accessType: $("examAccessType").value || "pmc",
         assignmentMode: $("examAssignmentMode").value,
         assignedStudentUids: $("examAssignmentMode").value === "selected" ? [...selectedExamStudentUids] : [],
         examType: $("examType").value,
@@ -902,6 +921,7 @@ function collectExamConfiguration() {
         availability: $("examStatus").value,
         scheduledStart: istInputToIso($("examStart").value),
         scheduledEnd: istInputToIso($("examEnd").value),
+        answerReleasePolicy: $("examAnswerReleasePolicy").value || "immediate",
         attemptsAllowed: $("examAttemptsAllowed").value === "unlimited" ? "unlimited" : Number($("examAttemptsAllowed").value),
         questionOrder: $("examShuffle").value,
         instructions: $("examInstructions").value.trim()
@@ -1055,6 +1075,7 @@ function clearExamQuestionEditor() {
     editingQuestionIndex = null;
     $("examQuestionType").value = "single";
     $("examQuestionSubject").value = "Mathematics";
+    $("examQuestionChapter").value = "";
     $("examQuestionText").value = "";
     [0,1,2,3].forEach(i => { $("examOption"+i).value = ""; $("examCorrect"+i).checked = false; });
     $("examCorrectOption").value = "0";
@@ -1074,6 +1095,7 @@ function loadQuestionIntoEditor(question, index) {
     editingQuestionIndex = index;
     $("examQuestionType").value = question.questionType || "single";
     $("examQuestionSubject").value = question.subject || "Mathematics";
+    $("examQuestionChapter").value = question.chapter || "";
     $("examQuestionText").value = question.text || "";
     [0,1,2,3].forEach(i => { $("examOption"+i).value = question.options?.[i] || ""; });
     $("examQuestionExplanation").value = question.explanation || "";
@@ -1102,7 +1124,7 @@ function renderExamQuestionDrafts() {
     examDraftQuestions.forEach((q, index) => {
         const card = document.createElement("div"); card.className = "quiz-question-row";
         const title = document.createElement("strong"); title.textContent = `Q${index + 1}. ${q.text}`;
-        let detailText = `${q.subject} · ${q.questionType || "single"}`;
+        let detailText = `${q.subject}${q.chapter ? " · " + q.chapter : ""} · ${q.questionType || "single"}`;
         if(q.questionType==="single") detailText += ` · Correct: ${["A","B","C","D"][q.correctIndex]}`;
         if(q.questionType==="multiple") detailText += ` · Correct: ${q.correctIndices.map(i=>["A","B","C","D"][i]).join(", ")} · ${q.markingRules.mode} · ${q.maxMarks} max marks`;
         if(q.questionType==="numerical") detailText += ` · Answer: ${q.correctAnswer} ± ${q.tolerance} · ${q.numericalMarking.correct} marks`;
@@ -1144,9 +1166,9 @@ initializeSecureExamExcelImport({
     }
 });
 $("addExamQuestionButton").addEventListener("click", () => {
-    const text = $("examQuestionText").value.trim(), type=$("examQuestionType").value, subject=$("examQuestionSubject").value;
+    const text = $("examQuestionText").value.trim(), type=$("examQuestionType").value, subject=$("examQuestionSubject").value, chapter=$("examQuestionChapter").value.trim();
     if(!text){$("examQuestionDraftMessage").textContent="Enter the question text.";return;}
-    let question={questionType:type,text,subject,explanation:$("examQuestionExplanation").value.trim()};
+    let question={questionType:type,text,subject,...(chapter?{chapter}:{}),explanation:$("examQuestionExplanation").value.trim()};
     try {
         if(type==="single") {
             const options=[0,1,2,3].map(i=>$("examOption"+i).value.trim());
@@ -1180,6 +1202,7 @@ function normalizeExamQuestionForSave(question) {
         questionType,
         text: question?.text,
         subject: question?.subject,
+        ...(question?.chapter ? { chapter: question.chapter } : {}),
         explanation: question?.explanation || ""
     };
     if (questionType === "numerical") {
@@ -1230,6 +1253,9 @@ async function saveSecureExam(action) {
             if (config.scheduledStart && config.scheduledEnd && new Date(config.scheduledEnd) <= new Date(config.scheduledStart)) {
                 throw new Error("The closing time must be later than the opening time.");
             }
+            if (config.answerReleasePolicy === "after_scheduled_end" && !config.scheduledEnd) {
+                throw new Error("Choose an examination closing time for scheduled answer release.");
+            }
             if (config.availability === "scheduled") {
                 if (!config.scheduledStart) throw new Error("Choose an opening date and time before scheduling this examination.");
                 if (new Date(config.scheduledStart).getTime() <= Date.now()) {
@@ -1256,9 +1282,11 @@ async function saveSecureExam(action) {
         const response = await adminSaveExamCallable(payload);
         savedExamId = response.data.examId;
         if (isDraft) message.textContent = `Draft saved securely. Exam ID: ${savedExamId}`;
-        else if (config.availability === "scheduled") message.textContent = `Examination scheduled. Students will see it as Upcoming until its opening time. Exam ID: ${savedExamId}`;
+        else if (config.availability === "scheduled") message.textContent = config.accessType === "commercial" ? `Commercial examination scheduled and eligible for Test Series mapping when published. Exam ID: ${savedExamId}` : `Examination scheduled. Eligible students will see it as Upcoming. Exam ID: ${savedExamId}`;
         else if (config.availability === "inactive") message.textContent = `Examination saved as inactive and is not visible to students. Exam ID: ${savedExamId}`;
-        else message.textContent = `Examination published and available to students. Exam ID: ${savedExamId}`;
+        else if (config.accessType === "commercial") message.textContent = `Commercial examination published and eligible for Test Series mapping. External purchase and test access are not enabled in this preview. Exam ID: ${savedExamId}`;
+        else if (config.accessType === "both") message.textContent = `Examination published for its assigned PMC students and eligible for commercial Test Series mapping. Exam ID: ${savedExamId}`;
+        else message.textContent = `Examination published and available to eligible PMC students. Exam ID: ${savedExamId}`;
         await loadSecureExams();
     } catch (error) { console.error("Secure exam save error:", error); message.textContent = error?.message || "Could not save the exam. Check admin access and Cloud Functions deployment."; }
     finally { button.disabled = false; }
@@ -1266,6 +1294,18 @@ async function saveSecureExam(action) {
 
 $("examAssignmentMode").value = "class";
 $("examStudentAssignmentPanel").hidden = true;
+function syncExamAudienceControls() {
+    const commercialOnly = $("examAccessType").value === "commercial";
+    $("examAssignmentMode").disabled = commercialOnly;
+    if (commercialOnly) {
+        $("examAssignmentMode").value = "class";
+        selectedExamStudentUids = new Set();
+        $("examStudentAssignmentPanel").hidden = true;
+        renderExamAssignmentRoster();
+    }
+}
+$("examAccessType").addEventListener("change", syncExamAudienceControls);
+syncExamAudienceControls();
 updateExamAssignmentCount();
 $("saveExamDraftButton").addEventListener("click", () => saveSecureExam("draft"));
 $("publishExamButton").addEventListener("click", () => saveSecureExam("apply"));
@@ -1332,7 +1372,9 @@ async function populateExamCreator(fullExam, examId, copyMode = false) {
     savedExamId = copyMode ? null : examId;
     $("examTitle").value = copyMode ? `Copy of ${fullExam.title || "Examination"}` : (fullExam.title || "");
     $("examClass").value = String(fullExam.targetClass || "");
+    $("examAccessType").value = copyMode ? "commercial" : (["pmc","commercial","both"].includes(fullExam.accessType) ? fullExam.accessType : "pmc");
     $("examAssignmentMode").value = copyMode ? "class" : (fullExam.assignmentMode === "selected" ? "selected" : "class");
+    syncExamAudienceControls();
     selectedExamStudentUids = new Set(copyMode ? [] : (Array.isArray(fullExam.assignedStudentUids) ? fullExam.assignedStudentUids : []));
     await loadExamAssignmentRoster();
     renderExamAssignmentRoster();
@@ -1352,6 +1394,7 @@ async function populateExamCreator(fullExam, examId, copyMode = false) {
     $("examAttemptsAllowed").value = String(fullExam.attemptsAllowed ?? 1);
     $("examStart").value = copyMode ? "" : dateToIstInput(fullExam.scheduledStart);
     $("examEnd").value = copyMode ? "" : dateToIstInput(fullExam.scheduledEnd);
+    $("examAnswerReleasePolicy").value = copyMode ? "immediate" : (["immediate","after_scheduled_end","admin_manual"].includes(fullExam.answerReleasePolicy) ? fullExam.answerReleasePolicy : "immediate");
     const loadedStart = fullExam.scheduledStart ? new Date(fullExam.scheduledStart).getTime() : 0;
     $("examStatus").value = copyMode ? "inactive" : (fullExam.status === "inactive" ? "inactive" : loadedStart > Date.now() ? "scheduled" : "publish-now");
     examDraftQuestions = Array.isArray(fullExam.questions) ? JSON.parse(JSON.stringify(fullExam.questions)) : [];
@@ -1381,7 +1424,7 @@ async function loadSecureExams() {
             const hiddenByControl = isExamHiddenByAvailabilityControl(exam);
             const availableToStudents = exam.status === "published";
             const detail = document.createElement("p"); detail.className = "resource-meta";
-            detail.textContent = `Class ${exam.targetClass} · ${exam.totalQuestions} questions · ${exam.durationMinutes} min · ${examAdminAvailabilityLabel(exam)}`;
+            detail.textContent = `Class ${exam.targetClass} · ${exam.accessType || "pmc"} audience · ${exam.totalQuestions} questions · ${exam.durationMinutes} min · ${examAdminAvailabilityLabel(exam)}`;
 
             const selectionLabel = document.createElement("label"); selectionLabel.className = "resource-meta";
             const selection = document.createElement("input"); selection.type = "checkbox";
@@ -1406,7 +1449,7 @@ async function loadSecureExams() {
                 } finally { edit.disabled = false; }
             });
             const copy = document.createElement("button");
-            copy.type = "button"; copy.className = "secondary-button"; copy.textContent = "Copy as New Draft";
+            copy.type = "button"; copy.className = "secondary-button"; copy.textContent = "Duplicate for Commercial Test Series";
             copy.addEventListener("click", async () => {
                 const destinationClass = window.prompt("Destination class (6–12):", String(exam.targetClass || ""));
                 if (destinationClass === null) return;
@@ -1450,6 +1493,32 @@ async function loadSecureExams() {
             closeButton.addEventListener("click", () => applyExamAvailability(exam.manuallyClosed === true ? "reopen" : "close", [exam.id], closeButton));
 
             card.append(heading, detail, selectionLabel, edit, copy, correctKey, availabilityButton, closeButton);
+            if (["after_scheduled_end", "admin_manual"].includes(exam.answerReleasePolicy) && exam.answersReleased !== true) {
+                const releaseButton = document.createElement("button");
+                releaseButton.type = "button";
+                releaseButton.className = "secondary-button";
+                releaseButton.textContent = "Release Answers Now";
+                releaseButton.title = "Make correct answers and explanations available to students who have submitted this examination.";
+                releaseButton.addEventListener("click", async () => {
+                    if (!window.confirm("Release correct answers and explanations to all students who have submitted this examination? This cannot be undone.")) return;
+                    releaseButton.disabled = true;
+                    try {
+                        await httpsCallable(functions, "adminReleaseExamAnswers")({ examId: exam.id });
+                        exam.answersReleased = true;
+                        releaseButton.textContent = "Answers Released";
+                    } catch (error) {
+                        console.error(error);
+                        releaseButton.disabled = false;
+                        window.alert(error?.message || "Could not release answers.");
+                    }
+                });
+                card.appendChild(releaseButton);
+            } else if (exam.answersReleased === true) {
+                const released = document.createElement("span");
+                released.className = "resource-meta";
+                released.textContent = "Answers & explanations released";
+                card.appendChild(released);
+            }
             list.appendChild(card);
         });
         syncAvailabilitySelectionControls();
@@ -1882,6 +1951,36 @@ function openRegradeDialog(attempt) {
     if (!dialog.open) dialog.showModal();
 }
 
+function renderAdminPerformanceReport(container, attempt) {
+ const report = document.createElement("details"); report.className = "performance-report-history";
+ const summary = document.createElement("summary"); summary.textContent = "View Mathematical Performance Report"; report.appendChild(summary);
+ const intro = document.createElement("p"); intro.className = "meta";
+ intro.textContent = "Saved analysis from this submitted attempt."; report.appendChild(intro);
+ if (Number.isFinite(Number(attempt.elapsedSeconds))) {
+  const pace = document.createElement("p"); const elapsed = Math.max(0, Number(attempt.elapsedSeconds));
+  pace.textContent = "Elapsed time: " + Math.floor(elapsed / 60) + "m " + (elapsed % 60) + "s · Average pace: " + (Number(attempt.averageSecondsPerQuestion) || 0) + "s per question";
+  report.appendChild(pace);
+ }
+ const addBreakdown = (title, data) => {
+  if (!data || !Object.keys(data).length) return;
+  const heading = document.createElement("h4"); heading.textContent = title; report.appendChild(heading);
+  const table = document.createElement("table"); table.style.cssText = "width:100%;border-collapse:collapse;margin:8px 0 16px;font-size:13px";
+  const body = document.createElement("tbody");
+  [["Area","Questions","Marks","Correct","Incorrect","Partial","Unattempted"], ...Object.entries(data).sort((x,y)=>x[0].localeCompare(y[0])).map(([name,item])=>[name,item.total??0,item.score??"—",item.correct??0,item.incorrect??0,item.partial??0,item.unattempted??0])].forEach((values,index)=>{
+   const row=document.createElement("tr"); values.forEach(value=>{const cell=document.createElement(index===0?"th":"td");cell.textContent=String(value);cell.style.cssText="text-align:left;padding:7px;border-bottom:1px solid #dbe4f0";row.appendChild(cell);});body.appendChild(row);
+  });
+  table.appendChild(body); report.appendChild(table);
+ };
+ addBreakdown("Subject-wise performance", attempt.subjectBreakdown);
+ addBreakdown("Chapter / topic performance", attempt.chapterBreakdown);
+ const labels={single:"Single-correct MCQ",multiple:"Multiple-correct MCQ",numerical:"Numerical"};
+ const typed={}; Object.entries(attempt.questionTypeBreakdown||{}).forEach(([key,value])=>typed[labels[key]||key]=value);
+ addBreakdown("Question-type performance", typed);
+ if (!attempt.subjectBreakdown && !attempt.chapterBreakdown && !attempt.questionTypeBreakdown && !Number.isFinite(Number(attempt.elapsedSeconds))) {
+  const unavailable=document.createElement("p"); unavailable.textContent="A detailed performance report is not available for this older attempt."; report.appendChild(unavailable);
+ }
+ container.appendChild(report);
+}
 async function loadSecureExamAttempts() {
     const list = $("examAttemptList"); if (!list) return; list.replaceChildren();
     if (!(await requireAdminSession(dashboardMessage, list))) return;
@@ -1907,6 +2006,7 @@ async function loadSecureExamAttempts() {
                 card.append(heading,detail,audit);
             } else card.append(heading,detail);
             card.appendChild(activity);
+            renderAdminPerformanceReport(card, attempt);
             const regrade = document.createElement("button"); regrade.type = "button"; regrade.className = "secondary-button";
             regrade.textContent = "Re-evaluate attempt";
             regrade.addEventListener("click", () => openRegradeDialog(attempt));

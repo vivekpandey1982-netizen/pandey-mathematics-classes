@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Explore online mathematics and JEE test series from Pandey Mathematics Classes.">
+  <title>Online Test Series | Pandey Mathematics Classes</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header><h1>Pandey Mathematics Classes</h1><p>From Basics to Brilliance</p><p>Rohtak, Haryana</p></header>
+  <nav aria-label="Main navigation">
+    <a href="index.html">Home</a><a href="courses.html">Courses</a><a href="test-series.html" aria-current="page">Test Series</a>
+    <a href="faculty.html">Faculty</a><a href="contact.html">Contact</a><a href="student-login.html">Student Portal</a>
+  </nav>
+  <main class="test-series-page">
+    <section class="test-series-hero"><h2>Online Test Series for Serious Aspirants</h2>
+      <p>Explore structured online examinations from Pandey Mathematics Classes, powered by the PMC Secure CBT platform.</p>
+    </section>
+    <h2 class="test-series-section-title">Available Test Series</h2>
+    <p class="test-series-intro" id="commercialAccountStatus">Already purchased or planning to purchase? <a href="commercial-login.html">Commercial Student Login</a> · <a href="commercial-register.html">Create an account</a></p>
+    <p class="test-series-intro" id="catalogueStatus" role="status">Loading published test series…</p>
+    <section class="test-series-grid" id="publicSeriesList" aria-live="polite"></section>
+
+
+    <section class="test-series-note"><strong>For PMC students:</strong> Your existing student portal and internal examination arrangements remain unchanged. Selected students may be granted access to specific commercial tests separately.</section>
+    <section class="test-series-cta"><h2>Need help choosing a test series?</h2><p>Contact Pandey Mathematics Classes, Rohtak.</p>
+      <a class="main-button" href="https://wa.me/919177018610?text=I%20am%20interested%20in%20PMC%20online%20test%20series." target="_blank" rel="noopener noreferrer">Enquire on WhatsApp</a>
+    </section>
+  </main>
+  <footer><p>Pandey Mathematics Classes, Rohtak</p><p>From Basics to Brilliance</p><p><a href="terms-and-conditions.html">Terms &amp; Conditions</a> · <a href="privacy-policy.html">Privacy Policy</a> · <a href="refund-policy.html">Refund &amp; Cancellation</a></p><p>© 2026 Pandey Mathematics Classes. All Rights Reserved.</p></footer>
+  <script type="module">
+    import { auth, functions } from "./js/firebase-client.js";
+    import { httpsCallable } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
+    import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
+    const createOrder = httpsCallable(functions, "createRazorpayOrder");
+    const verifyPayment = httpsCallable(functions, "verifyRazorpayPayment");
+    const getPublicTestSeries = httpsCallable(functions, "getPublicTestSeries");
+    const getMyCommercialTestSeries = httpsCallable(functions, "getMyCommercialTestSeries");
+    const getCommercialStudentProfile = httpsCallable(functions, "getCommercialStudentProfile");
+    const host = document.getElementById("publicSeriesList");
+    const status = document.getElementById("catalogueStatus");
+    let currentUser = auth.currentUser;
+    const selectedSeriesKey = "pmc-commercial-selected-series";
+    const rememberSelectedSeries = id => { if (id) { try { localStorage.setItem(selectedSeriesKey, String(id)); } catch (_) {} } };
+    const selectedSeriesId = () => { try { return new URLSearchParams(location.search).get("selectedSeries") || localStorage.getItem(selectedSeriesKey) || ""; } catch (_) { return ""; } };
+    const accountStatus = document.getElementById("commercialAccountStatus");
+    let accountRenderVersion = 0;
+    async function renderAccountStatus(user) {
+      const version = ++accountRenderVersion;
+      accountStatus.replaceChildren();
+      const addLink = (label, href) => {
+        const link = document.createElement("a");
+        link.textContent = label;
+        link.href = href;
+        accountStatus.append(link);
+      };
+      if (!user) {
+        accountStatus.append("Already purchased or planning to purchase? ");
+        const selected = selectedSeriesId();
+        addLink("Commercial Student Login", "commercial-login.html" + (selected ? "?seriesId=" + encodeURIComponent(selected) : ""));
+        accountStatus.append(" · ");
+        addLink("Create an account", "commercial-register.html" + (selected ? "?seriesId=" + encodeURIComponent(selected) : ""));
+        return;
+      }
+      if (!user.emailVerified) {
+        accountStatus.append("Please verify your email before purchasing. ");
+        addLink("Sign in after verification", "commercial-login.html");
+        return;
+      }
+      accountStatus.textContent = "Checking your commercial account…";
+      try {
+        await user.getIdToken(true);
+        const result = await getCommercialStudentProfile();
+        if (version !== accountRenderVersion) return;
+        const fullName = String(result.data?.profile?.fullName || "").trim();
+        const firstName = fullName ? fullName.split(/\s+/)[0] : "Student";
+        accountStatus.replaceChildren();
+        accountStatus.append("Welcome, " + firstName + ". ");
+        addLink("Open your Dashboard", "commercial-dashboard.html");
+        accountStatus.append(" · ");
+        const logout = document.createElement("a");
+        logout.textContent = "Sign out";
+        logout.href = "#";
+        logout.addEventListener("click", async event => {
+          event.preventDefault();
+          const { signOut } = await import("https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js");
+          await signOut(auth);
+        });
+        accountStatus.append(logout);
+      } catch (error) {
+        if (version !== accountRenderVersion) return;
+        accountStatus.replaceChildren();
+        if (error.code === "functions/not-found") {
+          accountStatus.append("You are signed in, but your commercial profile is not set up. ");
+          const selected = selectedSeriesId();
+          addLink("Complete commercial registration", "commercial-login.html" + (selected ? "?seriesId=" + encodeURIComponent(selected) : ""));
+        } else if (error.code === "functions/permission-denied") {
+          accountStatus.textContent = "Your commercial account is not active. Please contact PMC.";
+        } else if (error.code === "functions/failed-precondition") {
+          accountStatus.append("Please verify your email before purchasing. ");
+          addLink("Commercial Student Login", "commercial-login.html");
+        } else {
+          accountStatus.append("We could not verify your commercial profile. ");
+          addLink("Try signing in again", "commercial-login.html");
+        }
+      }
+    }
+    renderAccountStatus(currentUser);
+    onAuthStateChanged(auth, user => { currentUser = user; renderAccountStatus(user); });
+    function loadRazorpay() {
+      return new Promise((resolve, reject) => {
+        if (window.Razorpay) return resolve();
+        const script = document.createElement("script");
+        script.src = "https://checkout.razorpay.com/v1/checkout.js";
+        script.onload = resolve; script.onerror = () => reject(new Error("Unable to load secure checkout."));
+        document.head.appendChild(script);
+      });
+    }
+    async function beginTestCheckout(item, button, message) {
+      rememberSelectedSeries(item.id);
+      if (!currentUser) { location.href = "commercial-login.html?seriesId=" + encodeURIComponent(item.id); return; }
+      button.disabled = true; message.textContent = "Preparing secure test checkout…";
+      try {
+        await currentUser.reload();
+        if (!currentUser.emailVerified) { message.textContent = "Please verify your email, then sign in again."; button.disabled = false; return; }
+        const orderResult = await createOrder({ seriesId: item.id });
+        const order = orderResult.data;
+        await loadRazorpay();
+        const checkout = new window.Razorpay({
+          key: order.keyId, amount: order.amount, currency: order.currency,
+          name: "Pandey Mathematics Classes", description: item.title,
+          order_id: order.orderId,
+          prefill: { email: currentUser.email || "" },
+          notes: { paymentId: order.paymentId },
+          theme: { color: "#102a56" },
+          handler: async response => {
+            message.textContent = "Verifying payment securely…";
+            try {
+              const verified = await verifyPayment({ paymentId: order.paymentId,
+                razorpayOrderId: response.razorpay_order_id,
+                razorpayPaymentId: response.razorpay_payment_id,
+                razorpaySignature: response.razorpay_signature });
+              if (!verified.data.verified) {
+                message.textContent = "Payment verification is pending. Please contact PMC before retrying.";
+              } else {
+                const access = await getMyCommercialTestSeries();
+                const owned = (access.data.series || []).some(series => series.id === item.id);
+                message.textContent = owned
+                  ? "Payment verified and access is active. Open your Commercial Student Dashboard to start your tests."
+                  : "Payment verified, but access is not yet visible. Do not pay again; contact PMC with your payment reference.";
+              }
+            } catch (error) { console.error(error); message.textContent = "Payment could not be verified. Do not retry immediately; contact PMC with your payment reference."; }
+            button.disabled = false;
+          },
+          modal: { ondismiss: () => { message.textContent = "Checkout closed. If your payment was completed, sign in to your dashboard to check your access before trying again."; button.disabled = false; } }
+        });
+        checkout.on("payment.failed", () => { message.textContent = "Test payment failed or was cancelled. You may try again."; button.disabled = false; });
+        checkout.open();
+      } catch (error) {
+        console.error(error); message.textContent = error.code === "functions/failed-precondition"
+          ? "Checkout is not configured for this preview yet." : (error.message || "Unable to start checkout.");
+        button.disabled = false;
+      }
+    }
+    const make = (tag, value, cls) => { const node=document.createElement(tag); if(value!==undefined) node.textContent=value; if(cls) node.className=cls; return node; };
+    // Prevent rapid repeated clicks from opening duplicate WhatsApp enquiry drafts.
+    let lastWhatsAppLaunchAt = 0;
+    document.addEventListener("click", event => {
+      const link = event.target.closest('a[href^="https://wa.me/"]');
+      if (!link) return;
+      const now = Date.now();
+      if (now - lastWhatsAppLaunchAt < 1500) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      lastWhatsAppLaunchAt = now;
+    }, true);
+    try {
+      const response = await getPublicTestSeries();
+      const series = response.data && Array.isArray(response.data.series) ? response.data.series : [];
+      host.replaceChildren();
+      if (!series.length) status.textContent = "New test series will appear here as soon as they are published.";
+      else {
+        status.textContent = "Choose a test series to enquire about access and availability.";
+        series.forEach(item => {
+          const card=make("article",undefined,"test-series-card");
+          const now=Date.now();
+          const futureOnly=item.tests.length>0 && item.tests.every(test=>test.scheduledStart && new Date(test.scheduledStart).getTime()>now);
+          card.append(make("span",futureOnly?"Available for advance purchase":"Available to purchase", "test-series-status"+(futureOnly?" future":"")),make("h3",item.title),make("p",item.description || item.subject));
+          const access=make("p","Lifetime access to the examinations included in this purchase, subject to the published schedules and these policies.","test-series-intro");
+          card.append(access);
+          if (Number(item.pricePaise) > 0) card.append(make("p","Price: ₹"+(Number(item.pricePaise)/100).toFixed(2)+" · Razorpay test mode","test-series-intro"));
+          const list=make("ul");
+          const formatDate=value=>value?new Date(value).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"Not scheduled";
+          item.tests.forEach(test=>{
+            const schedule=[];
+            if(test.scheduledStart)schedule.push("Starts: "+formatDate(test.scheduledStart));
+            if(test.scheduledEnd)schedule.push("Closes: "+formatDate(test.scheduledEnd));
+            const attempts=test.attemptsAllowed==="unlimited"?"Unlimited attempts":(Number(test.attemptsAllowed||1)+" attempt"+(Number(test.attemptsAllowed||1)===1?"":"s"));
+            const details=test.title+" · Intended level: "+test.targetClass+" · "+test.totalQuestions+" questions · "+test.durationMinutes+" min · "+attempts+(schedule.length?" · "+schedule.join(" · "):" · Schedule to be announced");
+            list.append(make("li",details));
+          });
+          card.append(list);
+          const link=make("a","Enquire about this series","main-button");
+          link.href="https://wa.me/919177018610?text="+encodeURIComponent("I am interested in "+item.title+".");
+          link.target="_blank"; link.rel="noopener noreferrer";
+          const actions=make("div"); actions.append(link);
+          if (Number(item.pricePaise) > 0) {
+            const acknowledgement = make("p", undefined, "purchase-acknowledgement");
+            acknowledgement.append(document.createTextNode("By continuing to secure checkout, you agree to our "));
+            [["Terms & Conditions","terms-and-conditions.html"],["Refund & Cancellation Policy","refund-policy.html"]].forEach(([label,href],index) => {
+              if (index) acknowledgement.append(document.createTextNode(" and "));
+              const a=make("a",label); a.href=href; acknowledgement.append(a);
+            });
+            acknowledgement.append(document.createTextNode("."));
+            const privacyNotice = make("p", undefined, "policy-consent-links");
+            privacyNotice.append(document.createTextNode("Please read our "));
+            const privacyLink = make("a", "Privacy Policy"); privacyLink.href = "privacy-policy.html";
+            privacyNotice.append(privacyLink, document.createTextNode(" to understand how your information is used."));
+            const buy=make("button","Continue to secure checkout (test mode)","main-button");
+            buy.type="button"; buy.style.marginLeft="8px"; buy.disabled=false;
+            const paymentMessage=make("p","","test-series-intro");
+            buy.addEventListener("click",()=>{ rememberSelectedSeries(item.id); beginTestCheckout(item,buy,paymentMessage); });
+            actions.append(buy,acknowledgement,privacyNotice,paymentMessage);
+          }
+          card.append(actions); host.append(card);
+          if(selectedSeriesId()===String(item.id)){
+            card.classList.add("test-series-card-selected");
+            card.setAttribute("aria-current","true");
+            requestAnimationFrame(()=>card.scrollIntoView({behavior:"smooth",block:"center"}));
+          }
+        });
+      }
+    } catch(error) {
+      console.error(error);
+      status.textContent="The test series catalogue is temporarily unavailable. Please contact PMC for assistance.";
+    }
+  </script>
+</body>
+</html>
