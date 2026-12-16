@@ -24,6 +24,10 @@ import {httpsCallable} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-
 const form=document.getElementById("loginForm"),message=document.getElementById("message"),button=document.getElementById("submit"),fields=document.getElementById("profileFields");
 const emailInput=document.getElementById("email"),passwordInput=document.getElementById("password"),nameInput=document.getElementById("name"),classInput=document.getElementById("class");
 const getProfile=httpsCallable(functions,"getCommercialStudentProfile"),completeProfile=httpsCallable(functions,"completeCommercialStudentRegistration");
+const selectedSeriesKey="pmc-commercial-selected-series";
+const requestedSeries=new URLSearchParams(location.search).get("seriesId");
+if(requestedSeries){try{localStorage.setItem(selectedSeriesKey,requestedSeries);}catch(_){}}
+function continueAfterProfile(){let id=requestedSeries||"";try{id=id||localStorage.getItem(selectedSeriesKey)||"";}catch(_){}location.href=id?"test-series.html?selectedSeries="+encodeURIComponent(id):"commercial-dashboard.html";}
 let pendingProfileUser=null;
 form.addEventListener("submit",async event=>{
  event.preventDefault();button.disabled=true;
@@ -33,9 +37,9 @@ form.addEventListener("submit",async event=>{
    message.textContent="Signing in…";
    const credential=await signInWithEmailAndPassword(auth,emailInput.value.trim(),passwordInput.value);
    user=credential.user;
-   if(!user.emailVerified){await sendEmailVerification(user);await signOut(auth);message.textContent="Please verify your email. A fresh verification link has been sent.";return;}
+   if(!user.emailVerified){await sendEmailVerification(user,{url:location.origin+location.pathname+(requestedSeries?"?seriesId="+encodeURIComponent(requestedSeries):"")});await signOut(auth);message.textContent="Please verify your email. A fresh verification link has been sent.";return;}
    await user.getIdToken(true);
-   try{await getProfile();window.location.href="commercial-dashboard.html";return;}
+   try{await getProfile();continueAfterProfile();return;}
    catch(error){if(error.code!=="functions/not-found")throw error;}
    pendingProfileUser=user;
    fields.hidden=false;
