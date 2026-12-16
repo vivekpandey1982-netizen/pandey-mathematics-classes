@@ -1,33 +1,52 @@
 #!/usr/bin/env bash
-# Commercial PR previews must use the isolated PMC staging Firebase project.
+# Cloudflare Pages build for PMC.
+# Feature/PR previews are always pinned to staging Firebase.
+# The Cloudflare production branch uses production Firebase only after
+# the reviewed release is merged into cloudflare-preview.
 set -euo pipefail
 
 BRANCH="${CF_PAGES_BRANCH:-}"
-ALLOWED_BRANCHES=(
-  "feature/commercial-student-accounts-v1"
-  "feature/razorpay-payment-integration-v1"
-  "feature/commercial-test-series-entitlements-v1"
-  "feature/commercial-exam-authorization-v1"
-  "feature/commercial-launch-readiness-v1"
-  "fix/secure-pmc-exam-attempt-history-v1"
-  "fix/pr18-cloudflare-preview-allowlist"
-  "fix/pr18-cumulative-preview-v2"
-  "fix/cumulative-available-exam-discovery-v1"
-  "fix/historical-review-mathjax-rendering-v1"
-  "feature/test-series-legal-policies-v1"
-)
+PRODUCTION_BRANCH="cloudflare-preview"
 
-if [[ ! " ${ALLOWED_BRANCHES[*]} " =~ " ${BRANCH} " ]]; then
-  echo "BUILD ERROR: refusing to build branch '${BRANCH:-unknown}' with this commercial test-mode preview script."
-  exit 1
-fi
+if [[ "$BRANCH" == "$PRODUCTION_BRANCH" ]]; then
+  echo "Building Cloudflare production branch with production Firebase."
+  python3 tools/build.py --target production --confirm-production-build
 
-python3 tools/build.py --target staging
-rm -rf dist/production/public
-mkdir -p dist/production
-cp -a dist/staging/public dist/production/public
+  python3 - <<'PY'
+import json
+from pathlib import Path
+manifest = json.loads(Path("dist/production/build-manifest.json").read_text())
+if manifest.get("target") != "production" or manifest.get("firebaseProjectId") != "pandey-mathematics-classes":
+    raise SystemExit("BUILD ERROR: production manifest verification failed")
+print("Verified Firebase production project:", manifest["firebaseProjectId"])
+PY
+else
+  ALLOWED_STAGING_BRANCHES=(
+    "feature/commercial-student-accounts-v1"
+    "feature/razorpay-payment-integration-v1"
+    "feature/commercial-test-series-entitlements-v1"
+    "feature/commercial-exam-authorization-v1"
+    "feature/commercial-launch-readiness-v1"
+    "fix/secure-pmc-exam-attempt-history-v1"
+    "fix/pr18-cloudflare-preview-allowlist"
+    "fix/pr18-cumulative-preview-v2"
+    "fix/cumulative-available-exam-discovery-v1"
+    "fix/historical-review-mathjax-rendering-v1"
+    "feature/test-series-legal-policies-v1"
+  )
 
-python3 - <<'PY'
+  if [[ ! " ${ALLOWED_STAGING_BRANCHES[*]} " =~ " ${BRANCH} " ]]; then
+    echo "BUILD ERROR: refusing to build branch '${BRANCH:-unknown}' with this Cloudflare Pages build script."
+    exit 1
+  fi
+
+  echo "Building feature preview with staging Firebase only."
+  python3 tools/build.py --target staging
+  rm -rf dist/production/public
+  mkdir -p dist/production
+  cp -a dist/staging/public dist/production/public
+
+  python3 - <<'PY'
 import json
 from pathlib import Path
 manifest = json.loads(Path("dist/staging/build-manifest.json").read_text())
@@ -35,5 +54,6 @@ if manifest.get("target") != "staging" or manifest.get("firebaseProjectId") != "
     raise SystemExit("BUILD ERROR: staging manifest verification failed")
 print("Verified Firebase staging project:", manifest["firebaseProjectId"])
 PY
+fi
 
 echo "Cloudflare Pages output: dist/production/public"
