@@ -6,6 +6,7 @@ const { initializeApp } = require('firebase-admin/app');
 const { getFirestore, Timestamp, FieldValue } = require('firebase-admin/firestore');
 const { prepareV2ExamQuestions, assertV2PublishCompatibility } = require('./cbt-exam-publisher');
 const { requireVerifiedCommercialIdentity } = require('./commercial-identity');
+const { isCommercialExamEligible } = require('./commercial-series-eligibility');
 const {
   countSubmittedAttemptsByExam,
   resolveParticipationCandidateType,
@@ -2076,8 +2077,7 @@ exports.getPublicTestSeries = onCall({ region: REGION }, async () => {
     const record = doc.data();
     const tests = (Array.isArray(record.tests) ? record.tests : []).map(item => {
       const exam = exams.get(String(item.examId));
-      const audience = ['pmc', 'commercial', 'both'].includes(exam?.accessType) ? exam.accessType : 'pmc';
-      if (!exam || exam.manuallyClosed === true || (audience !== 'commercial' && audience !== 'both')) return null;
+      if (!isCommercialExamEligible(exam)) return null;
       return { category: String(item.category || 'Other'), order: Number(item.order || 1),
         title: String(exam.title || 'Secure examination'), targetClass: String(exam.targetClass || ''),
         totalQuestions: Number(exam.totalQuestions || exam.questions?.length || 0),
@@ -2484,13 +2484,9 @@ exports.createRazorpayOrder = onCall({ region: REGION, secrets: [RAZORPAY_KEY_ID
   if (!mappedTests.length) throw new HttpsError('failed-precondition', 'This test series has no available examinations.');
   const mappedSnapshots = await Promise.all(mappedTests.map(item => db.doc('exams/' + String(item.examId || '')).get()));
   const nowMillis = Date.now();
-  const hasAvailableExam = mappedSnapshots.some(snapshot => {
-    if (!snapshot.exists) return false;
-    const exam = snapshot.data();
-    const audience = ['commercial', 'both'].includes(exam.accessType);
-    const ended = exam.scheduledEnd?.toMillis?.() && exam.scheduledEnd.toMillis() <= nowMillis;
-    return audience && exam.status === 'published' && exam.manuallyClosed !== true && !ended;
-  });
+  const hasAvailableExam = mappedSnapshots.some(snapshot =>
+    snapshot.exists && isCommercialExamEligible(snapshot.data(), nowMillis)
+  );
   if (!hasAvailableExam) throw new HttpsError('failed-precondition', 'This test series has no currently available examinations.');
   const { keyId, keySecret } = razorpayCredentials();
   const paymentRef = db.collection('commercialPayments').doc();
