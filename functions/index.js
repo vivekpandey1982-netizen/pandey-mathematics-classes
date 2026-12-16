@@ -2081,7 +2081,10 @@ exports.getPublicTestSeries = onCall({ region: REGION }, async () => {
       return { category: String(item.category || 'Other'), order: Number(item.order || 1),
         title: String(exam.title || 'Secure examination'), targetClass: String(exam.targetClass || ''),
         totalQuestions: Number(exam.totalQuestions || exam.questions?.length || 0),
-        durationMinutes: Number(exam.durationMinutes || 0) };
+        durationMinutes: Number(exam.durationMinutes || 0),
+        scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
+        scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null,
+        attemptsAllowed: exam.attemptsAllowed === 'unlimited' ? 'unlimited' : Math.max(1, Number(exam.attemptsAllowed || 1)) };
     }).filter(Boolean).sort((x,y) => x.category.localeCompare(y.category) || x.order-y.order);
     if (!tests.length) return null;
     return { id: doc.id, title: String(record.title || 'Test Series'),
