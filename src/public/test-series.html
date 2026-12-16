@@ -145,13 +145,18 @@
             consent.setAttribute("aria-label", "I agree to the Terms and Conditions and Refund and Cancellation Policy");
             const consentLabel = document.createElement("label");
             consentLabel.htmlFor = consent.id;
-            consentLabel.textContent = "I agree to the Terms & Conditions and Refund Policy, and acknowledge the Privacy Policy.";
+            consentLabel.textContent = "I agree to the Terms & Conditions and Refund & Cancellation Policy.";
             acknowledgement.append(consent, consentLabel);
             const policyLinks = make("p", undefined, "policy-consent-links");
             [["Terms & Conditions","terms-and-conditions.html"],["Privacy Policy","privacy-policy.html"],["Refund & Cancellation Policy","refund-policy.html"]].forEach(([label,href],index) => {
               if (index) policyLinks.append(document.createTextNode(" · "));
               const a=make("a",label); a.href=href; policyLinks.append(a);
             });
+            const privacyNotice = make("p", undefined, "policy-consent-links");
+            privacyNotice.append(document.createTextNode("Please read our "));
+            const privacyLink = make("a", "Privacy Policy"); privacyLink.href = "privacy-policy.html";
+            privacyNotice.append(privacyLink, document.createTextNode(" to understand how your information is used."));
+            acknowledgement.append(policyLinks, privacyNotice);
             const buy=make("button","Continue to secure checkout (test mode)","main-button");
             buy.type="button"; buy.style.marginLeft="8px"; buy.disabled=true;
             consent.addEventListener("change",()=>{ buy.disabled=!consent.checked; });
