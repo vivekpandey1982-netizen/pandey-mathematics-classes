@@ -54,7 +54,7 @@ form.addEventListener("submit",async event=>{
   }
   message.textContent="Saving your commercial profile…";
   await completeProfile({fullName:nameInput.value.trim(),class:classInput.value});
-  window.location.href="commercial-dashboard.html";
+  continueAfterProfile();
  }catch(error){
   console.error(error);
   message.textContent=error.code==="functions/failed-precondition"?"Verify your email before completing commercial registration.":error.code==="functions/permission-denied"?"This commercial account is not active. Please contact PMC.":"Unable to sign in or load your commercial profile. Check your details and try again.";
