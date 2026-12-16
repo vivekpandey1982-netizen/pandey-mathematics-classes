@@ -17,7 +17,7 @@
       <p>Explore structured online examinations from Pandey Mathematics Classes, powered by the PMC Secure CBT platform.</p>
     </section>
     <h2 class="test-series-section-title">Available Test Series</h2>
-    <p class="test-series-intro">Already purchased or planning to purchase? <a href="commercial-login.html">Commercial Student Login</a> · <a href="commercial-register.html">Create an account</a></p>
+    <p class="test-series-intro" id="commercialAccountStatus">Already purchased or planning to purchase? <a href="commercial-login.html">Commercial Student Login</a> · <a href="commercial-register.html">Create an account</a></p>
     <p class="test-series-intro" id="catalogueStatus" role="status">Loading published test series…</p>
     <section class="test-series-grid" id="publicSeriesList" aria-live="polite"></section>
 
@@ -39,7 +39,37 @@
     const host = document.getElementById("publicSeriesList");
     const status = document.getElementById("catalogueStatus");
     let currentUser = auth.currentUser;
-    onAuthStateChanged(auth, user => { currentUser = user; });
+    const accountStatus = document.getElementById("commercialAccountStatus");
+    function renderAccountStatus(user) {
+      accountStatus.replaceChildren();
+      if (!user) {
+        accountStatus.append("Already purchased or planning to purchase? ");
+        const login = make("a", "Commercial Student Login"); login.href = "commercial-login.html";
+        const register = make("a", "Create an account"); register.href = "commercial-register.html";
+        accountStatus.append(login, " · ", register);
+        return;
+      }
+      if (!user.emailVerified) {
+        accountStatus.textContent = "Please verify your email before purchasing. ";
+        const login = make("a", "Sign in after verification"); login.href = "commercial-login.html";
+        accountStatus.append(login);
+        return;
+      }
+      const fullName = (user.displayName || "").trim();
+      const firstName = fullName ? fullName.split(" ")[0] : "Student";
+      accountStatus.append("Welcome, " + firstName + ". ");
+      const dashboard = make("a", "Open your Dashboard"); dashboard.href = "commercial-dashboard.html";
+      accountStatus.append(dashboard, " · ");
+      const logout = make("a", "Sign out"); logout.href = "#";
+      logout.addEventListener("click", async event => {
+        event.preventDefault();
+        const { signOut } = await import("https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js");
+        await signOut(auth);
+      });
+      accountStatus.append(logout);
+    }
+    renderAccountStatus(currentUser);
+    onAuthStateChanged(auth, user => { currentUser = user; renderAccountStatus(user); });
     function loadRazorpay() {
       return new Promise((resolve, reject) => {
         if (window.Razorpay) return resolve();
