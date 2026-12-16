@@ -36,11 +36,14 @@
     const verifyPayment = httpsCallable(functions, "verifyRazorpayPayment");
     const getPublicTestSeries = httpsCallable(functions, "getPublicTestSeries");
     const getMyCommercialTestSeries = httpsCallable(functions, "getMyCommercialTestSeries");
+    const getCommercialStudentProfile = httpsCallable(functions, "getCommercialStudentProfile");
     const host = document.getElementById("publicSeriesList");
     const status = document.getElementById("catalogueStatus");
     let currentUser = auth.currentUser;
     const accountStatus = document.getElementById("commercialAccountStatus");
-    function renderAccountStatus(user) {
+    let accountRenderVersion = 0;
+    async function renderAccountStatus(user) {
+      const version = ++accountRenderVersion;
       accountStatus.replaceChildren();
       const addLink = (label, href) => {
         const link = document.createElement("a");
@@ -60,20 +63,42 @@
         addLink("Sign in after verification", "commercial-login.html");
         return;
       }
-      const fullName = (user.displayName || "").trim();
-      const firstName = fullName ? fullName.split(" ")[0] : "Student";
-      accountStatus.append("Welcome, " + firstName + ". ");
-      addLink("Open your Dashboard", "commercial-dashboard.html");
-      accountStatus.append(" · ");
-      const logout = document.createElement("a");
-      logout.textContent = "Sign out";
-      logout.href = "#";
-      logout.addEventListener("click", async event => {
-        event.preventDefault();
-        const { signOut } = await import("https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js");
-        await signOut(auth);
-      });
-      accountStatus.append(logout);
+      accountStatus.textContent = "Checking your commercial account…";
+      try {
+        await user.getIdToken(true);
+        const result = await getCommercialStudentProfile();
+        if (version !== accountRenderVersion) return;
+        const fullName = String(result.data?.profile?.fullName || "").trim();
+        const firstName = fullName ? fullName.split(/\\s+/)[0] : "Student";
+        accountStatus.replaceChildren();
+        accountStatus.append("Welcome, " + firstName + ". ");
+        addLink("Open your Dashboard", "commercial-dashboard.html");
+        accountStatus.append(" · ");
+        const logout = document.createElement("a");
+        logout.textContent = "Sign out";
+        logout.href = "#";
+        logout.addEventListener("click", async event => {
+          event.preventDefault();
+          const { signOut } = await import("https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js");
+          await signOut(auth);
+        });
+        accountStatus.append(logout);
+      } catch (error) {
+        if (version !== accountRenderVersion) return;
+        accountStatus.replaceChildren();
+        if (error.code === "functions/not-found") {
+          accountStatus.append("You are signed in, but your commercial profile is not set up. ");
+          addLink("Complete commercial registration", "commercial-login.html");
+        } else if (error.code === "functions/permission-denied") {
+          accountStatus.textContent = "Your commercial account is not active. Please contact PMC.";
+        } else if (error.code === "functions/failed-precondition") {
+          accountStatus.append("Please verify your email before purchasing. ");
+          addLink("Commercial Student Login", "commercial-login.html");
+        } else {
+          accountStatus.append("We could not verify your commercial profile. ");
+          addLink("Try signing in again", "commercial-login.html");
+        }
+      }
     }
     renderAccountStatus(currentUser);
     onAuthStateChanged(auth, user => { currentUser = user; renderAccountStatus(user); });
