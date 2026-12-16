@@ -40,6 +40,9 @@
     const host = document.getElementById("publicSeriesList");
     const status = document.getElementById("catalogueStatus");
     let currentUser = auth.currentUser;
+    const selectedSeriesKey = "pmc-commercial-selected-series";
+    const rememberSelectedSeries = id => { if (id) { try { localStorage.setItem(selectedSeriesKey, String(id)); } catch (_) {} } };
+    const selectedSeriesId = () => { try { return new URLSearchParams(location.search).get("selectedSeries") || localStorage.getItem(selectedSeriesKey) || ""; } catch (_) { return ""; } };
     const accountStatus = document.getElementById("commercialAccountStatus");
     let accountRenderVersion = 0;
     async function renderAccountStatus(user) {
@@ -53,9 +56,10 @@
       };
       if (!user) {
         accountStatus.append("Already purchased or planning to purchase? ");
-        addLink("Commercial Student Login", "commercial-login.html");
+        const selected = selectedSeriesId();
+        addLink("Commercial Student Login", "commercial-login.html" + (selected ? "?seriesId=" + encodeURIComponent(selected) : ""));
         accountStatus.append(" · ");
-        addLink("Create an account", "commercial-register.html");
+        addLink("Create an account", "commercial-register.html" + (selected ? "?seriesId=" + encodeURIComponent(selected) : ""));
         return;
       }
       if (!user.emailVerified) {
@@ -88,7 +92,8 @@
         accountStatus.replaceChildren();
         if (error.code === "functions/not-found") {
           accountStatus.append("You are signed in, but your commercial profile is not set up. ");
-          addLink("Complete commercial registration", "commercial-login.html");
+          const selected = selectedSeriesId();
+          addLink("Complete commercial registration", "commercial-login.html" + (selected ? "?seriesId=" + encodeURIComponent(selected) : ""));
         } else if (error.code === "functions/permission-denied") {
           accountStatus.textContent = "Your commercial account is not active. Please contact PMC.";
         } else if (error.code === "functions/failed-precondition") {
@@ -112,7 +117,8 @@
       });
     }
     async function beginTestCheckout(item, button, message) {
-      if (!currentUser) { location.href = "commercial-login.html"; return; }
+      rememberSelectedSeries(item.id);
+      if (!currentUser) { location.href = "commercial-login.html?seriesId=" + encodeURIComponent(item.id); return; }
       button.disabled = true; message.textContent = "Preparing secure test checkout…";
       try {
         await currentUser.reload();
@@ -203,7 +209,7 @@
             const buy=make("button","Continue to secure checkout (test mode)","main-button");
             buy.type="button"; buy.style.marginLeft="8px"; buy.disabled=false;
             const paymentMessage=make("p","","test-series-intro");
-            buy.addEventListener("click",()=>beginTestCheckout(item,buy,paymentMessage));
+            buy.addEventListener("click",()=>{ rememberSelectedSeries(item.id); beginTestCheckout(item,buy,paymentMessage); });
             actions.append(buy,acknowledgement,privacyNotice,paymentMessage);
           }
           card.append(actions); host.append(card);
