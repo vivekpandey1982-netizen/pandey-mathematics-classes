@@ -185,10 +185,22 @@
         status.textContent = "Choose a test series to enquire about access and availability.";
         series.forEach(item => {
           const card=make("article",undefined,"test-series-card");
-          card.append(make("span","Available","test-series-status"),make("h3",item.title),make("p",item.description || item.subject));
+          const now=Date.now();
+          const futureOnly=item.tests.length>0 && item.tests.every(test=>test.scheduledStart && new Date(test.scheduledStart).getTime()>now);
+          card.append(make("span",futureOnly?"Available for advance purchase":"Available to purchase", "test-series-status"+(futureOnly?" future":"")),make("h3",item.title),make("p",item.description || item.subject));
+          const access=make("p","Lifetime access to the examinations included in this purchase, subject to the published schedules and these policies.","test-series-intro");
+          card.append(access);
           if (Number(item.pricePaise) > 0) card.append(make("p","Price: ₹"+(Number(item.pricePaise)/100).toFixed(2)+" · Razorpay test mode","test-series-intro"));
           const list=make("ul");
-          item.tests.forEach(test => list.append(make("li",test.title+" · Intended level: "+test.targetClass+" · "+test.totalQuestions+" questions · "+test.durationMinutes+" min")));
+          const formatDate=value=>value?new Date(value).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"Not scheduled";
+          item.tests.forEach(test=>{
+            const schedule=[];
+            if(test.scheduledStart)schedule.push("Starts: "+formatDate(test.scheduledStart));
+            if(test.scheduledEnd)schedule.push("Closes: "+formatDate(test.scheduledEnd));
+            const attempts=test.attemptsAllowed==="unlimited"?"Unlimited attempts":(Number(test.attemptsAllowed||1)+" attempt"+(Number(test.attemptsAllowed||1)===1?"":"s"));
+            const details=test.title+" · Intended level: "+test.targetClass+" · "+test.totalQuestions+" questions · "+test.durationMinutes+" min · "+attempts+(schedule.length?" · "+schedule.join(" · "):" · Schedule to be announced");
+            list.append(make("li",details));
+          });
           card.append(list);
           const link=make("a","Enquire about this series","main-button");
           link.href="https://wa.me/919177018610?text="+encodeURIComponent("I am interested in "+item.title+".");
@@ -213,6 +225,11 @@
             actions.append(buy,acknowledgement,privacyNotice,paymentMessage);
           }
           card.append(actions); host.append(card);
+          if(selectedSeriesId()===String(item.id)){
+            card.classList.add("test-series-card-selected");
+            card.setAttribute("aria-current","true");
+            requestAnimationFrame(()=>card.scrollIntoView({behavior:"smooth",block:"center"}));
+          }
         });
       }
     } catch(error) {
