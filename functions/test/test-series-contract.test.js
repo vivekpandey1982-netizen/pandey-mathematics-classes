@@ -96,8 +96,9 @@ test('Firestore rules block direct student reads of commercial-only exam documen
 test('Public catalogue excludes manually closed exams even when their status remains published', () => {
   const source = read('functions/index.js');
   const callable = source.slice(source.indexOf('exports.getPublicTestSeries'), source.indexOf('exports.getMyTestSeries'));
-  assert.match(source, /function isCommercialExamEligible/);
   assert.match(source, /isCommercialExamEligible\(exam\)/);
+  const { isCommercialExamEligible } = require('../commercial-series-eligibility');
+  assert.equal(isCommercialExamEligible({ status: 'published', accessType: 'commercial', manuallyClosed: true }), false);
 });
 
 test('Performance breakdowns are recalculated after individual and answer-key regrading', () => {
