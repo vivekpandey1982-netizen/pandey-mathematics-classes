@@ -127,35 +127,22 @@
           link.target="_blank"; link.rel="noopener noreferrer";
           const actions=make("div"); actions.append(link);
           if (Number(item.pricePaise) > 0) {
-            const acknowledgement = document.createElement("div");
-            acknowledgement.className = "purchase-acknowledgement";
-            const consent = document.createElement("input");
-            consent.type = "checkbox";
-            consent.id = "policyConsent-" + String(item.id).replace(/[^a-zA-Z0-9_-]/g, "-");
-            consent.setAttribute("aria-label", "I agree to the Terms and Conditions and Refund and Cancellation Policy");
-            const consentLabel = document.createElement("label");
-            consentLabel.htmlFor = consent.id;
-            consentLabel.textContent = "I agree to the Terms & Conditions and Refund & Cancellation Policy.";
-            acknowledgement.append(consent, consentLabel);
-            const policyLinks = make("p", undefined, "policy-consent-links");
+            const acknowledgement = make("p", undefined, "purchase-acknowledgement");
+            acknowledgement.append(document.createTextNode("By continuing to secure checkout, you agree to our "));
             [["Terms & Conditions","terms-and-conditions.html"],["Refund & Cancellation Policy","refund-policy.html"]].forEach(([label,href],index) => {
-              if (index) policyLinks.append(document.createTextNode(" · "));
-              const a=make("a",label); a.href=href; policyLinks.append(a);
+              if (index) acknowledgement.append(document.createTextNode(" and "));
+              const a=make("a",label); a.href=href; acknowledgement.append(a);
             });
+            acknowledgement.append(document.createTextNode("."));
             const privacyNotice = make("p", undefined, "policy-consent-links");
             privacyNotice.append(document.createTextNode("Please read our "));
             const privacyLink = make("a", "Privacy Policy"); privacyLink.href = "privacy-policy.html";
             privacyNotice.append(privacyLink, document.createTextNode(" to understand how your information is used."));
-            acknowledgement.append(policyLinks, privacyNotice);
             const buy=make("button","Continue to secure checkout (test mode)","main-button");
-            buy.type="button"; buy.style.marginLeft="8px"; buy.disabled=true;
-            consent.addEventListener("change",()=>{ buy.disabled=!consent.checked; });
+            buy.type="button"; buy.style.marginLeft="8px"; buy.disabled=false;
             const paymentMessage=make("p","","test-series-intro");
-            buy.addEventListener("click",()=>{
-              if (!consent.checked) { paymentMessage.textContent="Please accept the purchase policies before continuing."; return; }
-              beginTestCheckout(item,buy,paymentMessage);
-            });
-            actions.append(acknowledgement,buy,paymentMessage);
+            buy.addEventListener("click",()=>beginTestCheckout(item,buy,paymentMessage));
+            actions.append(buy,acknowledgement,privacyNotice,paymentMessage);
           }
           card.append(actions); host.append(card);
         });
