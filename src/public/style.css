@@ -705,3 +705,17 @@ footer a { color: #fff; text-decoration: underline; text-underline-offset: 3px; 
 @media (max-width: 600px) {
     .legal-page { padding: 24px 14px 38px; }
 }
+
+
+/* Selected series restored after sign-in or registration */
+.test-series-card-selected {
+  border: 2px solid #d49a20;
+  box-shadow: 0 0 0 4px rgba(212,154,32,.16), 0 8px 24px rgba(16,42,86,.12);
+  scroll-margin-top: 28px;
+}
+.test-series-card-selected h3::after {
+  content: " · Selected";
+  color: #8a5a00;
+  font-size: 13px;
+  font-weight: 700;
+}
