@@ -679,3 +679,29 @@ footer a { color: #fff; text-decoration: underline; text-underline-offset: 3px; 
   .policy-nav { flex-direction: column; gap: 9px; }
   .policy-card { padding: 17px 0; }
 }
+
+
+/* Standalone public policy pages */
+.legal-page {
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 34px 20px 52px;
+}
+.legal-page > h2 {
+    margin: 8px 0;
+    color: #102a56;
+    font-size: clamp(26px, 4vw, 34px);
+}
+.legal-page .policy-card {
+    margin-top: 12px;
+}
+.legal-back {
+    margin: 0 0 14px;
+}
+.legal-back a {
+    color: #174b87;
+    font-weight: 600;
+}
+@media (max-width: 600px) {
+    .legal-page { padding: 24px 14px 38px; }
+}
