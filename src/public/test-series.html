@@ -42,25 +42,32 @@
     const accountStatus = document.getElementById("commercialAccountStatus");
     function renderAccountStatus(user) {
       accountStatus.replaceChildren();
+      const addLink = (label, href) => {
+        const link = document.createElement("a");
+        link.textContent = label;
+        link.href = href;
+        accountStatus.append(link);
+      };
       if (!user) {
         accountStatus.append("Already purchased or planning to purchase? ");
-        const login = make("a", "Commercial Student Login"); login.href = "commercial-login.html";
-        const register = make("a", "Create an account"); register.href = "commercial-register.html";
-        accountStatus.append(login, " · ", register);
+        addLink("Commercial Student Login", "commercial-login.html");
+        accountStatus.append(" · ");
+        addLink("Create an account", "commercial-register.html");
         return;
       }
       if (!user.emailVerified) {
-        accountStatus.textContent = "Please verify your email before purchasing. ";
-        const login = make("a", "Sign in after verification"); login.href = "commercial-login.html";
-        accountStatus.append(login);
+        accountStatus.append("Please verify your email before purchasing. ");
+        addLink("Sign in after verification", "commercial-login.html");
         return;
       }
       const fullName = (user.displayName || "").trim();
       const firstName = fullName ? fullName.split(" ")[0] : "Student";
       accountStatus.append("Welcome, " + firstName + ". ");
-      const dashboard = make("a", "Open your Dashboard"); dashboard.href = "commercial-dashboard.html";
-      accountStatus.append(dashboard, " · ");
-      const logout = make("a", "Sign out"); logout.href = "#";
+      addLink("Open your Dashboard", "commercial-dashboard.html");
+      accountStatus.append(" · ");
+      const logout = document.createElement("a");
+      logout.textContent = "Sign out";
+      logout.href = "#";
       logout.addEventListener("click", async event => {
         event.preventDefault();
         const { signOut } = await import("https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js");
