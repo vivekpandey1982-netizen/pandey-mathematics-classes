@@ -81,6 +81,16 @@ jobs:
         working-directory: .
         run: python3 tools/build.py --target staging
 
+      - name: Validate Cloudflare Pages staging and production build targets (no deployment)
+        working-directory: .
+        env:
+          CF_PAGES_BRANCH: feature/test-series-legal-policies-v1
+        run: |
+          bash tools/cloudflare-pages-build.sh
+          test "$(python3 -c "import json; print(json.load(open('dist/staging/build-manifest.json'))['firebaseProjectId'])")" = "pmc-staging-2014"
+          CF_PAGES_BRANCH=cloudflare-preview bash tools/cloudflare-pages-build.sh
+          test "$(python3 -c "import json; print(json.load(open('dist/production/build-manifest.json'))['firebaseProjectId'])")" = "pandey-mathematics-classes"
+
       - name: Upload PMC staging build
         uses: actions/upload-artifact@v4
         with:
