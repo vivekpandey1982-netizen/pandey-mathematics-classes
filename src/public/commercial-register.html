@@ -10,13 +10,13 @@
 <body><main>
 <header class="brand"><h1>Pandey Mathematics Classes</h1><p>Commercial Test Series Account</p></header>
 <section class="panel">
-<h2>Create your account</h2>
+<h2>Create Your PMC Account</h2>
 <p class="note">Create an account to access test series. Anyone may purchase a series; your academic level is optional and does not restrict access.</p>
 <form id="registerForm">
 <label for="name">Full name</label><input id="name" name="name" autocomplete="name" minlength="2" maxlength="100" required>
 <label for="email">Email address</label><input id="email" type="email" autocomplete="email" required>
 <label for="class">Academic level (optional)</label><select id="class"><option value="">Prefer not to specify</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option><option>Dropper</option><option>Other</option></select>
-<label for="password">Create password</label><input id="password" type="password" autocomplete="new-password" minlength="6" required>
+<label for="password">Create PMC Password</label><input id="password" type="password" autocomplete="new-password" minlength="6" required><p class="note">Use a new password for your PMC account, not your email password. We will never ask for your email password.</p><p class="note">We will send a verification link to your email.</p>
 <button id="submit" type="submit">Create account</button>
 </form>
 <p id="message" role="status" aria-live="polite"></p>
@@ -36,7 +36,7 @@ form.addEventListener("submit",async event=>{
   await sendEmailVerification(credential.user);
   await signOut(auth);
   form.reset();
-  message.textContent="Account created. Verify the email sent to your inbox, then sign in on the Commercial Student Login page to complete your profile.";
+  message.textContent="Account created. Please verify your email, then sign in to continue.";
  }catch(error){
   console.error(error);
   message.textContent=error.code==="auth/email-already-in-use"?"An account already exists for this email. Sign in with that account to add your commercial profile.":"Unable to create the account. Check your details and try again.";
