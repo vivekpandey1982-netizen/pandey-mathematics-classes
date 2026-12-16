@@ -23,7 +23,7 @@
 
     <section class="purchase-policies" aria-labelledby="policies-title">
       <h2 id="policies-title">Before You Purchase</h2>
-      <p>Each test-series listing shows its available tests and price. Please review the product-specific access period, attempt limits and availability shown with the product before paying.</p>
+      <p>Each test-series listing shows its available tests and price. Before paying, confirm the access period, attempt limit and availability for the selected series. If any of these details are not displayed in the listing, contact PMC to confirm them before purchase.</p>
       <p><strong>Refund summary:</strong> We will verify and refund an extra successful payment for the same purchase. If payment is deducted but access is not activated, do not pay again—contact PMC so we can verify, activate access or arrange a refund if access cannot be provided. Other refund requests are handled under the published policy and applicable law.</p>
       <nav class="policy-nav" aria-label="Customer policies">
         <a href="terms-and-conditions.html">Terms &amp; Conditions</a>
@@ -148,7 +148,7 @@
             consentLabel.textContent = "I agree to the Terms & Conditions and Refund & Cancellation Policy.";
             acknowledgement.append(consent, consentLabel);
             const policyLinks = make("p", undefined, "policy-consent-links");
-            [["Terms & Conditions","terms-and-conditions.html"],["Privacy Policy","privacy-policy.html"],["Refund & Cancellation Policy","refund-policy.html"]].forEach(([label,href],index) => {
+            [["Terms & Conditions","terms-and-conditions.html"],["Refund & Cancellation Policy","refund-policy.html"]].forEach(([label,href],index) => {
               if (index) policyLinks.append(document.createTextNode(" · "));
               const a=make("a",label); a.href=href; policyLinks.append(a);
             });
