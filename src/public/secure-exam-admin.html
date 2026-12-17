@@ -1994,7 +1994,12 @@ async function loadSecureExamAttempts() {
             const card = document.createElement("div"); card.className = "resource-card";
             const heading = document.createElement("strong"); heading.textContent = `${attempt.studentName || "Student"} — ${attempt.examTitle || "Exam"}`;
             const detail = document.createElement("p"); detail.className = "resource-meta";
-            detail.textContent = `Class ${attempt.studentClass} · Score ${attempt.score}/${attempt.maxScore} (${attempt.percentage}%) · Correct ${attempt.correctCount}, Incorrect ${attempt.incorrectCount}, Unattempted ${attempt.unattemptedCount} · ${attempt.submittedAt?.toDate ? attempt.submittedAt.toDate().toLocaleString() : "Date unavailable"}`;
+            const candidateLabel = attempt.candidateType === "commercial"
+                ? "Commercial buyer"
+                : attempt.candidateType === "pmc"
+                    ? "PMC student"
+                    : "Legacy attempt · account type not recorded";
+            detail.textContent = `${candidateLabel} · Class ${attempt.studentClass} · Score ${attempt.score}/${attempt.maxScore} (${attempt.percentage}%) · Correct ${attempt.correctCount}, Incorrect ${attempt.incorrectCount}, Unattempted ${attempt.unattemptedCount} · ${attempt.submittedAt?.toDate ? attempt.submittedAt.toDate().toLocaleString() : "Date unavailable"}`;
             const screenLeaveCount = Math.max(0, Number(attempt.tabSwitchCount) || 0);
             const reviewFlag = attempt.tabSwitchReviewFlag === true || screenLeaveCount >= 3;
             const activity = document.createElement("p"); activity.className = "resource-meta";
