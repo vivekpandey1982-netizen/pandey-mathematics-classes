@@ -37,6 +37,7 @@ else
     "feature/test-series-legal-policies-v1"
     "review/pr28-unified-exam-lifecycle"
     "release/pmc-cloudflare-production-v1"
+    "release/pmc-production-reconciliation-v1"
   )
 
   if [[ ! " ${ALLOWED_STAGING_BRANCHES[*]} " =~ " ${BRANCH} " ]]; then
