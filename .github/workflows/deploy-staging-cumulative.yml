@@ -79,7 +79,7 @@ jobs:
         run: |
           set -euo pipefail
           case "${GITHUB_REF}" in
-            refs/heads/feature/test-series-legal-policies-v1|refs/heads/review/pr28-unified-exam-lifecycle) ;;
+            refs/heads/feature/test-series-legal-policies-v1|refs/heads/review/pr28-unified-exam-lifecycle|refs/heads/release/pmc-cloudflare-production-v1) ;;
             *) echo "Refusing deployment from unapproved branch: ${GITHUB_REF}"; exit 1 ;;
           esac
           test "$(python3 -c "import json; print(json.load(open('config/firebase.staging.json'))['firebaseConfig']['projectId'])")" = "pmc-staging-2014"
