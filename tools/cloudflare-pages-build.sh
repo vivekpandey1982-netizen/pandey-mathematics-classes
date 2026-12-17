@@ -2,8 +2,8 @@
 # Cloudflare Pages build for PMC.
 # Ordinary feature/PR previews are pinned to staging Firebase.
 # The live Cloudflare production branch uses production Firebase.
-# A single, explicitly named isolated review branch is also allowed to build
-# against production Firebase for read-only compatibility validation.
+# Every non-production review branch must be explicitly allow-listed below
+# and is built with staging Firebase; no review branch gets production config.
 # This script builds static assets only; it never deploys Firebase services.
 set -euo pipefail
 
