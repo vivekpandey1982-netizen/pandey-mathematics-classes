@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Cloudflare Pages build for PMC.
-# Feature/PR previews are always pinned to staging Firebase.
-# The Cloudflare production branch uses production Firebase only after
-# the reviewed release is merged into cloudflare-preview.
+# Ordinary feature/PR previews are pinned to staging Firebase.
+# The live Cloudflare production branch uses production Firebase.
+# A single, explicitly named isolated review branch is also allowed to build
+# against production Firebase for read-only compatibility validation.
+# This script builds static assets only; it never deploys Firebase services.
 set -euo pipefail
 
 BRANCH="${CF_PAGES_BRANCH:-}"
@@ -10,6 +12,7 @@ PRODUCTION_BRANCH="cloudflare-preview"
 
 if [[ "$BRANCH" == "$PRODUCTION_BRANCH" ]]; then
   echo "Building Cloudflare production branch with production Firebase."
+
   python3 tools/build.py --target production --confirm-production-build
 
   python3 - <<'PY'
@@ -33,6 +36,8 @@ else
     "fix/cumulative-available-exam-discovery-v1"
     "fix/historical-review-mathjax-rendering-v1"
     "feature/test-series-legal-policies-v1"
+    "review/pr28-unified-exam-lifecycle"
+    "release/pmc-cloudflare-production-v1"
   )
 
   if [[ ! " ${ALLOWED_STAGING_BRANCHES[*]} " =~ " ${BRANCH} " ]]; then

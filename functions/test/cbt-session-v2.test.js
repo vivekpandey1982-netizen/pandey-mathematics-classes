@@ -151,6 +151,92 @@ test('getActiveExamSession restores the typed responses array without exposing a
   assert.equal('correctAnswer' in result.session.questions[1], false);
 });
 
+test('getActiveExamSession recovers an active session from the server lock when the participation pointer is missing', async () => {
+  seedMixedSession();
+  store.delete(`examParticipation/exam-phase3_${studentUid}`);
+
+  const result = await functions.getActiveExamSession(auth);
+  assert.equal(result.active, true);
+  assert.equal(result.examId, 'exam-phase3');
+  assert.equal(result.session.sessionId, 'session-phase3');
+});
+
+test('getActiveExamSession recovers an active session from examSessions when both pointer documents are missing', async () => {
+  seedMixedSession();
+  store.delete(`examParticipation/exam-phase3_${studentUid}`);
+  store.delete('activeExamLocks/' + studentUid);
+
+  const result = await functions.getActiveExamSession(auth);
+  assert.equal(result.active, true);
+  assert.equal(result.session.sessionId, 'session-phase3');
+});
+
+test('getAvailableSecureExams returns a versioned contract and counts legacy attempts by linked candidate identity', async () => {
+  store.clear();
+  store.set(`students/${studentUid}`, student);
+  store.set('exams/legacy-one-left', {
+    title: 'Legacy One Attempt Used', targetClass: '10', status: 'published',
+    accessType: 'pmc', attemptsAllowed: 2, durationMinutes: 30, questions: []
+  });
+  store.set('exams/legacy-exhausted', {
+    title: 'Legacy Limit Reached', targetClass: '10', status: 'published',
+    accessType: 'pmc', attemptsAllowed: 1, durationMinutes: 30, questions: []
+  });
+  store.set('exams/commercial-attempt-is-independent', {
+    title: 'Commercial Attempt Is Independent', targetClass: '10', status: 'published',
+    accessType: 'both', attemptsAllowed: 1, durationMinutes: 30, questions: []
+  });
+
+  store.set('examSessions/legacy-pmc-one-left', { studentUid, candidateType: 'pmc' });
+  store.set('examSessions/legacy-pmc-exhausted', { studentUid, candidateType: 'pmc' });
+  store.set('examSessions/legacy-commercial', { studentUid, candidateType: 'commercial' });
+  store.set('examAttempts/legacy-attempt-one-left', {
+    studentUid, examId: 'legacy-one-left', sessionId: 'legacy-pmc-one-left'
+  });
+  store.set('examAttempts/legacy-attempt-exhausted', {
+    studentUid, examId: 'legacy-exhausted', sessionId: 'legacy-pmc-exhausted'
+  });
+  store.set('examAttempts/legacy-commercial-attempt', {
+    studentUid, examId: 'commercial-attempt-is-independent', sessionId: 'legacy-commercial'
+  });
+
+  const result = await functions.getAvailableSecureExams(auth);
+  assert.equal(result.contractVersion, 2);
+  const byId = new Map(result.exams.map(exam => [exam.id, exam]));
+  assert.deepEqual([...byId.keys()].sort(), ['commercial-attempt-is-independent', 'legacy-one-left']);
+  assert.equal(byId.get('legacy-one-left').attemptsUsed, 1);
+  assert.equal(byId.get('legacy-one-left').attemptsAllowed, 2);
+  assert.equal(byId.get('commercial-attempt-is-independent').attemptsUsed, 0);
+});
+
+test('startExam resumes an active session even when both denormalized pointer documents are missing', async () => {
+  seedMixedSession();
+  store.get('exams/exam-phase3').status = 'published';
+  store.delete(`examParticipation/exam-phase3_${studentUid}`);
+  store.delete('activeExamLocks/' + studentUid);
+
+  const result = await functions.startExam({ ...auth, data: { examId: 'exam-phase3' } });
+  assert.equal(result.resumed, true);
+  assert.equal(result.sessionId, 'session-phase3');
+});
+
+test('startExam rejects duplicate active sessions for the same exam instead of silently choosing one', async () => {
+  seedMixedSession();
+  store.get('exams/exam-phase3').status = 'published';
+  store.set('examSessions/session-phase3-duplicate', {
+    ...store.get('examSessions/session-phase3'),
+    startedAt: MockTimestamp.fromMillis(Date.now() - 5000)
+  });
+  store.set('examParticipation/exam-phase3-duplicate_' + studentUid, {
+    studentUid, activeSessionId: 'session-phase3-duplicate'
+  });
+
+  await assert.rejects(
+    functions.startExam({ ...auth, data: { examId: 'exam-phase3' } }),
+    error => error.code === 'failed-precondition' && /more than one active Secure CBT session/i.test(error.message)
+  );
+});
+
 test('saveExamProgress persists typed responses, increments revision and preserves legacy answers', async () => {
   seedMixedSession();
   const result = await functions.saveExamProgress({
@@ -787,6 +873,10 @@ test('Hiding an examination blocks new starts but allows an already-started stud
   assert.equal(resumed.examId, 'exam-phase3');
   assert.equal(resumed.session.sessionId, 'session-phase3');
 
+  const resumedThroughStart = await functions.startExam({ ...auth, data: { examId: 'exam-phase3' } });
+  assert.equal(resumedThroughStart.resumed, true);
+  assert.equal(resumedThroughStart.sessionId, 'session-phase3');
+
   const submitted = await functions.submitExam({
     ...auth,
     data: {
@@ -1190,4 +1280,66 @@ test('getMyExamAttemptResult rejects a deactivated PMC account', async () => {
     functions.getMyExamAttemptResult({ ...auth, data: { attemptId } }),
     error => error.code === 'permission-denied'
   );
+});
+
+
+test('Legacy PMC history keeps attempts without candidateType and remains reviewable after exam catalogue removal', async () => {
+  seedMixedSession();
+  const attemptId = 'attempt-legacy-history';
+  const submittedAt = MockTimestamp.now();
+  store.set('examSessions/session-phase3', {
+    ...store.get('examSessions/session-phase3'),
+    status: 'submitted',
+    attemptId
+  });
+  store.set('examAttempts/' + attemptId, {
+    studentUid,
+    sessionId: 'session-phase3',
+    examId: 'exam-phase3',
+    examTitle: 'Legacy PMC Examination',
+    score: 8,
+    maxScore: 12,
+    percentage: 66.67,
+    totalQuestions: 3,
+    submittedAt,
+    answerReleasePolicy: 'immediate',
+    questionSnapshot: [{ text: 'Legacy saved question', correctIndex: 2, explanation: 'Saved explanation' }]
+  });
+
+  const history = await functions.getMyPmcExamHistory({ ...auth, data: {} });
+  assert.equal(history.attempts.length, 1);
+  assert.equal(history.attempts[0].attemptId, attemptId);
+  assert.equal(history.attempts[0].examTitle, 'Legacy PMC Examination');
+
+  // The active catalogue entry is no longer present, but the attempt retains
+  // its own question snapshot and can still be opened by its owner.
+  store.delete('exams/exam-phase3');
+  const result = await functions.getMyExamAttemptResult({ ...auth, data: { attemptId } });
+  assert.equal(result.attemptId, attemptId);
+  assert.equal(result.answersReleased, true);
+  assert.equal(result.questionSnapshot[0].correctIndex, 2);
+  assert.equal(result.questionSnapshot[0].explanation, 'Saved explanation');
+});
+
+test('Legacy PMC history infers candidate type from its linked session and excludes commercial attempts', async () => {
+  seedMixedSession();
+  const submittedAt = MockTimestamp.now();
+  store.set('examSessions/legacy-pmc-session', {
+    studentUid, examId: 'exam-phase3', status: 'submitted', attemptId: 'legacy-pmc-attempt'
+  });
+  store.set('examAttempts/legacy-pmc-attempt', {
+    studentUid, sessionId: 'legacy-pmc-session', examId: 'exam-phase3',
+    examTitle: 'Legacy PMC', score: 4, submittedAt
+  });
+  store.set('examSessions/legacy-commercial-session', {
+    studentUid, examId: 'exam-phase3', status: 'submitted', attemptId: 'legacy-commercial-attempt',
+    candidateType: 'commercial'
+  });
+  store.set('examAttempts/legacy-commercial-attempt', {
+    studentUid, sessionId: 'legacy-commercial-session', examId: 'exam-phase3',
+    examTitle: 'Legacy Commercial', score: 12, submittedAt
+  });
+
+  const history = await functions.getMyPmcExamHistory({ ...auth, data: {} });
+  assert.deepEqual(history.attempts.map(attempt => attempt.attemptId), ['legacy-pmc-attempt']);
 });

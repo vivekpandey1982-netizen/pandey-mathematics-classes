@@ -245,7 +245,16 @@ function renderExamCards() {
 }
 async function loadExams() {
  const response = await getAvailableSecureExams();
- publishedExamsForDisplay = (response.data?.exams || []).map(exam => ({ id: exam.id, exam }));
+ const payload = response.data || {};
+ const exams = payload.exams;
+ const validUsage = exam => Number.isFinite(Number(exam?.attemptsUsed))
+  && Number(exam.attemptsUsed) >= 0
+  && (exam.attemptsAllowed === "unlimited"
+   || (Number.isInteger(Number(exam.attemptsAllowed)) && Number(exam.attemptsAllowed) >= 1));
+ if (payload.contractVersion !== 2 || !Array.isArray(exams) || exams.some(exam => !validUsage(exam))) {
+  throw new Error("Secure Examination services are on incompatible versions. The examination list has been disabled to protect attempt limits. Please contact the institute.");
+ }
+ publishedExamsForDisplay = exams.map(exam => ({ id: exam.id, exam }));
  const requestedExamId = new URLSearchParams(location.search).get("examId");
  if (requestedExamId) publishedExamsForDisplay = publishedExamsForDisplay.filter(item => item.id === requestedExamId);
  renderExamCards();
@@ -255,7 +264,11 @@ async function loadExams() {
 async function loadHistory() {
  const host = $("examHistory"); host.replaceChildren();
  const response = await getMyPmcExamHistory();
- const attempts = response.data?.attempts || [];
+ const payload = response.data || {};
+ if (payload.contractVersion !== 2 || !Array.isArray(payload.attempts)) {
+  throw new Error("Examination history service is on an incompatible version.");
+ }
+ const attempts = payload.attempts;
  attemptsByExam = new Map();
  attempts.forEach(attempt => {
   if (!attempt.examId) return;
@@ -296,7 +309,7 @@ onAuthStateChanged(auth, async user => {
   } catch (examError) {
    console.error("Unable to load available Secure CBT examinations:", examError);
    $("examList").replaceChildren();
-   message("Unable to load available examinations. Please try again.", true);
+   message(examError?.message || "Unable to load available examinations. Please try again.", true);
   }
  } catch (e) { console.error(e); message("Unable to verify your student account or examination session. Please try again.", true); }
 });

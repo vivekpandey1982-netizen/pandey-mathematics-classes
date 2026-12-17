@@ -29,6 +29,7 @@ const RAZORPAY_KEY_ID = defineSecret('RAZORPAY_KEY_ID');
 const RAZORPAY_KEY_SECRET = defineSecret('RAZORPAY_KEY_SECRET');
 const RAZORPAY_WEBHOOK_SECRET = defineSecret('RAZORPAY_WEBHOOK_SECRET');
 const MAX_SERIES_PRICE_PAISE = 10000000; // INR 100,000
+const SECURE_CBT_CONTRACT_VERSION = 2;
 
 function requireAuth(request) {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Please sign in first.');
@@ -711,10 +712,26 @@ exports.adminSetStudentLifecycle = onCall({ region: REGION }, async (request) =>
 // Student resume endpoint: finds the student's existing active session without creating a new attempt.
 exports.getActiveExamSession = onCall({ region: REGION }, async (request) => {
   const uid = requireAuth(request);
-  const participationSnap = await db.collection('examParticipation').where('studentUid', '==', uid).get();
-  const activeIds = [...new Set(participationSnap.docs.map(d => d.data().activeSessionId).filter(Boolean).map(String))];
-  if (!activeIds.length) return { active: false };
-  const sessionSnaps = await Promise.all(activeIds.map(id => db.doc('examSessions/' + id).get()));
+  const [participationSnap, lockSnap, activeSessionsSnap] = await Promise.all([
+    db.collection('examParticipation').where('studentUid', '==', uid).get(),
+    db.doc('activeExamLocks/' + uid).get(),
+    db.collection('examSessions').where('studentUid', '==', uid).where('status', '==', 'in_progress').get()
+  ]);
+  // Resolve the same server-owned pointers used by startExam. The lock is the
+  // authoritative fallback when a legacy or partially repaired participation
+  // record has lost its activeSessionId.
+  const activeIds = new Set();
+  const lockSessionId = lockSnap.exists ? lockSnap.data().activeSessionId : null;
+  if (lockSessionId) activeIds.add(String(lockSessionId));
+  participationSnap.docs.forEach(doc => {
+    const id = doc.data().activeSessionId;
+    if (id) activeIds.add(String(id));
+  });
+  // Session records are authoritative. This final query recovers an in-progress
+  // session even if both denormalized pointers are missing or stale.
+  activeSessionsSnap.docs.forEach(doc => activeIds.add(doc.id));
+  if (!activeIds.size) return { active: false };
+  const sessionSnaps = await Promise.all([...activeIds].map(id => db.doc('examSessions/' + id).get()));
   const candidates = sessionSnaps.filter(s => s.exists && s.data().studentUid === uid && s.data().status === 'in_progress')
     .sort((a, b) => b.data().startedAt.toMillis() - a.data().startedAt.toMillis());
   if (!candidates.length) return { active: false };
@@ -802,7 +819,7 @@ exports.getAvailableSecureExams = onCall({ region: REGION }, async (request) => 
   // Exhausted exams belong in attempt history, not the available-exam list.
   // Active sessions remain resumable through getActiveExamSession/startExam before
   // this discovery response is rendered.
-  return { exams };
+  return { contractVersion: SECURE_CBT_CONTRACT_VERSION, exams };
 });
 
 exports.startExam = onCall({ region: REGION }, async (request) => {
@@ -816,29 +833,34 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
   const commercialParticipationRef = db.doc('examParticipation/' + examId + '_' + uid + '_commercial');
   const lockRef = db.doc('activeExamLocks/' + uid);
   const allParticipationQuery = db.collection('examParticipation').where('studentUid', '==', uid);
+  const allActiveSessionsQuery = db.collection('examSessions')
+    .where('studentUid', '==', uid).where('status', '==', 'in_progress');
   const sessionRef = db.collection('examSessions').doc();
   const now = Timestamp.now();
 
   return db.runTransaction(async tx => {
-    const [examSnap, pmcSnap, commercialSnap, pmcParticipationSnap, commercialParticipationSnap, keySnap, lockSnap, allParticipationSnap, submittedAttemptsSnap] = await Promise.all([
+    const [examSnap, pmcSnap, commercialSnap, pmcParticipationSnap, commercialParticipationSnap, keySnap, lockSnap, allParticipationSnap, allActiveSessionsSnap, submittedAttemptsSnap] = await Promise.all([
       tx.get(examRef), tx.get(db.doc('students/' + uid)), tx.get(db.doc('commercialStudents/' + uid)),
       tx.get(pmcParticipationRef), tx.get(commercialParticipationRef), tx.get(keyRef), tx.get(lockRef), tx.get(allParticipationQuery),
-      tx.get(db.collection('examAttempts').where('studentUid', '==', uid))
+      tx.get(allActiveSessionsQuery), tx.get(db.collection('examAttempts').where('studentUid', '==', uid))
     ]);
     if (!examSnap.exists) throw new HttpsError('permission-denied', 'Student or exam is unavailable.');
     const exam = examSnap.data();
-    if (exam.status !== 'published') throw new HttpsError('permission-denied', 'This examination is not currently available.');
     if (!keySnap.exists) throw new HttpsError('internal', 'The exam answer key is missing. Contact the institute.');
 
     const candidateIds = new Set();
     const lockSessionId = lockSnap.exists ? lockSnap.data().activeSessionId : null;
     if (lockSessionId) candidateIds.add(String(lockSessionId));
     allParticipationSnap.docs.forEach(part => { const id = part.data().activeSessionId; if (id) candidateIds.add(String(id)); });
+    allActiveSessionsSnap.docs.forEach(session => candidateIds.add(session.id));
     const activeSnaps = await Promise.all([...candidateIds].map(id => tx.get(db.doc('examSessions/' + id))));
     const activeSessions = activeSnaps.filter(x => x.exists && x.data().studentUid === uid && x.data().status === 'in_progress')
       .sort((a, b) => b.data().startedAt.toMillis() - a.data().startedAt.toMillis());
 
     let candidateType, studentRecord;
+    if (activeSessions.length > 1) {
+      throw new HttpsError('failed-precondition', 'More than one active Secure CBT session was found. Contact the institute before continuing.');
+    }
     if (activeSessions.length) {
       const other = activeSessions.find(x => x.data().examId !== examId);
       if (other) throw new HttpsError('failed-precondition', 'You already have another Secure CBT in progress. Resume or submit that examination before starting a new one.');
@@ -864,6 +886,8 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
         tabSwitchCount: Number(existing.tabSwitchCount) || 0, resumed: true
       };
     }
+
+    if (exam.status !== 'published') throw new HttpsError('permission-denied', 'This examination is not currently available.');
 
     const audience = ['pmc', 'commercial', 'both'].includes(exam.accessType) ? exam.accessType : 'pmc';
     const pmc = pmcSnap.exists ? pmcSnap.data() : null;
@@ -1208,8 +1232,11 @@ exports.getMyExamAttemptResult = onCall({ region: REGION }, async (request) => {
   // Deliberately do not recheck purchase entitlement: a completed attempt remains
   // part of the student's academic record if a commercial entitlement is later revoked.
   await assertSessionIdentity(request, uid, session);
-  if (!examSnap.exists) throw new HttpsError('not-found', 'The examination is no longer available.');
-  return studentFacingAttempt({ ...attempt, attemptId }, examSnap.data(), Timestamp.now());
+  // Historical attempts remain reviewable even if an administrator later removes
+  // the original exam from the active catalogue. The immutable questionSnapshot
+  // on the attempt is sufficient for review; the exam document is only needed
+  // when it still exists to supply current release-policy metadata.
+  return studentFacingAttempt({ ...attempt, attemptId }, examSnap.exists ? examSnap.data() : {}, Timestamp.now());
 });
 
 // PMC-owned attempt history. Return summaries only; detailed review is loaded
@@ -1254,6 +1281,7 @@ exports.getMyPmcExamHistory = onCall({ region: REGION }, async (request) => {
     };
   }));
   return {
+    contractVersion: SECURE_CBT_CONTRACT_VERSION,
     attempts: rows.filter(Boolean).sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')))
   };
 });

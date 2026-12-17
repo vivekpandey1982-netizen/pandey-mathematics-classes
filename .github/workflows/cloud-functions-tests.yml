@@ -5,6 +5,7 @@ on:
     branches:
       - develop
       - cloudflare-preview
+      - review/pr26-production-firebase-validation
       - feature/pmc-website-mvp-v1
       - feature/mathematical-performance-profile-v1
       - feature/performance-report-history-admin-v1
@@ -27,6 +28,7 @@ on:
       - "config/**"
       - "src/**"
       - "firestore.rules"
+      - "firestore.indexes.json"
       - "firebase.staging.deploy.json"
       - ".github/workflows/cloud-functions-tests.yml"
 
