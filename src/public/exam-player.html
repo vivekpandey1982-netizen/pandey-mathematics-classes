@@ -104,8 +104,9 @@
 .historical-review .exam-titlebar { padding:10px 16px; }
 .historical-review { min-width:0; }
 .historical-review .exam-app { grid-template-columns:minmax(0,1fr); }
-.historical-review #resultState { grid-column:1 / -1; justify-self:stretch; align-self:stretch; display:grid; grid-template-columns:minmax(0,1fr); justify-items:stretch; align-content:start; min-width:0; min-height:0; width:100%; max-width:100%; overflow-x:hidden; }
-.historical-review #resultState > .result-panel { justify-self:stretch; width:100%; max-width:1100px; min-width:0; min-height:0; max-height:100%; margin:0 auto; padding:clamp(16px,3vw,28px); }
+.historical-review #resultState { display:block; justify-self:stretch; align-self:stretch; box-sizing:border-box; min-width:0; min-height:0; width:100%; max-width:none; overflow-x:hidden; padding:18px 12px 28px; text-align:left; }
+.historical-review #resultState > .result-panel { display:block; box-sizing:border-box; width:100%; max-width:1100px; min-width:0; min-height:0; max-height:100%; margin:0 auto; padding:clamp(16px,3vw,28px); }
+.historical-review #resultState > .result-panel * { min-width:0; }
 .historical-review .review-section { min-width:0; max-width:100%; overflow:hidden; }
 .performance-table-wrap { display:block; width:calc(100% - 30px); max-width:calc(100% - 30px); min-width:0; overflow-x:auto; overscroll-behavior-x:contain; margin:8px 15px 16px; }
 .performance-table { width:100%; min-width:620px; margin:0; border-collapse:collapse; table-layout:fixed; }
@@ -129,8 +130,8 @@
 .historical-review mjx-container[display="true"] { display:block; max-width:100%; overflow-x:auto; overflow-y:hidden; padding:3px 0; }
 .historical-review .result-panel > .btn { margin-top:14px; }
 @media(max-width:600px) {
- .historical-review .screen-message { padding:10px 8px 20px; }
- .historical-review .result-panel { padding:14px; }
+ .historical-review #resultState { padding:10px 8px 20px; }
+ .historical-review #resultState > .result-panel { padding:14px; }
  .performance-table { font-size:10px; }
  .performance-table th,.performance-table td { padding:6px 3px; overflow-wrap:anywhere; }
 }
