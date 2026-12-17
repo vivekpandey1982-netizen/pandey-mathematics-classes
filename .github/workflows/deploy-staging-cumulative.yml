@@ -5,6 +5,7 @@ on:
     branches:
       - feature/test-series-legal-policies-v1
       - review/pr28-unified-exam-lifecycle
+      - release/pmc-cloudflare-production-v1
     paths:
       - "tools/deploy-staging-cumulative.trigger"
 
