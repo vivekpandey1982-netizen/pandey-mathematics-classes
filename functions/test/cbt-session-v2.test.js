@@ -161,6 +161,16 @@ test('getActiveExamSession recovers an active session from the server lock when 
   assert.equal(result.session.sessionId, 'session-phase3');
 });
 
+test('getActiveExamSession recovers an active session from examSessions when both pointer documents are missing', async () => {
+  seedMixedSession();
+  store.delete(`examParticipation/exam-phase3_${studentUid}`);
+  store.delete('activeExamLocks/' + studentUid);
+
+  const result = await functions.getActiveExamSession(auth);
+  assert.equal(result.active, true);
+  assert.equal(result.session.sessionId, 'session-phase3');
+});
+
 test('getAvailableSecureExams returns a versioned contract and counts legacy attempts by linked candidate identity', async () => {
   store.clear();
   store.set(`students/${studentUid}`, student);
@@ -197,6 +207,17 @@ test('getAvailableSecureExams returns a versioned contract and counts legacy att
   assert.equal(byId.get('legacy-one-left').attemptsUsed, 1);
   assert.equal(byId.get('legacy-one-left').attemptsAllowed, 2);
   assert.equal(byId.get('commercial-attempt-is-independent').attemptsUsed, 0);
+});
+
+test('startExam resumes an active session even when both denormalized pointer documents are missing', async () => {
+  seedMixedSession();
+  store.get('exams/exam-phase3').status = 'published';
+  store.delete(`examParticipation/exam-phase3_${studentUid}`);
+  store.delete('activeExamLocks/' + studentUid);
+
+  const result = await functions.startExam({ ...auth, data: { examId: 'exam-phase3' } });
+  assert.equal(result.resumed, true);
+  assert.equal(result.sessionId, 'session-phase3');
 });
 
 test('startExam rejects duplicate active sessions for the same exam instead of silently choosing one', async () => {
@@ -851,6 +872,10 @@ test('Hiding an examination blocks new starts but allows an already-started stud
   assert.equal(resumed.active, true);
   assert.equal(resumed.examId, 'exam-phase3');
   assert.equal(resumed.session.sessionId, 'session-phase3');
+
+  const resumedThroughStart = await functions.startExam({ ...auth, data: { examId: 'exam-phase3' } });
+  assert.equal(resumedThroughStart.resumed, true);
+  assert.equal(resumedThroughStart.sessionId, 'session-phase3');
 
   const submitted = await functions.submitExam({
     ...auth,
