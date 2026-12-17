@@ -244,7 +244,13 @@ function showResult(result) {
       body.appendChild(tr);
     });
     table.appendChild(body);
-    report.appendChild(table);
+    const tableWrap = document.createElement("div");
+    tableWrap.className = "performance-table-wrap";
+    tableWrap.setAttribute("role", "region");
+    tableWrap.setAttribute("aria-label", title + " table; scroll horizontally to see all columns");
+    tableWrap.tabIndex = 0;
+    tableWrap.appendChild(table);
+    report.appendChild(tableWrap);
   };
   addBreakdown("Subject-wise performance", result.subjectBreakdown);
   addBreakdown("Chapter / topic performance", result.chapterBreakdown);
