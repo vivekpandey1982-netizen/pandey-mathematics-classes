@@ -1,7 +1,18 @@
-const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
+const { defineSecret } = require('firebase-functions/params');
+const crypto = require('node:crypto');
+const { verifyCheckoutSignature, verifyWebhookSignature, razorpayRequest } = require('./razorpay');
 const { initializeApp } = require('firebase-admin/app');
 const { getFirestore, Timestamp, FieldValue } = require('firebase-admin/firestore');
 const { prepareV2ExamQuestions, assertV2PublishCompatibility } = require('./cbt-exam-publisher');
+const { requireVerifiedCommercialIdentity } = require('./commercial-identity');
+const { isCommercialExamEligible } = require('./commercial-series-eligibility');
+const {
+  countSubmittedAttemptsByExam,
+  resolveParticipationCandidateType,
+  effectiveAttemptUsage,
+  isAttemptLimitExhausted
+} = require('./cbt-attempt-accounting');
 const {
   QuestionValidationError,
   normalizeTypedResponses,
@@ -14,6 +25,10 @@ initializeApp();
 const db = getFirestore();
 const ADMIN_UID = '6Z7MBdLK3HT4HDlXGiCXmQFron42';
 const REGION = 'asia-south2';
+const RAZORPAY_KEY_ID = defineSecret('RAZORPAY_KEY_ID');
+const RAZORPAY_KEY_SECRET = defineSecret('RAZORPAY_KEY_SECRET');
+const RAZORPAY_WEBHOOK_SECRET = defineSecret('RAZORPAY_WEBHOOK_SECRET');
+const MAX_SERIES_PRICE_PAISE = 10000000; // INR 100,000
 
 function requireAuth(request) {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Please sign in first.');
@@ -33,6 +48,110 @@ async function requireApprovedStudent(uid) {
     throw new HttpsError('permission-denied', 'Your student account is not active. Please contact the institute.');
   }
   return snap.data();
+}
+
+async function resolveExamCandidate(request) {
+  // Resolve authentication only. The requested exam and stored session decide
+  // which independently valid profile is used for authorization.
+  return { uid: requireAuth(request) };
+}
+
+function isPmcExamIdentity(profile) {
+  return Boolean(profile && profile.status === 'approved' && isStudentLifecycleActive(profile));
+}
+
+function isCommercialExamIdentity(request, uid, profile) {
+  if (!profile || profile.accountStatus !== 'active') return false;
+  try {
+    const identity = requireVerifiedCommercialIdentity(request, HttpsError, requireAuth, profile.email || undefined);
+    return identity.uid === uid;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function assertSessionIdentity(request, uid, session, tx) {
+  const type = session.candidateType || 'pmc';
+  if (type === 'commercial') {
+    const ref = db.doc('commercialStudents/' + uid);
+    const snap = tx ? await tx.get(ref) : await ref.get();
+    if (!snap.exists || !isCommercialExamIdentity(request, uid, snap.data())) {
+      throw new HttpsError('permission-denied', 'This commercial examination session is not active for your account.');
+    }
+    return { candidateType: 'commercial', profile: snap.data() };
+  }
+  if (type === 'pmc') {
+    const ref = db.doc('students/' + uid);
+    const snap = tx ? await tx.get(ref) : await ref.get();
+    if (!snap.exists || !isPmcExamIdentity(snap.data())) {
+      throw new HttpsError('permission-denied', 'Your student account is not active.');
+    }
+    if (session.studentClass != null && String(snap.data().class) !== String(session.studentClass)) {
+      throw new HttpsError('permission-denied', 'This session does not belong to your account class.');
+    }
+    return { candidateType: 'pmc', profile: snap.data() };
+  }
+  throw new HttpsError('permission-denied', 'This examination session has an invalid account type.');
+}
+
+function normalizeAnswerReleasePolicy(value) {
+  const policy = value == null || value === '' ? 'immediate' : String(value);
+  if (!['immediate', 'after_scheduled_end', 'admin_manual'].includes(policy)) {
+    throw new HttpsError('invalid-argument', 'Choose a valid answer and explanation release policy.');
+  }
+  return policy;
+}
+
+function isAttemptAnswerReviewReleased(attempt, exam, now = Timestamp.now()) {
+  if (exam?.answersReleased === true) return true;
+  const policy = ['immediate', 'after_scheduled_end', 'admin_manual'].includes(attempt?.answerReleasePolicy)
+    ? attempt.answerReleasePolicy
+    : (['immediate', 'after_scheduled_end', 'admin_manual'].includes(exam?.answerReleasePolicy)
+      ? exam.answerReleasePolicy : 'immediate');
+  if (policy === 'immediate') return true;
+  if (policy === 'admin_manual') return false;
+  const releaseAt = attempt?.answerReleaseAt || exam?.scheduledEnd;
+  const releaseMillis = releaseAt?.toMillis?.()
+    ?? (releaseAt instanceof Date ? releaseAt.getTime()
+      : (Number.isFinite(Number(releaseAt?.ms)) ? Number(releaseAt.ms) : Number(releaseAt)));
+  return Number.isFinite(releaseMillis) && now.toMillis() >= releaseMillis;
+}
+
+function studentFacingAttempt(attempt, exam, now = Timestamp.now()) {
+  const policy = ['immediate', 'after_scheduled_end', 'admin_manual'].includes(attempt?.answerReleasePolicy)
+    ? attempt.answerReleasePolicy
+    : (['immediate', 'after_scheduled_end', 'admin_manual'].includes(exam?.answerReleasePolicy)
+      ? exam.answerReleasePolicy : 'immediate');
+  const answersReleased = isAttemptAnswerReviewReleased(attempt, exam, now);
+  const response = { ...attempt, answerReleasePolicy: policy, answersReleased };
+  if (answersReleased) return response;
+  response.questionSnapshot = (Array.isArray(attempt.questionSnapshot) ? attempt.questionSnapshot : []).map(question => {
+    const { correctIndex, correctIndices, correctAnswer, tolerance, explanation, ...studentQuestion } = question || {};
+    return studentQuestion;
+  });
+  return response;
+}
+
+async function hasCommercialExamEntitlementInTransaction(tx, uid, examId) {
+  const entitlementQuery = db.collection('commercialEntitlements')
+    .where('uid', '==', uid).where('status', '==', 'active');
+  const entitlementSnap = await tx.get(entitlementQuery);
+  const legacySeriesIds = new Set();
+  for (const doc of entitlementSnap.docs) {
+    const entitlement = doc.data();
+    // New purchases retain the exact mapped tests included at purchase time.
+    if (Array.isArray(entitlement.testsSnapshot)) {
+      if (entitlement.testsSnapshot.some(item => String(item.examId || '') === String(examId))) return true;
+      continue;
+    }
+    // Backward compatibility for entitlements created before purchase snapshots.
+    const seriesId = String(entitlement.seriesId || '');
+    if (seriesId) legacySeriesIds.add(seriesId);
+  }
+  const seriesSnaps = await Promise.all([...legacySeriesIds].map(seriesId => tx.get(db.doc('testSeries/' + seriesId))));
+  return seriesSnaps.some(snapshot => snapshot.exists
+    && Array.isArray(snapshot.data().tests)
+    && snapshot.data().tests.some(item => String(item.examId || '') === String(examId)));
 }
 
 function asDate(value, fieldName) {
@@ -118,6 +237,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
   const totalQuestions = Number(d.totalQuestions);
   const subjects = Array.isArray(d.subjects) ? d.subjects.map(String) : [];
   const marking = d.markingScheme || {};
+  const accessType = ['pmc', 'commercial', 'both'].includes(d.accessType) ? d.accessType : 'pmc';
   if (!title || !targetClass || !Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 600) {
     throw new HttpsError('invalid-argument', 'Exam title, target class and valid duration are required.');
   }
@@ -167,6 +287,10 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
     }
     const startAt = asDate(d.scheduledStart, 'scheduled start');
     const endAt = asDate(d.scheduledEnd, 'scheduled end');
+    const answerReleasePolicy = normalizeAnswerReleasePolicy(d.answerReleasePolicy);
+    if (d.status === 'published' && answerReleasePolicy === 'after_scheduled_end' && !endAt) {
+      throw new HttpsError('invalid-argument', 'A scheduled closing time is required for delayed answer release.');
+    }
     if (startAt && endAt && endAt.toMillis() <= startAt.toMillis()) {
       throw new HttpsError('invalid-argument', 'Exam end must be later than exam start.');
     }
@@ -176,7 +300,9 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
     }
 
     const examRef = d.examId ? db.doc(`exams/${String(d.examId)}`) : db.collection('exams').doc();
-    const assignment = normalizeExamAssignment(d, targetClass);
+    const assignment = accessType === 'commercial'
+      ? { assignmentMode: 'class', assignedStudentUids: [] }
+      : normalizeExamAssignment(d, targetClass);
     await validateExamAssignment(assignment, targetClass);
     const publicData = {
       ...assignment,
@@ -184,6 +310,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
       quizMode: 'exam',
       title,
       targetClass,
+      accessType,
       examType: String(d.examType || 'coaching-test'),
       questionFormat: prepared.questionFormat,
       subjects,
@@ -192,6 +319,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
       markingScheme: { correct, incorrect, unattempted },
       attemptsAllowed,
       questionOrder: d.questionOrder === 'shuffle' ? 'shuffle' : 'fixed',
+      answerReleasePolicy,
       instructions: String(d.instructions || ''),
       status,
       active: status === 'published',
@@ -220,6 +348,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
             existing.schemaVersion === 2 &&
             existing.title === publicData.title &&
             existing.targetClass === publicData.targetClass &&
+            (['pmc','commercial','both'].includes(existing.accessType) ? existing.accessType : 'pmc') === publicData.accessType &&
             (existing.assignmentMode || 'class') === publicData.assignmentMode &&
             JSON.stringify(existing.assignedStudentUids || []) === JSON.stringify(publicData.assignedStudentUids) &&
             existing.examType === publicData.examType &&
@@ -230,6 +359,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
             JSON.stringify(existing.markingScheme || {}) === JSON.stringify(publicData.markingScheme) &&
             existing.attemptsAllowed === publicData.attemptsAllowed &&
             existing.questionOrder === publicData.questionOrder &&
+            (existing.answerReleasePolicy || 'immediate') === publicData.answerReleasePolicy &&
             existing.instructions === publicData.instructions &&
             sameDate(existing.scheduledStart, publicData.scheduledStart) &&
             sameDate(existing.scheduledEnd, publicData.scheduledEnd) &&
@@ -267,6 +397,10 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
   const status = ['draft', 'published', 'inactive'].includes(d.status) ? d.status : 'draft';
   const startAt = asDate(d.scheduledStart, 'scheduled start');
   const endAt = asDate(d.scheduledEnd, 'scheduled end');
+  const answerReleasePolicy = normalizeAnswerReleasePolicy(d.answerReleasePolicy);
+  if (d.status === 'published' && answerReleasePolicy === 'after_scheduled_end' && !endAt) {
+    throw new HttpsError('invalid-argument', 'A scheduled closing time is required for delayed answer release.');
+  }
   if (startAt && endAt && endAt.toMillis() <= startAt.toMillis()) {
     throw new HttpsError('invalid-argument', 'Exam end must be later than exam start.');
   }
@@ -286,7 +420,9 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
     correctIndex: Number(q.correctIndex),
     explanation: String(q.explanation || '')
   }));
-  const assignment = normalizeExamAssignment(d, targetClass);
+  const assignment = accessType === 'commercial'
+    ? { assignmentMode: 'class', assignedStudentUids: [] }
+    : normalizeExamAssignment(d, targetClass);
   await validateExamAssignment(assignment, targetClass);
   const publicData = {
     ...assignment,
@@ -294,6 +430,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
     quizMode: 'exam',
     title,
     targetClass,
+    accessType,
     examType: String(d.examType || 'coaching-test'),
     questionFormat: 'mcq',
     subjects,
@@ -302,6 +439,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
     markingScheme: { correct, incorrect, unattempted },
     attemptsAllowed,
     questionOrder: d.questionOrder === 'shuffle' ? 'shuffle' : 'fixed',
+    answerReleasePolicy,
     instructions: String(d.instructions || ''),
     status,
     active: status === 'published',
@@ -323,6 +461,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
       const immutableUnchanged =
         existing.title === publicData.title &&
         existing.targetClass === publicData.targetClass &&
+        (['pmc','commercial','both'].includes(existing.accessType) ? existing.accessType : 'pmc') === publicData.accessType &&
         (existing.assignmentMode || 'class') === publicData.assignmentMode &&
         JSON.stringify(existing.assignedStudentUids || []) === JSON.stringify(publicData.assignedStudentUids) &&
         existing.examType === publicData.examType &&
@@ -333,6 +472,7 @@ exports.adminSaveExam = onCall({ region: REGION }, async (request) => {
         JSON.stringify(existing.markingScheme || {}) === JSON.stringify(publicData.markingScheme) &&
         existing.attemptsAllowed === publicData.attemptsAllowed &&
         existing.questionOrder === publicData.questionOrder &&
+        (existing.answerReleasePolicy || 'immediate') === publicData.answerReleasePolicy &&
         existing.instructions === publicData.instructions &&
         sameDate(existing.scheduledStart, publicData.scheduledStart) &&
         sameDate(existing.scheduledEnd, publicData.scheduledEnd) &&
@@ -374,10 +514,12 @@ exports.adminGetExam = onCall({ region: REGION }, async (request) => {
   return {
     exam: {
       schemaVersion: Number(exam.schemaVersion) || 1,
-      title: exam.title, targetClass: exam.targetClass, examType: exam.examType,
+      title: exam.title, targetClass: exam.targetClass, accessType: ['pmc','commercial','both'].includes(exam.accessType) ? exam.accessType : 'pmc', examType: exam.examType,
       questionFormat: exam.questionFormat, subjects: exam.subjects, durationMinutes: exam.durationMinutes,
       totalQuestions: exam.totalQuestions, markingScheme: exam.markingScheme,
       attemptsAllowed: exam.attemptsAllowed, questionOrder: exam.questionOrder,
+      answerReleasePolicy: ['immediate','after_scheduled_end','admin_manual'].includes(exam.answerReleasePolicy) ? exam.answerReleasePolicy : 'immediate',
+      answersReleased: exam.answersReleased === true,
       instructions: exam.instructions, status: exam.status,
       scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
       scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null,
@@ -569,25 +711,27 @@ exports.adminSetStudentLifecycle = onCall({ region: REGION }, async (request) =>
 // Student resume endpoint: finds the student's existing active session without creating a new attempt.
 exports.getActiveExamSession = onCall({ region: REGION }, async (request) => {
   const uid = requireAuth(request);
-  const student = await requireApprovedStudent(uid);
   const participationSnap = await db.collection('examParticipation').where('studentUid', '==', uid).get();
   const activeIds = [...new Set(participationSnap.docs.map(d => d.data().activeSessionId).filter(Boolean).map(String))];
   if (!activeIds.length) return { active: false };
-  const sessionSnaps = await Promise.all(activeIds.map(id => db.doc(`examSessions/${id}`).get()));
+  const sessionSnaps = await Promise.all(activeIds.map(id => db.doc('examSessions/' + id).get()));
   const candidates = sessionSnaps.filter(s => s.exists && s.data().studentUid === uid && s.data().status === 'in_progress')
     .sort((a, b) => b.data().startedAt.toMillis() - a.data().startedAt.toMillis());
   if (!candidates.length) return { active: false };
   if (candidates.length > 1) throw new HttpsError('failed-precondition', 'More than one active Secure CBT session was found. Contact the institute before continuing.');
   const sessionSnap = candidates[0];
   const session = sessionSnap.data();
-  const examSnap = await db.doc(`exams/${session.examId}`).get();
+  const identity = await assertSessionIdentity(request, uid, session);
+  const examSnap = await db.doc('exams/' + session.examId).get();
   if (!examSnap.exists) throw new HttpsError('not-found', 'The examination for your active session is unavailable. Contact the institute.');
   const exam = examSnap.data();
-  if (String(student.class) !== String(session.studentClass)) throw new HttpsError('permission-denied', 'This session does not belong to your approved class.');
   const questions = (session.questionOrder || []).map(i => exam.questions[i]);
   if (!questions.length || questions.some(q => !q)) throw new HttpsError('failed-precondition', 'The saved examination questions are incomplete. Contact the institute.');
+  const profile = identity.profile;
   return {
     active: true, examId: session.examId, examTitle: session.examTitle,
+    studentName: String(session.studentName || profile.fullName || profile.name || 'Student'),
+    studentClass: String(session.studentClass || ''), candidateType: identity.candidateType,
     serverNowMillis: Timestamp.now().toMillis(),
     session: {
       sessionId: sessionSnap.id, deadlineMillis: session.deadline.toMillis(),
@@ -617,92 +761,154 @@ exports.getAvailableSecureExams = onCall({ region: REGION }, async (request) => 
     .where('targetClass', '==', targetClass)
     .where('status', '==', 'published')
     .get();
-  const exams = snapshot.docs
-    .filter(doc => {
-      const exam = doc.data();
-      return exam.assignmentMode !== 'selected'
-        || (Array.isArray(exam.assignedStudentUids) && exam.assignedStudentUids.includes(uid));
-    })
-    .map(doc => {
-      const exam = doc.data();
-      return { id: doc.id, ...exam,
-        scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
-        scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null };
-    });
+  const eligibleExams = snapshot.docs.filter(doc => {
+    const exam = doc.data();
+    const audience = ['pmc', 'commercial', 'both'].includes(exam.accessType) ? exam.accessType : 'pmc';
+    return (audience === 'pmc' || audience === 'both') && (exam.assignmentMode !== 'selected'
+      || (Array.isArray(exam.assignedStudentUids) && exam.assignedStudentUids.includes(uid)));
+  });
+
+  // Started attempts are authoritative. Submitted legacy attempts are included
+  // as a floor so records created before examParticipation remain enforceable.
+  const [attemptsSnap, participationSnap] = await Promise.all([
+    db.collection('examAttempts').where('studentUid', '==', uid).get(),
+    db.collection('examParticipation').where('studentUid', '==', uid).get()
+  ]);
+  // Older attempts may not contain candidateType. Resolve those through their
+  // linked session so PMC and commercial histories never consume each other's limits.
+  const legacySessionIds = [...new Set(attemptsSnap.docs
+    .filter(doc => !doc.data().candidateType && doc.data().sessionId)
+    .map(doc => String(doc.data().sessionId)))];
+  const legacySessionSnaps = await Promise.all(legacySessionIds.map(id => db.doc('examSessions/' + id).get()));
+  const sessionsById = new Map(legacySessionSnaps.filter(snap => snap.exists).map(snap => [snap.id, snap.data()]));
+  const submittedByExam = countSubmittedAttemptsByExam(attemptsSnap.docs, 'pmc', sessionsById);
+  const startedByExam = new Map();
+  participationSnap.docs.forEach(participationDoc => {
+    const participation = participationDoc.data();
+    if (resolveParticipationCandidateType(participation, participationDoc.id) !== 'pmc') return;
+    const id = String(participation.examId || '');
+    if (id) startedByExam.set(id, Number(participation.attemptCount) || 0);
+  });
+
+  const exams = eligibleExams.map(doc => {
+    const exam = doc.data();
+    const attemptsAllowed = exam.attemptsAllowed === 'unlimited'
+      ? 'unlimited' : Math.max(1, Number(exam.attemptsAllowed) || 1);
+    const attemptsUsed = effectiveAttemptUsage(startedByExam.get(doc.id), submittedByExam.get(doc.id));
+    return { id: doc.id, ...exam, attemptsUsed, attemptsAllowed,
+      scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
+      scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null };
+  }).filter(exam => !isAttemptLimitExhausted(exam.attemptsUsed, exam.attemptsAllowed));
+  // Exhausted exams belong in attempt history, not the available-exam list.
+  // Active sessions remain resumable through getActiveExamSession/startExam before
+  // this discovery response is rendered.
   return { exams };
 });
 
 exports.startExam = onCall({ region: REGION }, async (request) => {
-  const uid = requireAuth(request);
-  const student = await requireApprovedStudent(uid);
+  const identity = await resolveExamCandidate(request);
+  const { uid } = identity;
   const examId = String(request.data?.examId || '');
   if (!examId) throw new HttpsError('invalid-argument', 'Exam ID is required.');
-  const examRef = db.doc(`exams/${examId}`);
-  const keyRef = db.doc(`examAnswerKeys/${examId}`);
-  const participationRef = db.doc(`examParticipation/${examId}_${uid}`);
-  const lockRef = db.doc(`activeExamLocks/${uid}`);
+  const examRef = db.doc('exams/' + examId);
+  const keyRef = db.doc('examAnswerKeys/' + examId);
+  const pmcParticipationRef = db.doc('examParticipation/' + examId + '_' + uid + '_pmc');
+  const commercialParticipationRef = db.doc('examParticipation/' + examId + '_' + uid + '_commercial');
+  const lockRef = db.doc('activeExamLocks/' + uid);
   const allParticipationQuery = db.collection('examParticipation').where('studentUid', '==', uid);
   const sessionRef = db.collection('examSessions').doc();
   const now = Timestamp.now();
 
-  const result = await db.runTransaction(async tx => {
-    const [examSnap, studentSnap, participationSnap, keySnap, lockSnap, allParticipationSnap] = await Promise.all([
-      tx.get(examRef), tx.get(db.doc(`students/${uid}`)), tx.get(participationRef),
-      tx.get(keyRef), tx.get(lockRef), tx.get(allParticipationQuery)
+  return db.runTransaction(async tx => {
+    const [examSnap, pmcSnap, commercialSnap, pmcParticipationSnap, commercialParticipationSnap, keySnap, lockSnap, allParticipationSnap, submittedAttemptsSnap] = await Promise.all([
+      tx.get(examRef), tx.get(db.doc('students/' + uid)), tx.get(db.doc('commercialStudents/' + uid)),
+      tx.get(pmcParticipationRef), tx.get(commercialParticipationRef), tx.get(keyRef), tx.get(lockRef), tx.get(allParticipationQuery),
+      tx.get(db.collection('examAttempts').where('studentUid', '==', uid))
     ]);
-    if (!examSnap.exists || !studentSnap.exists || studentSnap.data().status !== 'approved' || !isStudentLifecycleActive(studentSnap.data())) {
-      throw new HttpsError('permission-denied', 'Student or exam is unavailable.');
-    }
+    if (!examSnap.exists) throw new HttpsError('permission-denied', 'Student or exam is unavailable.');
     const exam = examSnap.data();
-    const studentRecord = studentSnap.data();
-    if (exam.status !== 'published' || exam.targetClass !== String(studentRecord.class)) {
-      throw new HttpsError('permission-denied', 'This exam is not available for your class.');
-    }
-    if (exam.assignmentMode === 'selected'
-      && !((exam.assignedStudentUids || []).includes(uid))) {
-      throw new HttpsError('permission-denied', 'This examination has not been assigned to your account.');
-    }
+    if (exam.status !== 'published') throw new HttpsError('permission-denied', 'This examination is not currently available.');
     if (!keySnap.exists) throw new HttpsError('internal', 'The exam answer key is missing. Contact the institute.');
 
-    // One active Secure CBT per student, including sessions created before this lock existed.
     const candidateIds = new Set();
     const lockSessionId = lockSnap.exists ? lockSnap.data().activeSessionId : null;
     if (lockSessionId) candidateIds.add(String(lockSessionId));
-    allParticipationSnap.docs.forEach(part => {
-      const id = part.data().activeSessionId;
-      if (id) candidateIds.add(String(id));
-    });
-    const candidates = await Promise.all([...candidateIds].map(id => tx.get(db.doc(`examSessions/${id}`))));
-    const activeSessions = candidates.filter(s => s.exists && s.data().studentUid === uid && s.data().status === 'in_progress')
+    allParticipationSnap.docs.forEach(part => { const id = part.data().activeSessionId; if (id) candidateIds.add(String(id)); });
+    const activeSnaps = await Promise.all([...candidateIds].map(id => tx.get(db.doc('examSessions/' + id))));
+    const activeSessions = activeSnaps.filter(x => x.exists && x.data().studentUid === uid && x.data().status === 'in_progress')
       .sort((a, b) => b.data().startedAt.toMillis() - a.data().startedAt.toMillis());
+
+    let candidateType, studentRecord;
     if (activeSessions.length) {
-      const otherExam = activeSessions.find(s => s.data().examId !== examId);
-      if (otherExam) throw new HttpsError('failed-precondition', 'You already have another Secure CBT in progress. Resume or submit that examination before starting a new one.');
+      const other = activeSessions.find(x => x.data().examId !== examId);
+      if (other) throw new HttpsError('failed-precondition', 'You already have another Secure CBT in progress. Resume or submit that examination before starting a new one.');
       const existingSnap = activeSessions[0];
       const existing = existingSnap.data();
-      const resumeQuestions = existing.questionOrder.map(i => exam.questions[i]);
-      if (!resumeQuestions.length || resumeQuestions.some(q => !q)) throw new HttpsError('failed-precondition', 'The active examination questions are unavailable. Contact the institute.');
+      const sessionIdentity = await assertSessionIdentity(request, uid, existing, tx);
+      candidateType = sessionIdentity.candidateType;
+      studentRecord = sessionIdentity.profile;
+      const questions = (existing.questionOrder || []).map(i => exam.questions[i]);
+      if (!questions.length || questions.some(q => !q)) throw new HttpsError('failed-precondition', 'The active examination questions are unavailable. Contact the institute.');
       tx.set(lockRef, { studentUid: uid, activeSessionId: existingSnap.id, examId, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
       return {
         sessionId: existingSnap.id, serverNowMillis: Timestamp.now().toMillis(), deadlineMillis: existing.deadline.toMillis(),
+        studentName: String(existing.studentName || studentRecord.fullName || studentRecord.name || 'Student'),
+        studentClass: String(existing.studentClass || ''), candidateType,
         startedAtMillis: existing.startedAt.toMillis(), durationMinutes: existing.durationMinutes, markingScheme: existing.markingScheme,
-        questions: resumeQuestions, answers: existing.answers || Array(resumeQuestions.length).fill(-1),
-        ...(existing.schemaVersion === 2 ? {
-          responses: Array.isArray(existing.responses) ? existing.responses : Array(resumeQuestions.length).fill(null)
-        } : {}),
+        questions, answers: existing.answers || Array(questions.length).fill(-1),
+        ...(existing.schemaVersion === 2 ? { responses: Array.isArray(existing.responses) ? existing.responses : Array(questions.length).fill(null) } : {}),
         currentQuestionIndex: Number(existing.currentQuestionIndex) || 0,
-        visited: Array.isArray(existing.visited) ? existing.visited : Array(resumeQuestions.length).fill(false),
-        marked: Array.isArray(existing.marked) ? existing.marked : Array(resumeQuestions.length).fill(false),
+        visited: Array.isArray(existing.visited) ? existing.visited : Array(questions.length).fill(false),
+        marked: Array.isArray(existing.marked) ? existing.marked : Array(questions.length).fill(false),
         progressRevision: Number(existing.progressRevision) || 0,
         tabSwitchCount: Number(existing.tabSwitchCount) || 0, resumed: true
       };
     }
 
+    const audience = ['pmc', 'commercial', 'both'].includes(exam.accessType) ? exam.accessType : 'pmc';
+    const pmc = pmcSnap.exists ? pmcSnap.data() : null;
+    const commercial = commercialSnap.exists ? commercialSnap.data() : null;
+    const assignmentAllowed = exam.assignmentMode !== 'selected'
+      || (exam.assignmentMode === 'selected' && (exam.assignedStudentUids || []).includes(uid));
+    const pmcEligible = audience !== 'commercial' && isPmcExamIdentity(pmc)
+      && String(exam.targetClass) === String(pmc.class) && assignmentAllowed;
+    const commercialEligible = isCommercialExamIdentity(request, uid, commercial);
+    // A purchased commercial path takes precedence for Both-audience exams.
+    // This keeps a buyer's independent entitlement independent of PMC enrolment.
+    const commercialEntitled = commercialEligible
+      ? await hasCommercialExamEntitlementInTransaction(tx, uid, examId)
+      : false;
+    if (audience === 'commercial') {
+      if (!commercialEligible) throw new HttpsError('permission-denied', 'An active verified commercial account is required.');
+      if (!commercialEntitled) throw new HttpsError('permission-denied', 'This examination is not included in your active purchased test series.');
+      candidateType = 'commercial'; studentRecord = commercial;
+    } else if (commercialEntitled) {
+      candidateType = 'commercial'; studentRecord = commercial;
+    } else if (pmcEligible) {
+      candidateType = 'pmc'; studentRecord = pmc;
+    } else if (commercialEligible) {
+      throw new HttpsError('permission-denied', 'This examination is not included in your active purchased test series.');
+    } else {
+      throw new HttpsError('permission-denied', 'This examination is not available to your account.');
+    }
+    const participationSnap = candidateType === 'commercial' ? commercialParticipationSnap : pmcParticipationSnap;
+    const participationRef = candidateType === 'commercial' ? commercialParticipationRef : pmcParticipationRef;
     const participation = participationSnap.exists ? participationSnap.data() : { attemptCount: 0, activeSessionId: null };
     if (exam.manuallyClosed === true) throw new HttpsError('failed-precondition', 'This examination has been closed by the institute.');
     if (exam.scheduledStart && now.toMillis() < exam.scheduledStart.toMillis()) throw new HttpsError('failed-precondition', 'This exam has not started yet.');
     if (exam.scheduledEnd && now.toMillis() >= exam.scheduledEnd.toMillis()) throw new HttpsError('failed-precondition', 'The exam availability window has ended.');
-    if (exam.attemptsAllowed !== 'unlimited' && Number(participation.attemptCount || 0) >= Number(exam.attemptsAllowed || 1)) {
+    // Resolve legacy submitted attempts from their linked session in the same
+    // transaction, preserving the candidate identity used by the history APIs.
+    const legacySessionIds = [...new Set(submittedAttemptsSnap.docs
+      .filter(doc => String(doc.data().examId || '') === examId
+        && !doc.data().candidateType && doc.data().sessionId)
+      .map(doc => String(doc.data().sessionId)))];
+    const legacySessionSnaps = await Promise.all(legacySessionIds.map(id => tx.get(db.doc('examSessions/' + id))));
+    const sessionsById = new Map(legacySessionSnaps.filter(snap => snap.exists).map(snap => [snap.id, snap.data()]));
+    const submittedByExam = countSubmittedAttemptsByExam(submittedAttemptsSnap.docs, candidateType, sessionsById);
+    const legacySubmittedAttempts = submittedByExam.get(examId) || 0;
+    const attemptsUsed = effectiveAttemptUsage(participation.attemptCount, legacySubmittedAttempts);
+    if (exam.attemptsAllowed !== 'unlimited' && attemptsUsed >= Number(exam.attemptsAllowed || 1)) {
       throw new HttpsError('resource-exhausted', 'You have used all allowed attempts for this exam.');
     }
     const order = exam.questionOrder === 'shuffle' ? shuffleOrder(exam.questions.length) : exam.questions.map((_, i) => i);
@@ -710,36 +916,32 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
     const deadlineMillis = exam.scheduledEnd ? Math.min(now.toMillis() + durationMs, exam.scheduledEnd.toMillis()) : now.toMillis() + durationMs;
     const deadline = Timestamp.fromMillis(deadlineMillis);
     const questions = order.map(i => exam.questions[i]);
+    const studentName = String(studentRecord.fullName || studentRecord.name || 'Student');
+    const studentClass = String(studentRecord.class || '');
     tx.update(examRef, { firstAttemptStartedAt: exam.firstAttemptStartedAt || FieldValue.serverTimestamp() });
     tx.create(sessionRef, {
-      examId, examTitle: exam.title, studentUid: uid, studentName: studentRecord.name || 'Student',
-      studentClass: String(studentRecord.class), status: 'in_progress', answers: Array(questions.length).fill(-1),
-      ...(exam.schemaVersion === 2 ? {
-        responses: Array(questions.length).fill(null),
-        questionTypes: questions.map(question => question.questionType || 'single'),
-        schemaVersion: 2
-      } : {}),
+      examId, examTitle: exam.title, studentUid: uid, studentName, studentClass, candidateType,
+      status: 'in_progress', answers: Array(questions.length).fill(-1),
+      ...(exam.schemaVersion === 2 ? { responses: Array(questions.length).fill(null), questionTypes: questions.map(q => q.questionType || 'single'), schemaVersion: 2 } : {}),
       questionOrder: order, questionCount: questions.length, durationMinutes: exam.durationMinutes,
       startedAt: now, deadline, tabSwitchCount: 0, tabSwitchReviewFlag: false, visited: Array(questions.length).fill(false),
       marked: Array(questions.length).fill(false), currentQuestionIndex: 0, progressRevision: 0,
       createdAt: FieldValue.serverTimestamp(), markingScheme: exam.markingScheme
     });
-    tx.set(participationRef, { studentUid: uid, examId, attemptCount: Number(participation.attemptCount || 0) + 1,
+    tx.set(participationRef, { studentUid: uid, examId, candidateType, attemptCount: Number(participation.attemptCount || 0) + 1,
       activeSessionId: sessionRef.id, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     tx.set(lockRef, { studentUid: uid, activeSessionId: sessionRef.id, examId, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     return { sessionId: sessionRef.id, serverNowMillis: Timestamp.now().toMillis(), deadlineMillis,
-      startedAtMillis: now.toMillis(), durationMinutes: exam.durationMinutes, markingScheme: exam.markingScheme,
-      questions, answers: Array(questions.length).fill(-1),
+      studentName, studentClass, candidateType, startedAtMillis: now.toMillis(), durationMinutes: exam.durationMinutes,
+      markingScheme: exam.markingScheme, questions, answers: Array(questions.length).fill(-1),
       ...(exam.schemaVersion === 2 ? { responses: Array(questions.length).fill(null) } : {}),
-      visited: Array(questions.length).fill(false),
-      marked: Array(questions.length).fill(false), currentQuestionIndex: 0, progressRevision: 0, tabSwitchCount: 0, resumed: false };
+      visited: Array(questions.length).fill(false), marked: Array(questions.length).fill(false),
+      currentQuestionIndex: 0, progressRevision: 0, tabSwitchCount: 0, resumed: false };
   });
-  return result;
 });
 
 exports.saveExamProgress = onCall({ region: REGION }, async (request) => {
   const uid = requireAuth(request);
-  await requireApprovedStudent(uid);
   const sessionId = String(request.data?.sessionId || '');
   const answers = request.data?.answers;
   const submittedResponses = request.data?.responses;
@@ -759,8 +961,11 @@ exports.saveExamProgress = onCall({ region: REGION }, async (request) => {
   const ref = db.doc(`examSessions/${sessionId}`);
   const revision = await db.runTransaction(async tx => {
     const snap = await tx.get(ref);
-    if (!snap.exists || snap.data().studentUid !== uid || snap.data().status !== 'in_progress') throw new HttpsError('permission-denied', 'This exam session is not active for your account.');
+    if (!snap.exists || snap.data().studentUid !== uid || snap.data().status !== 'in_progress') {
+      throw new HttpsError('permission-denied', 'This exam session is not active for your account.');
+    }
     const session = snap.data();
+    await assertSessionIdentity(request, uid, session, tx);
     if (Timestamp.now().toMillis() >= session.deadline.toMillis()) throw new HttpsError('deadline-exceeded', 'The exam deadline has passed.');
     if (answers.length !== session.questionCount || currentQuestionIndex >= session.questionCount) throw new HttpsError('invalid-argument', 'Exam progress does not match the configured questions.');
     const questionTypes = Array.isArray(session.questionTypes)
@@ -801,7 +1006,6 @@ exports.saveExamProgress = onCall({ region: REGION }, async (request) => {
 
 exports.submitExam = onCall({ region: REGION }, async (request) => {
   const uid = requireAuth(request);
-  await requireApprovedStudent(uid);
   const sessionId = String(request.data?.sessionId || '');
   const finalAnswers = request.data?.answers;
   const finalResponses = request.data?.responses;
@@ -813,14 +1017,23 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
   const attemptRef = db.collection('examAttempts').doc();
   const result = await db.runTransaction(async tx => {
     const sessionSnap = await tx.get(sessionRef);
-    if (!sessionSnap.exists || sessionSnap.data().studentUid !== uid) throw new HttpsError('permission-denied', 'Exam session not found.');
+    if (!sessionSnap.exists || sessionSnap.data().studentUid !== uid) {
+      throw new HttpsError('permission-denied', 'Exam session not found.');
+    }
     const session = sessionSnap.data();
+    await assertSessionIdentity(request, uid, session, tx);
     const lockRef = db.doc(`activeExamLocks/${uid}`);
     const lockSnap = await tx.get(lockRef);
     if (session.status === 'submitted' && session.attemptId) {
-      const previous = await tx.get(db.doc(`examAttempts/${session.attemptId}`));
+      const [previous, previousExam] = await Promise.all([
+        tx.get(db.doc(`examAttempts/${session.attemptId}`)),
+        tx.get(db.doc(`exams/${session.examId}`))
+      ]);
       if (lockSnap.exists && lockSnap.data().activeSessionId === sessionId) tx.set(lockRef, { activeSessionId: null, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-      return previous.exists ? { ...previous.data(), attemptId: previous.id, alreadySubmitted: true } : { alreadySubmitted: true };
+      return previous.exists
+        ? studentFacingAttempt({ ...previous.data(), attemptId: previous.id, alreadySubmitted: true },
+          previousExam.exists ? previousExam.data() : {}, Timestamp.now())
+        : { alreadySubmitted: true };
     }
     if (session.status !== 'in_progress') throw new HttpsError('failed-precondition', 'This exam session is not active.');
     const examRef = db.doc(`exams/${session.examId}`);
@@ -875,12 +1088,16 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
     let score = 0, correctCount = 0, incorrectCount = 0, unattemptedCount = 0, partialCount = 0;
     const isSchemaV2 = exam.schemaVersion === 2;
     const subjectBreakdown = {};
+    const chapterBreakdown = {};
+    const questionTypeBreakdown = {};
     const review = session.questionOrder.map((originalIndex, displayIndex) => {
       const q = exam.questions[originalIndex];
       const k = key[originalIndex];
       const selected = answers[displayIndex];
       const response = responses[displayIndex];
       const subject = q.subject || 'Other';
+      const chapter = String(q.chapter || '').trim();
+      const questionType = q.questionType || 'single';
       let grade;
       try {
         grade = gradeQuestionResponse(q, k, selected, response, session.markingScheme);
@@ -903,17 +1120,27 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
       subjectBreakdown[subject].score += earned;
       subjectBreakdown[subject].total++;
       subjectBreakdown[subject][status]++;
+      if (chapter) {
+        if (!chapterBreakdown[chapter]) chapterBreakdown[chapter] = { score: 0, correct: 0, incorrect: 0, partial: 0, unattempted: 0, total: 0 };
+        chapterBreakdown[chapter].score += earned;
+        chapterBreakdown[chapter].total++;
+        chapterBreakdown[chapter][status]++;
+      }
+      if (!questionTypeBreakdown[questionType]) questionTypeBreakdown[questionType] = { score: 0, correct: 0, incorrect: 0, partial: 0, unattempted: 0, total: 0 };
+      questionTypeBreakdown[questionType].score += earned;
+      questionTypeBreakdown[questionType].total++;
+      questionTypeBreakdown[questionType][status]++;
       if (!isSchemaV2 || (q.questionType || 'single') === 'single') {
-        return { text: q.text, options: q.options, subject, selectedIndex: selected,
+        return { text: q.text, options: q.options, subject, ...(chapter ? { chapter } : {}), selectedIndex: selected,
           correctIndex: Number(k.correctIndex), explanation: String(k.explanation || ''),
           status, marksAwarded: earned };
       }
       if (q.questionType === 'multiple') {
-        return { questionType: 'multiple', text: q.text, options: q.options, subject,
+        return { questionType: 'multiple', text: q.text, options: q.options, subject, ...(chapter ? { chapter } : {}),
           selectedIndices: response?.selectedIndices || [], correctIndices: k.correctIndices,
           explanation: String(k.explanation || ''), status, marksAwarded: earned };
       }
-      return { questionType: 'numerical', text: q.text, subject,
+      return { questionType: 'numerical', text: q.text, subject, ...(chapter ? { chapter } : {}),
         response: response?.value || '', correctAnswer: k.correctAnswer, tolerance: k.tolerance,
         explanation: String(k.explanation || ''), status, marksAwarded: earned };
     });
@@ -925,12 +1152,18 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
     }, 0);
     const percentage = maxScore > 0 ? Math.round((score / maxScore) * 10000) / 100 : 0;
     const attempt = {
+      candidateType: session.candidateType || 'pmc',
       studentUid: uid, studentName: session.studentName, studentClass: session.studentClass,
       examId: session.examId, examTitle: session.examTitle, sessionId,
       score: Math.round(score * 100) / 100, maxScore: Math.round(maxScore * 100) / 100, percentage,
+      elapsedSeconds: Math.max(0, Math.round((now.toMillis() - session.startedAt.toMillis()) / 1000)),
+      averageSecondsPerQuestion: session.questionCount > 0 ? Math.round((now.toMillis() - session.startedAt.toMillis()) / 1000 / session.questionCount) : 0,
       totalQuestions: session.questionCount, correctCount, incorrectCount, unattemptedCount,
       ...(isSchemaV2 ? { partialCount, responses } : {}),
-      answers, visited, marked, questionSnapshot: review, subjectBreakdown,
+      answerReleasePolicy: normalizeAnswerReleasePolicy(exam.answerReleasePolicy),
+      ...(normalizeAnswerReleasePolicy(exam.answerReleasePolicy) === 'after_scheduled_end'
+        ? { answerReleaseAt: exam.scheduledEnd } : {}),
+      answers, visited, marked, questionSnapshot: review, subjectBreakdown, chapterBreakdown, questionTypeBreakdown,
       durationMinutes: session.durationMinutes, startedAt: session.startedAt, submittedAt: now,
       tabSwitchCount: savedTabSwitchCount, tabSwitchReviewFlag, autoSubmitted: expired
     };
@@ -938,12 +1171,146 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
     tx.update(sessionRef, { status: 'submitted', submittedAt: now, attemptId: attemptRef.id,
       answers, ...(isSchemaV2 ? { responses } : {}), visited, marked,
       tabSwitchCount: attempt.tabSwitchCount, tabSwitchReviewFlag: attempt.tabSwitchReviewFlag, autoSubmitted: expired });
-    const participationRef = db.doc(`examParticipation/${session.examId}_${uid}`);
+    const participationRef = db.doc(`examParticipation/${session.examId}_${uid}_${session.candidateType || 'pmc'}`);
     tx.set(participationRef, { activeSessionId: null, lastSubmittedAt: now, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     if (lockSnap.exists && lockSnap.data().activeSessionId === sessionId) tx.set(lockRef, { activeSessionId: null, lastSubmittedAt: now, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-    return { ...attempt, attemptId: attemptRef.id, alreadySubmitted: false };
+    return studentFacingAttempt({ ...attempt, attemptId: attemptRef.id, alreadySubmitted: false }, exam, now);
   });
   return result;
+});
+
+// Student-owned result retrieval. Answer keys remain server-filtered until the exam release policy permits review.
+exports.getMyExamAttemptResult = onCall({ region: REGION }, async (request) => {
+  const uid = requireAuth(request);
+  const attemptId = String(request.data?.attemptId || '').trim();
+  if (!attemptId) throw new HttpsError('invalid-argument', 'Attempt ID is required.');
+  const attemptSnap = await db.doc('examAttempts/' + attemptId).get();
+  if (!attemptSnap.exists || attemptSnap.data().studentUid !== uid) {
+    throw new HttpsError('permission-denied', 'This examination result is not available to your account.');
+  }
+  const attempt = attemptSnap.data();
+  const [sessionSnap, examSnap] = await Promise.all([
+    db.doc('examSessions/' + String(attempt.sessionId || '')).get(),
+    db.doc('exams/' + String(attempt.examId || '')).get()
+  ]);
+  if (!sessionSnap.exists) {
+    throw new HttpsError('failed-precondition', 'The submitted examination session could not be verified.');
+  }
+  const session = sessionSnap.data();
+  const sessionCandidateType = session.candidateType || 'pmc';
+  const attemptCandidateType = attempt.candidateType || sessionCandidateType;
+  if (session.studentUid !== uid || session.status !== 'submitted'
+      || session.attemptId !== attemptId || String(session.examId || '') !== String(attempt.examId || '')
+      || attemptCandidateType !== sessionCandidateType) {
+    throw new HttpsError('failed-precondition', 'The submitted examination session could not be verified.');
+  }
+  // Apply the same active account-identity check used by the history endpoint.
+  // Deliberately do not recheck purchase entitlement: a completed attempt remains
+  // part of the student's academic record if a commercial entitlement is later revoked.
+  await assertSessionIdentity(request, uid, session);
+  // Historical attempts remain reviewable even if an administrator later removes
+  // the original exam from the active catalogue. The immutable questionSnapshot
+  // on the attempt is sufficient for review; the exam document is only needed
+  // when it still exists to supply current release-policy metadata.
+  return studentFacingAttempt({ ...attempt, attemptId }, examSnap.exists ? examSnap.data() : {}, Timestamp.now());
+});
+
+// PMC-owned attempt history. Return summaries only; detailed review is loaded
+// through getMyExamAttemptResult so answer-release filtering is always enforced.
+exports.getMyPmcExamHistory = onCall({ region: REGION }, async (request) => {
+  const uid = requireAuth(request);
+  await requireApprovedStudent(uid);
+  const snapshot = await db.collection('examAttempts').where('studentUid', '==', uid).get();
+  const now = Timestamp.now();
+  const rows = await Promise.all(snapshot.docs.map(async attemptDoc => {
+    const attempt = attemptDoc.data();
+    let candidateType = attempt.candidateType;
+    if (!candidateType && attempt.sessionId) {
+      const sessionSnap = await db.doc('examSessions/' + String(attempt.sessionId)).get();
+      candidateType = sessionSnap.exists ? (sessionSnap.data().candidateType || 'pmc') : 'pmc';
+    }
+    if ((candidateType || 'pmc') !== 'pmc') return null;
+    const examSnap = attempt.examId ? await db.doc('exams/' + String(attempt.examId)).get() : null;
+    const exam = examSnap?.exists ? examSnap.data() : {};
+    const answersReleased = isAttemptAnswerReviewReleased(attempt, exam, now);
+    return {
+      attemptId: attemptDoc.id,
+      examId: String(attempt.examId || ''),
+      examTitle: String(attempt.examTitle || 'Secure examination'),
+      score: Number(attempt.score || 0),
+      maxScore: Number(attempt.maxScore || 0),
+      percentage: Number(attempt.percentage || 0),
+      totalQuestions: Number(attempt.totalQuestions || 0),
+      correctCount: Number(attempt.correctCount || 0),
+      incorrectCount: Number(attempt.incorrectCount || 0),
+      unattemptedCount: Number(attempt.unattemptedCount || 0),
+      partialCount: Number(attempt.partialCount || 0),
+      elapsedSeconds: Number(attempt.elapsedSeconds || 0),
+      averageSecondsPerQuestion: Number(attempt.averageSecondsPerQuestion || 0),
+      subjectBreakdown: attempt.subjectBreakdown || null,
+      chapterBreakdown: attempt.chapterBreakdown || null,
+      questionTypeBreakdown: attempt.questionTypeBreakdown || null,
+      submittedAt: attempt.submittedAt?.toDate?.()?.toISOString?.() || null,
+      autoSubmitted: attempt.autoSubmitted === true,
+      answersReleased,
+      answerReleasePolicy: String(attempt.answerReleasePolicy || exam.answerReleasePolicy || 'immediate')
+    };
+  }));
+  return {
+    attempts: rows.filter(Boolean).sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')))
+  };
+});
+
+// Commercial-owned attempt history. Return summaries only; detailed answers remain behind
+// getMyExamAttemptResult, which verifies ownership and applies the answer-release policy.
+exports.getMyCommercialExamHistory = onCall({ region: REGION }, async (request) => {
+  const { uid, email } = requireVerifiedCommercialIdentity(request, HttpsError, requireAuth);
+  const profileSnap = await db.doc('commercialStudents/' + uid).get();
+  if (!profileSnap.exists || profileSnap.data().accountStatus !== 'active') {
+    throw new HttpsError('permission-denied', 'Your active commercial student profile is required.');
+  }
+  requireVerifiedCommercialIdentity(request, HttpsError, requireAuth, profileSnap.data().email || email);
+
+  const snapshot = await db.collection('examAttempts').where('studentUid', '==', uid).get();
+  const rows = await Promise.all(snapshot.docs.map(async attemptDoc => {
+    const attempt = attemptDoc.data();
+    let candidateType = attempt.candidateType;
+    // Older attempts predate the candidateType snapshot on the attempt record.
+    if (!candidateType && attempt.sessionId) {
+      const sessionSnap = await db.doc('examSessions/' + String(attempt.sessionId)).get();
+      candidateType = sessionSnap.exists ? (sessionSnap.data().candidateType || 'pmc') : 'pmc';
+    }
+    if (candidateType !== 'commercial') return null;
+    const examSnap = attempt.examId ? await db.doc('exams/' + String(attempt.examId)).get() : null;
+    const exam = examSnap?.exists ? examSnap.data() : {};
+    const submittedAt = attempt.submittedAt?.toDate?.()?.toISOString?.() || null;
+    return {
+      attemptId: attemptDoc.id,
+      examId: String(attempt.examId || ''),
+      examTitle: String(attempt.examTitle || 'Secure examination'),
+      score: Number(attempt.score || 0),
+      maxScore: Number(attempt.maxScore || 0),
+      percentage: Number(attempt.percentage || 0),
+      totalQuestions: Number(attempt.totalQuestions || 0),
+      correctCount: Number(attempt.correctCount || 0),
+      incorrectCount: Number(attempt.incorrectCount || 0),
+      unattemptedCount: Number(attempt.unattemptedCount || 0),
+      partialCount: Number(attempt.partialCount || 0),
+      elapsedSeconds: Number(attempt.elapsedSeconds || 0),
+      averageSecondsPerQuestion: Number(attempt.averageSecondsPerQuestion || 0),
+      durationMinutes: Number(attempt.durationMinutes || 0),
+      subjectBreakdown: attempt.subjectBreakdown || null,
+      chapterBreakdown: attempt.chapterBreakdown || null,
+      questionTypeBreakdown: attempt.questionTypeBreakdown || null,
+      submittedAt,
+      autoSubmitted: attempt.autoSubmitted === true,
+      answersReleased: isAttemptAnswerReviewReleased(attempt, exam, Timestamp.now()),
+      answerReleasePolicy: String(attempt.answerReleasePolicy || exam.answerReleasePolicy || 'immediate')
+    };
+  }));
+  return {
+    attempts: rows.filter(Boolean).sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')))
+  };
 });
 
 // Admin-only, audited re-evaluation of an individual submitted attempt.
@@ -1013,6 +1380,8 @@ exports.adminRegradeExamAttempt = onCall({ region: REGION }, async (request) => 
     const nextSnapshot = [];
     const changes = [];
     const subjectBreakdown = {};
+    const chapterBreakdown = {};
+    const questionTypeBreakdown = {};
     let score = 0;
     let correctCount = 0;
     let partialCount = 0;
@@ -1061,12 +1430,24 @@ exports.adminRegradeExamAttempt = onCall({ region: REGION }, async (request) => 
       const nextQuestion = { ...oldQuestion, status, marksAwarded };
       nextSnapshot.push(nextQuestion);
       const subject = String(oldQuestion.subject || question.subject || 'Other');
+      const chapter = String(oldQuestion.chapter || question.chapter || '').trim();
+      const questionType = question.questionType || 'single';
       if (!subjectBreakdown[subject]) {
         subjectBreakdown[subject] = { score: 0, correct: 0, partial: 0, incorrect: 0, unattempted: 0, total: 0 };
       }
       subjectBreakdown[subject].score += marksAwarded;
       subjectBreakdown[subject].total += 1;
       subjectBreakdown[subject][status] += 1;
+      if (chapter) {
+        if (!chapterBreakdown[chapter]) chapterBreakdown[chapter] = { score: 0, correct: 0, partial: 0, incorrect: 0, unattempted: 0, total: 0 };
+        chapterBreakdown[chapter].score += marksAwarded;
+        chapterBreakdown[chapter].total += 1;
+        chapterBreakdown[chapter][status] += 1;
+      }
+      if (!questionTypeBreakdown[questionType]) questionTypeBreakdown[questionType] = { score: 0, correct: 0, partial: 0, incorrect: 0, unattempted: 0, total: 0 };
+      questionTypeBreakdown[questionType].score += marksAwarded;
+      questionTypeBreakdown[questionType].total += 1;
+      questionTypeBreakdown[questionType][status] += 1;
       score += marksAwarded;
 
       if (oldQuestion.status !== status || Number(oldQuestion.marksAwarded || 0) !== marksAwarded) {
@@ -1106,6 +1487,8 @@ exports.adminRegradeExamAttempt = onCall({ region: REGION }, async (request) => 
       ...nextSummary,
       questionSnapshot: nextSnapshot,
       subjectBreakdown,
+      chapterBreakdown,
+      questionTypeBreakdown,
       regradeCount: regradeCount + 1,
       lastRegradedAt: now,
       lastRegradedBy: adminUid,
@@ -1250,6 +1633,8 @@ function calculateSubmittedAttemptResult(exam, answerKey, session, attempt) {
   let incorrectCount = 0;
   let unattemptedCount = 0;
   const subjectBreakdown = {};
+  const chapterBreakdown = {};
+  const questionTypeBreakdown = {};
 
   const questionSnapshot = order.map((originalIndex, displayIndex) => {
     const question = exam.questions[originalIndex];
@@ -1258,6 +1643,8 @@ function calculateSubmittedAttemptResult(exam, answerKey, session, attempt) {
     const selected = answers[displayIndex];
     const response = responses[displayIndex];
     const subject = question.subject || 'Other';
+    const chapter = String(question.chapter || '').trim();
+    const questionType = question.questionType || 'single';
     let grade;
     try {
       grade = gradeQuestionResponse(question, key, selected, response, markingScheme);
@@ -1285,23 +1672,33 @@ function calculateSubmittedAttemptResult(exam, answerKey, session, attempt) {
     subjectBreakdown[subject].score += earned;
     subjectBreakdown[subject].total += 1;
     subjectBreakdown[subject][status] += 1;
+    if (chapter) {
+      if (!chapterBreakdown[chapter]) chapterBreakdown[chapter] = { score: 0, correct: 0, partial: 0, incorrect: 0, unattempted: 0, total: 0 };
+      chapterBreakdown[chapter].score += earned;
+      chapterBreakdown[chapter].total += 1;
+      chapterBreakdown[chapter][status] += 1;
+    }
+    if (!questionTypeBreakdown[questionType]) questionTypeBreakdown[questionType] = { score: 0, correct: 0, partial: 0, incorrect: 0, unattempted: 0, total: 0 };
+    questionTypeBreakdown[questionType].score += earned;
+    questionTypeBreakdown[questionType].total += 1;
+    questionTypeBreakdown[questionType][status] += 1;
 
     if (!isSchemaV2 || (question.questionType || 'single') === 'single') {
       return {
-        text: question.text, options: question.options, subject, selectedIndex: selected,
+        text: question.text, options: question.options, subject, ...(chapter ? { chapter } : {}), selectedIndex: selected,
         correctIndex: Number(key.correctIndex), explanation: String(key.explanation || ''),
         status, marksAwarded: earned
       };
     }
     if (question.questionType === 'multiple') {
       return {
-        questionType: 'multiple', text: question.text, options: question.options, subject,
+        questionType: 'multiple', text: question.text, options: question.options, subject, ...(chapter ? { chapter } : {}),
         selectedIndices: response?.selectedIndices || [], correctIndices: key.correctIndices,
         explanation: String(key.explanation || ''), status, marksAwarded: earned
       };
     }
     return {
-      questionType: 'numerical', text: question.text, subject,
+      questionType: 'numerical', text: question.text, subject, ...(chapter ? { chapter } : {}),
       response: response?.value || '', correctAnswer: key.correctAnswer, tolerance: key.tolerance,
       explanation: String(key.explanation || ''), status, marksAwarded: earned
     };
@@ -1327,7 +1724,9 @@ function calculateSubmittedAttemptResult(exam, answerKey, session, attempt) {
     ...(isSchemaV2 ? { partialCount, responses } : {}),
     answers,
     questionSnapshot,
-    subjectBreakdown
+    subjectBreakdown,
+    chapterBreakdown,
+    questionTypeBreakdown
   };
 }
 
@@ -1484,6 +1883,36 @@ exports.adminApplyExamAnswerKeyCorrection = onCall({ region: REGION }, async (re
   return result;
 });
 
+// Admin-only, one-way release of correct answers and explanations for a published examination.
+exports.adminReleaseExamAnswers = onCall({ region: REGION }, async (request) => {
+  const adminUid = requireAdmin(request);
+  const examId = String(request.data?.examId || '').trim();
+  if (!examId) throw new HttpsError('invalid-argument', 'Exam ID is required.');
+  const examRef = db.doc('exams/' + examId);
+  const auditRef = db.collection('examAnswerReleaseAuditLogs').doc();
+  return db.runTransaction(async tx => {
+    const examSnap = await tx.get(examRef);
+    if (!examSnap.exists) throw new HttpsError('not-found', 'Examination not found.');
+    const exam = examSnap.data();
+    const policy = ['immediate','after_scheduled_end','admin_manual'].includes(exam.answerReleasePolicy)
+      ? exam.answerReleasePolicy : 'immediate';
+    if (policy === 'immediate') return { released: true, alreadyReleased: true, policy };
+    if (exam.answersReleased === true) return { released: true, alreadyReleased: true, policy };
+    if (exam.status === 'draft') throw new HttpsError('failed-precondition', 'Publish the examination before releasing answers.');
+    const now = Timestamp.now();
+    tx.update(examRef, {
+      answersReleased: true, answersReleasedAt: now, answersReleasedBy: adminUid,
+      updatedAt: FieldValue.serverTimestamp()
+    });
+    tx.create(auditRef, {
+      examId, examTitle: String(exam.title || 'Secure Examination'), policy,
+      actorUid: adminUid, actorEmail: request.auth?.token?.email || null,
+      releasedAt: now, action: 'release_answers'
+    });
+    return { released: true, alreadyReleased: false, policy, auditId: auditRef.id };
+  });
+});
+
 // Admin-only retrieval of the full audit trail for one submitted attempt.
 exports.adminGetExamAttemptAudit = onCall({ region: REGION }, async (request) => {
   requireAdmin(request);
@@ -1539,3 +1968,709 @@ exports.adminGetExamAttemptAudit = onCall({ region: REGION }, async (request) =>
   return { attemptId, events };
 });
 
+
+
+// Test Series v1: series metadata maps existing Secure CBT exam IDs.
+// Client access to these collections remains denied by the default Firestore rule;
+// all reads/writes below use trusted callable functions.
+function normalizeTestSeriesTests(input) {
+  if (!Array.isArray(input) || input.length < 1 || input.length > 200) {
+    throw new HttpsError('invalid-argument', 'Add between 1 and 200 examination mappings.');
+  }
+  const seen = new Set();
+  return input.map((item, index) => {
+    const examId = String(item?.examId || '').trim();
+    const category = String(item?.category || '').trim();
+    const order = Number(item?.order ?? index + 1);
+    if (!examId || !category || category.length > 80 || !Number.isInteger(order) || order < 1 || order > 500) {
+      throw new HttpsError('invalid-argument', 'Each mapped test needs an examination, category and valid order.');
+    }
+    if (seen.has(examId)) throw new HttpsError('invalid-argument', 'An examination can appear only once in a test series.');
+    seen.add(examId);
+    return { examId, category, order };
+  }).sort((a, b) => a.category.localeCompare(b.category) || a.order - b.order);
+}
+
+exports.adminListTestSeriesExams = onCall({ region: REGION }, async (request) => {
+  requireAdmin(request);
+  const snapshot = await db.collection('exams').get();
+  const exams = snapshot.docs.map(doc => {
+    const exam = doc.data();
+    return {
+      id: doc.id,
+      accessType: ['pmc','commercial','both'].includes(exam.accessType) ? exam.accessType : 'pmc',
+      title: String(exam.title || 'Untitled examination'),
+      targetClass: String(exam.targetClass || ''),
+      status: String(exam.status || 'draft'),
+      subjects: Array.isArray(exam.subjects) ? exam.subjects : [],
+      totalQuestions: Number(exam.totalQuestions || exam.questions?.length || 0),
+      durationMinutes: Number(exam.durationMinutes || 0),
+      scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
+      scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null,
+      manuallyClosed: exam.manuallyClosed === true
+    };
+  }).sort((a, b) => a.title.localeCompare(b.title));
+  return { exams };
+});
+
+exports.adminListTestSeries = onCall({ region: REGION }, async (request) => {
+  requireAdmin(request);
+  const snapshot = await db.collection('testSeries').get();
+  const series = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+    .sort((a, b) => String(a.title || '').localeCompare(String(b.title || '')));
+  return { series };
+});
+
+exports.adminSaveTestSeries = onCall({ region: REGION }, async (request) => {
+  const adminUid = requireAdmin(request);
+  const data = request.data || {};
+  const title = String(data.title || '').trim();
+  const description = String(data.description || '').trim();
+  const subject = String(data.subject || '').trim();
+  const pricePaise = Number(data.pricePaise ?? 0);
+  if (!Number.isSafeInteger(pricePaise) || pricePaise < 0 || pricePaise > MAX_SERIES_PRICE_PAISE
+    || (pricePaise > 0 && pricePaise < 100)) {
+    throw new HttpsError('invalid-argument', 'Set a price of ₹1 to ₹1,00,000, or leave it at zero to keep the series free/non-purchasable.');
+  }
+  if (!title || title.length > 120 || !subject || subject.length > 50 || description.length > 1000) {
+    throw new HttpsError('invalid-argument', 'Enter a title, subject and a description under 1,000 characters.');
+  }
+  const tests = normalizeTestSeriesTests(data.tests);
+  const examSnapshots = await Promise.all(tests.map(test => db.doc('exams/' + test.examId).get()));
+  examSnapshots.forEach((snapshot, index) => {
+    if (!snapshot.exists) throw new HttpsError('not-found', 'Mapped examination ' + tests[index].examId + ' was not found.');
+    const exam = snapshot.data();
+    if (exam.status !== 'published') {
+      throw new HttpsError('failed-precondition', 'Only published examinations can be mapped into a commercial Test Series. Publish the examination first.');
+    }
+    if (exam.manuallyClosed === true) {
+      throw new HttpsError('failed-precondition', 'A manually closed examination cannot be mapped into a commercial Test Series.');
+    }
+    const audience = ['pmc', 'commercial', 'both'].includes(exam.accessType) ? exam.accessType : 'pmc';
+    if (audience !== 'commercial' && audience !== 'both') {
+      throw new HttpsError('failed-precondition', 'Only Commercial or Both-audience examinations can be mapped into a commercial Test Series. Duplicate an internal PMC examination for commercial use.');
+    }
+    if (!Array.isArray(exam.subjects) || !exam.subjects.includes(subject)) {
+      throw new HttpsError('failed-precondition', 'Mapped examination "' + String(exam.title || tests[index].examId) + '" does not include the selected subject.');
+    }
+  });
+  const seriesRef = data.seriesId
+    ? db.doc('testSeries/' + String(data.seriesId))
+    : db.collection('testSeries').doc();
+  const now = FieldValue.serverTimestamp();
+  const record = {
+    title, description, subject, tests, pricePaise,
+    active: data.active === true,
+    updatedAt: now,
+    updatedBy: adminUid,
+    ...(data.seriesId ? {} : { createdAt: now, createdBy: adminUid })
+  };
+  await seriesRef.set(record, { merge: true });
+  return { seriesId: seriesRef.id, active: record.active, mappedTests: tests.length };
+});
+
+// Public catalogue returns metadata only; question papers and answer keys remain private.
+exports.getPublicTestSeries = onCall({ region: REGION }, async () => {
+  const [seriesSnapshot, examSnapshot] = await Promise.all([
+    db.collection('testSeries').where('active', '==', true).get(),
+    db.collection('exams').where('status', '==', 'published').get()
+  ]);
+  const exams = new Map(examSnapshot.docs.map(doc => [doc.id, doc.data()]));
+  const series = seriesSnapshot.docs.map(doc => {
+    const record = doc.data();
+    const tests = (Array.isArray(record.tests) ? record.tests : []).map(item => {
+      const exam = exams.get(String(item.examId));
+      if (!isCommercialExamEligible(exam)) return null;
+      return { category: String(item.category || 'Other'), order: Number(item.order || 1),
+        title: String(exam.title || 'Secure examination'), targetClass: String(exam.targetClass || ''),
+        totalQuestions: Number(exam.totalQuestions || exam.questions?.length || 0),
+        durationMinutes: Number(exam.durationMinutes || 0),
+        scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
+        scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null,
+        attemptsAllowed: exam.attemptsAllowed === 'unlimited' ? 'unlimited' : Math.max(1, Number(exam.attemptsAllowed || 1)) };
+    }).filter(Boolean).sort((x,y) => x.category.localeCompare(y.category) || x.order-y.order);
+    if (!tests.length) return null;
+    return { id: doc.id, title: String(record.title || 'Test Series'),
+      description: String(record.description || ''), subject: String(record.subject || ''), pricePaise: Number.isSafeInteger(record.pricePaise) ? record.pricePaise : 0, tests };
+  }).filter(Boolean);
+  return { series };
+});
+
+exports.getMyTestSeries = onCall({ region: REGION }, async (request) => {
+  const uid = requireAuth(request);
+  const student = await requireApprovedStudent(uid);
+  const [seriesSnapshot, examSnapshot] = await Promise.all([
+    db.collection('testSeries').where('active', '==', true).get(),
+    db.collection('exams').where('targetClass', '==', String(student.class || '')).where('status', '==', 'published').get()
+  ]);
+  const availableExams = new Map(examSnapshot.docs.map(doc => [doc.id, doc.data()]));
+  const series = seriesSnapshot.docs.map(doc => {
+    const record = doc.data();
+    const tests = (Array.isArray(record.tests) ? record.tests : [])
+      .filter(item => {
+        const exam = availableExams.get(String(item.examId));
+        const audience = ['pmc', 'commercial', 'both'].includes(exam?.accessType) ? exam.accessType : 'pmc';
+        return exam && audience === 'both'
+          && (exam.assignmentMode !== 'selected'
+            || (Array.isArray(exam.assignedStudentUids) && exam.assignedStudentUids.includes(uid)));
+      })
+      .map(item => {
+        const exam = availableExams.get(String(item.examId));
+        return {
+          examId: String(item.examId),
+          category: String(item.category || 'Other'),
+          order: Number(item.order || 1),
+          title: String(exam.title || 'Secure examination'),
+          totalQuestions: Number(exam.totalQuestions || exam.questions?.length || 0),
+          durationMinutes: Number(exam.durationMinutes || 0),
+          scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
+          scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null,
+          manuallyClosed: exam.manuallyClosed === true
+        };
+      }).sort((a, b) => a.category.localeCompare(b.category) || a.order - b.order);
+    return {
+      id: doc.id,
+      title: String(record.title || 'Test Series'),
+      description: String(record.description || ''),
+      subject: String(record.subject || ''),
+      tests
+    };
+  }).filter(item => item.tests.length > 0);
+  return { series };
+});
+
+
+// Commercial student identity is deliberately separate from PMC enrolment.
+// This profile does not grant access to exams; paid entitlements are a later phase.
+function normalizeCommercialStudentProfile(data) {
+  const fullName = String(data?.fullName || '').trim().replace(/\s+/g, ' ');
+  const studentClass = String(data?.class || '').trim();
+  if (fullName.length < 2 || fullName.length > 100) {
+    throw new HttpsError('invalid-argument', 'Enter a name between 2 and 100 characters.');
+  }
+  if (studentClass && !/^(6|7|8|9|10|11|12|Dropper|Other)$/i.test(studentClass)) {
+    throw new HttpsError('invalid-argument', 'Choose a valid academic level or leave it blank.');
+  }
+  return { fullName, class: studentClass };
+}
+
+exports.completeCommercialStudentRegistration = onCall({ region: REGION }, async (request) => {
+  const { uid, email } = requireVerifiedCommercialIdentity(request, HttpsError, requireAuth);
+  const profile = normalizeCommercialStudentProfile(request.data || {});
+  const profileRef = db.doc('commercialStudents/' + uid);
+  const now = FieldValue.serverTimestamp();
+  let result;
+  let created = false;
+  await db.runTransaction(async tx => {
+    const existingSnap = await tx.get(profileRef);
+    if (existingSnap.exists) {
+      const existing = existingSnap.data();
+      if (existing.accountStatus === 'suspended') {
+        throw new HttpsError('permission-denied', 'This commercial account is suspended. Please contact PMC.');
+      }
+      requireVerifiedCommercialIdentity(request, HttpsError, requireAuth, existing.email);
+      result = {
+        uid,
+        fullName: String(existing.fullName || profile.fullName),
+        email,
+        class: String(existing.class || profile.class),
+        accountStatus: 'active'
+      };
+      return;
+    }
+    const record = {
+      uid,
+      fullName: profile.fullName,
+      email,
+      class: profile.class,
+      accountStatus: 'active',
+      emailVerified: true,
+      profileVersion: 1,
+      createdAt: now,
+      updatedAt: now
+    };
+    tx.create(profileRef, record);
+    created = true;
+    result = { uid, fullName: profile.fullName, email, class: profile.class, accountStatus: 'active' };
+  });
+  return { profile: result, created };
+});
+
+exports.getCommercialStudentProfile = onCall({ region: REGION }, async (request) => {
+  const { uid, email } = requireVerifiedCommercialIdentity(request, HttpsError, requireAuth);
+  const snapshot = await db.doc('commercialStudents/' + uid).get();
+  if (!snapshot.exists) throw new HttpsError('not-found', 'Commercial profile not found. Complete commercial registration first.');
+  const profile = snapshot.data();
+  if (profile.accountStatus !== 'active') {
+    throw new HttpsError('permission-denied', 'This commercial account is not active. Please contact PMC.');
+  }
+  requireVerifiedCommercialIdentity(request, HttpsError, requireAuth, profile.email);
+  return {
+    profile: {
+      uid,
+      fullName: String(profile.fullName || ''),
+      email: String(profile.email || ''),
+      class: String(profile.class || ''),
+      accountStatus: 'active'
+    }
+  };
+});
+
+
+// Razorpay V1: payment verification records payment only; purchase entitlements are a later phase.
+
+function normalizeEntitlementReason(value, action) {
+  const reason = String(value || '').trim();
+  if (reason.length < 5 || reason.length > 500) {
+    throw new HttpsError('invalid-argument', 'Enter a reason (5 to 500 characters) for this ' + action + ' action.');
+  }
+  return reason;
+}
+
+exports.getMyCommercialTestSeries = onCall({ region: REGION }, async (request) => {
+  const { uid, email } = requireVerifiedCommercialIdentity(request, HttpsError, requireAuth);
+  const profileSnap = await db.doc('commercialStudents/' + uid).get();
+  if (!profileSnap.exists || profileSnap.data().accountStatus !== 'active') {
+    throw new HttpsError('permission-denied', 'Your active commercial student profile is required.');
+  }
+  requireVerifiedCommercialIdentity(request, HttpsError, requireAuth, profileSnap.data().email || email);
+  const [entitlementSnap, attemptsSnap, participationSnap] = await Promise.all([
+    db.collection('commercialEntitlements').where('uid', '==', uid).where('status', '==', 'active').get(),
+    db.collection('examAttempts').where('studentUid', '==', uid).get(),
+    db.collection('examParticipation').where('studentUid', '==', uid).get()
+  ]);
+  const legacySessionIds = [...new Set(attemptsSnap.docs
+    .filter(doc => !doc.data().candidateType && doc.data().sessionId)
+    .map(doc => String(doc.data().sessionId)))];
+  const legacySessionSnaps = await Promise.all(legacySessionIds.map(id => db.doc('examSessions/' + id).get()));
+  const sessionsById = new Map(legacySessionSnaps.filter(snap => snap.exists).map(snap => [snap.id, snap.data()]));
+  const submittedByExam = countSubmittedAttemptsByExam(attemptsSnap.docs, 'commercial', sessionsById);
+  const startedByExam = new Map();
+  participationSnap.docs.forEach(partDoc => {
+    const participation = partDoc.data();
+    if (resolveParticipationCandidateType(participation, partDoc.id) !== 'commercial') return;
+    const examId = String(participation.examId || '');
+    if (examId) startedByExam.set(examId, Number(participation.attemptCount) || 0);
+  });
+  const entries = await Promise.all(entitlementSnap.docs.map(async doc => {
+    const entitlement = doc.data();
+    const seriesSnap = await db.doc('testSeries/' + String(entitlement.seriesId)).get();
+    const series = seriesSnap.exists ? seriesSnap.data() : {};
+    const mappings = Array.isArray(entitlement.testsSnapshot)
+      ? entitlement.testsSnapshot
+      : (Array.isArray(series.tests) ? series.tests : []);
+    if (!seriesSnap.exists && !Array.isArray(entitlement.testsSnapshot)) return null;
+    const exams = await Promise.all(mappings.map(async item => {
+      const examSnap = await db.doc('exams/' + String(item.examId || '')).get();
+      if (!examSnap.exists) return null;
+      const exam = examSnap.data();
+      // This list is derived from the buyer's entitlement snapshot. The current
+      // exam audience is descriptive for new access, not a retroactive revocation.
+      if (exam.status !== 'published') return null;
+      return {
+        examId: examSnap.id, category: String(item.category || 'Other'), order: Number(item.order || 1),
+        title: String(exam.title || 'Secure examination'), targetClass: String(exam.targetClass || ''),
+        totalQuestions: Number(exam.totalQuestions || exam.questions?.length || 0),
+        durationMinutes: Number(exam.durationMinutes || 0),
+        instructions: String(exam.instructions || ''),
+        markingScheme: exam.markingScheme || { correct: 4, incorrect: -1, unattempted: 0 },
+        scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
+        scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null,
+        manuallyClosed: exam.manuallyClosed === true,
+        attemptsUsed: effectiveAttemptUsage(startedByExam.get(examSnap.id), submittedByExam.get(examSnap.id)),
+        attemptsAllowed: exam.attemptsAllowed === 'unlimited'
+          ? 'unlimited' : Math.max(1, Number(exam.attemptsAllowed) || 1)
+      };
+    }));
+    return {
+      id: String(entitlement.seriesId), entitlementId: doc.id,
+      title: String(entitlement.seriesTitle || series.title || 'Test Series'),
+      description: String(entitlement.seriesDescription || series.description || ''),
+      subject: String(entitlement.seriesSubject || series.subject || ''),
+      purchasedAt: entitlement.purchasedAt?.toDate?.()?.toISOString?.() || null,
+      tests: exams.filter(Boolean).sort((a,b) => a.category.localeCompare(b.category) || a.order-b.order)
+    };
+  }));
+  return { series: entries.filter(Boolean) };
+});
+
+exports.adminListCommercialEntitlements = onCall({ region: REGION }, async (request) => {
+  requireAdmin(request);
+  const uidFilter = String(request.data?.uid || '').trim();
+  let query = db.collection('commercialEntitlements');
+  if (uidFilter) query = query.where('uid', '==', uidFilter);
+  const snapshot = await query.limit(200).get();
+  const rows = await Promise.all(snapshot.docs.map(async doc => {
+    const item = doc.data();
+    const [profileSnap, seriesSnap] = await Promise.all([
+      db.doc('commercialStudents/' + String(item.uid || '')).get(),
+      db.doc('testSeries/' + String(item.seriesId || '')).get()
+    ]);
+    return {
+      id: doc.id, uid: String(item.uid || ''), studentName: String(profileSnap.data()?.fullName || 'Unknown student'),
+      email: String(profileSnap.data()?.email || ''), studentClass: String(profileSnap.data()?.class || ''),
+      seriesId: String(item.seriesId || ''), seriesTitle: String(seriesSnap.data()?.title || item.seriesTitle || 'Test Series'),
+      status: String(item.status || 'active'), grantSource: String(item.grantSource || ''),
+      paymentId: String(item.paymentId || ''), amountPaise: Number(item.amountPaise || 0),
+      updatedAt: item.updatedAt?.toDate?.()?.toISOString?.() || null
+    };
+  }));
+  rows.sort((a,b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  return { entitlements: rows };
+});
+
+exports.adminGrantCommercialEntitlement = onCall({ region: REGION }, async (request) => {
+  const adminUid = requireAdmin(request);
+  const uid = String(request.data?.uid || '').trim();
+  const seriesId = String(request.data?.seriesId || '').trim();
+  const reason = normalizeEntitlementReason(request.data?.reason, 'grant');
+  if (!/^[A-Za-z0-9_-]{1,150}$/.test(uid) || !/^[A-Za-z0-9_-]{1,150}$/.test(seriesId)) {
+    throw new HttpsError('invalid-argument', 'Choose a valid commercial student and test series.');
+  }
+  const profileRef = db.doc('commercialStudents/' + uid);
+  const seriesRef = db.doc('testSeries/' + seriesId);
+  const entitlementRef = db.doc('commercialEntitlements/' + commercialEntitlementId(uid, seriesId));
+  const auditRef = db.collection('commercialEntitlementAuditLogs').doc();
+  await db.runTransaction(async tx => {
+    const [profileSnap, seriesSnap, entitlementSnap] = await Promise.all([
+      tx.get(profileRef), tx.get(seriesRef), tx.get(entitlementRef)
+    ]);
+    if (!profileSnap.exists || profileSnap.data().accountStatus !== 'active') throw new HttpsError('failed-precondition', 'The target commercial student profile is not active.');
+    if (!seriesSnap.exists) throw new HttpsError('not-found', 'Test series not found.');
+    const previous = entitlementSnap.exists ? entitlementSnap.data() : null;
+    if (previous?.status === 'active') throw new HttpsError('already-exists', 'This student already has active access to this series.');
+    const now = FieldValue.serverTimestamp();
+    const series = seriesSnap.data();
+    const testsSnapshot = Array.isArray(previous?.testsSnapshot)
+      ? previous.testsSnapshot
+      : (Array.isArray(series.tests) ? series.tests.map(item => ({
+        examId: String(item.examId || ''), category: String(item.category || 'Other'), order: Number(item.order || 1)
+      })) : []);
+    tx.set(entitlementRef, {
+      uid, seriesId, seriesTitle: String(previous?.seriesTitle || series.title || 'Test Series'),
+      seriesDescription: String(previous?.seriesDescription || series.description || ''),
+      seriesSubject: String(previous?.seriesSubject || series.subject || ''),
+      testsSnapshot,
+      status: 'active', grantSource: 'admin', grantedBy: adminUid, grantReason: reason,
+      createdAt: previous?.createdAt || now, updatedAt: now, restoredAt: previous ? now : null
+    }, { merge: true });
+    tx.create(auditRef, { entitlementId: entitlementRef.id, uid, seriesId, action: previous ? 'admin_restore_grant' : 'admin_grant',
+      actorUid: adminUid, reason, previousStatus: previous?.status || null, newStatus: 'active', createdAt: now });
+  });
+  return { granted: true, entitlementId: entitlementRef.id };
+});
+
+exports.adminRevokeCommercialEntitlement = onCall({ region: REGION }, async (request) => {
+  const adminUid = requireAdmin(request);
+  const entitlementId = String(request.data?.entitlementId || '').trim();
+  const reason = normalizeEntitlementReason(request.data?.reason, 'revoke');
+  if (!/^[a-f0-9]{64}$/.test(entitlementId)) throw new HttpsError('invalid-argument', 'Choose a valid entitlement.');
+  const entitlementRef = db.doc('commercialEntitlements/' + entitlementId);
+  const auditRef = db.collection('commercialEntitlementAuditLogs').doc();
+  await db.runTransaction(async tx => {
+    const snap = await tx.get(entitlementRef);
+    if (!snap.exists) throw new HttpsError('not-found', 'Entitlement not found.');
+    const item = snap.data();
+    if (item.status !== 'active') throw new HttpsError('failed-precondition', 'Only active entitlements can be revoked.');
+    const now = FieldValue.serverTimestamp();
+    tx.update(entitlementRef, { status: 'revoked', revokedAt: now, revokedBy: adminUid,
+      revocationReason: reason, updatedAt: now });
+    tx.create(auditRef, { entitlementId, uid: item.uid, seriesId: item.seriesId,
+      action: 'admin_revoke', actorUid: adminUid, reason, previousStatus: 'active',
+      newStatus: 'revoked', paymentId: item.paymentId || null, createdAt: now });
+  });
+  return { revoked: true, entitlementId };
+});
+
+exports.adminRestoreCommercialEntitlement = onCall({ region: REGION }, async (request) => {
+  const adminUid = requireAdmin(request);
+  const entitlementId = String(request.data?.entitlementId || '').trim();
+  const reason = normalizeEntitlementReason(request.data?.reason, 'restore');
+  if (!/^[a-f0-9]{64}$/.test(entitlementId)) throw new HttpsError('invalid-argument', 'Choose a valid entitlement.');
+  const entitlementRef = db.doc('commercialEntitlements/' + entitlementId);
+  const auditRef = db.collection('commercialEntitlementAuditLogs').doc();
+  await db.runTransaction(async tx => {
+    const snap = await tx.get(entitlementRef);
+    if (!snap.exists) throw new HttpsError('not-found', 'Entitlement not found.');
+    const item = snap.data();
+    if (item.status !== 'revoked') throw new HttpsError('failed-precondition', 'Only revoked entitlements can be restored.');
+    const now = FieldValue.serverTimestamp();
+    tx.update(entitlementRef, { status: 'active', restoredAt: now, restoredBy: adminUid,
+      restorationReason: reason, updatedAt: now });
+    tx.create(auditRef, { entitlementId, uid: item.uid, seriesId: item.seriesId,
+      action: 'admin_restore', actorUid: adminUid, reason, previousStatus: 'revoked',
+      newStatus: 'active', paymentId: item.paymentId || null, createdAt: now });
+  });
+  return { restored: true, entitlementId };
+});
+
+function razorpayCredentials() {
+  const keyId = RAZORPAY_KEY_ID.value();
+  const keySecret = RAZORPAY_KEY_SECRET.value();
+  if (!keyId || !keySecret || !keyId.startsWith('rzp_test_')) throw new HttpsError('failed-precondition', 'Razorpay Test Mode credentials are not configured for this environment. Live keys are rejected.');
+  return { keyId, keySecret };
+}
+function razorpayAuthHeader(keyId, keySecret) {
+  return 'Basic ' + Buffer.from(keyId + ':' + keySecret).toString('base64');
+}
+function paymentAmountMatches(payment, record) {
+  return Number(payment.amount) === Number(record.amountPaise)
+    && String(payment.currency) === 'INR'
+    && String(payment.order_id) === String(record.razorpayOrderId);
+}
+
+function commercialEntitlementId(uid, seriesId) {
+  return crypto.createHash('sha256').update(String(uid) + ':' + String(seriesId)).digest('hex');
+}
+
+// Called only inside a Firestore transaction after trusted payment validation.
+// Reads are completed before the caller performs any transaction writes.
+async function preparePaymentEntitlement(tx, paymentRef, paymentRecord, paymentId, source) {
+  const uid = String(paymentRecord.uid || '');
+  const seriesId = String(paymentRecord.seriesId || '');
+  if (!uid || !seriesId) throw new HttpsError('failed-precondition', 'Payment record is missing its student or series reference.');
+  const entitlementRef = db.doc('commercialEntitlements/' + commercialEntitlementId(uid, seriesId));
+  const seriesRef = db.doc('testSeries/' + seriesId);
+  const [seriesSnap, entitlementSnap] = await Promise.all([tx.get(seriesRef), tx.get(entitlementRef)]);
+  if (!seriesSnap.exists && !Array.isArray(paymentRecord.testsSnapshot)) {
+    throw new HttpsError('failed-precondition', 'The purchased test series and its checkout snapshot are unavailable.');
+  }
+  const series = seriesSnap.exists ? seriesSnap.data() : {};
+  const existing = entitlementSnap.exists ? entitlementSnap.data() : null;
+  const samePayment = existing && existing.paymentId === paymentId;
+  const now = FieldValue.serverTimestamp();
+  const currentTestsSnapshot = Array.isArray(paymentRecord.testsSnapshot)
+    ? paymentRecord.testsSnapshot.map(item => ({
+      examId: String(item.examId || ''), category: String(item.category || 'Other'), order: Number(item.order || 1)
+    }))
+    : (Array.isArray(series.tests) ? series.tests.map(item => ({
+      examId: String(item.examId || ''), category: String(item.category || 'Other'), order: Number(item.order || 1)
+    })) : []);
+  const testsSnapshot = samePayment && Array.isArray(existing.testsSnapshot)
+    ? existing.testsSnapshot : currentTestsSnapshot;
+  const entitlement = {
+    uid, seriesId, seriesTitle: String(samePayment && existing.seriesTitle
+      ? existing.seriesTitle : (paymentRecord.seriesTitle || series.title || 'Test Series')),
+    seriesDescription: String(samePayment && existing.seriesDescription
+      ? existing.seriesDescription : (paymentRecord.seriesDescription || series.description || '')),
+    seriesSubject: String(samePayment && existing.seriesSubject
+      ? existing.seriesSubject : (paymentRecord.seriesSubject || series.subject || '')),
+    testsSnapshot,
+    status: samePayment ? String(existing.status || 'active') : 'active',
+    grantSource: 'payment', paymentId,
+    amountPaise: Number(paymentRecord.amountPaise), currency: 'INR',
+    ...(samePayment && existing.purchasedAt ? { purchasedAt: existing.purchasedAt } : { purchasedAt: now }),
+    createdAt: existing?.createdAt || now, updatedAt: now,
+    ...(samePayment && existing.revokedAt ? { revokedAt: existing.revokedAt, revokedBy: existing.revokedBy,
+      revocationReason: existing.revocationReason } : {})
+  };
+  return { entitlementRef, entitlement, existing, samePayment, now, uid, seriesId };
+}
+exports.createRazorpayOrder = onCall({ region: REGION, secrets: [RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET] }, async (request) => {
+  const { uid, email } = requireVerifiedCommercialIdentity(request, HttpsError, requireAuth);
+  const profileSnap = await db.doc('commercialStudents/' + uid).get();
+  if (!profileSnap.exists || profileSnap.data().accountStatus !== 'active') {
+    throw new HttpsError('permission-denied', 'Your active commercial student profile is required.');
+  }
+  requireVerifiedCommercialIdentity(request, HttpsError, requireAuth, profileSnap.data().email);
+  const seriesId = String(request.data?.seriesId || '').trim();
+  if (!/^[A-Za-z0-9_-]{1,150}$/.test(seriesId)) throw new HttpsError('invalid-argument', 'Choose a valid test series.');
+  const existingEntitlement = await db.doc('commercialEntitlements/' + commercialEntitlementId(uid, seriesId)).get();
+  if (existingEntitlement.exists && existingEntitlement.data().status === 'active') {
+    throw new HttpsError('already-exists', 'You already have lifetime access to this test series. Open My Test Series from your dashboard.');
+  }
+  const seriesSnap = await db.doc('testSeries/' + seriesId).get();
+  if (!seriesSnap.exists) throw new HttpsError('not-found', 'Test series not found.');
+  const series = seriesSnap.data();
+  const amountPaise = Number(series.pricePaise);
+  if (series.active !== true || !Number.isSafeInteger(amountPaise) || amountPaise < 100 || amountPaise > MAX_SERIES_PRICE_PAISE) {
+    throw new HttpsError('failed-precondition', 'This test series is not currently available for online purchase.');
+  }
+  const mappedTests = Array.isArray(series.tests) ? series.tests : [];
+  if (!mappedTests.length) throw new HttpsError('failed-precondition', 'This test series has no available examinations.');
+  const mappedSnapshots = await Promise.all(mappedTests.map(item => db.doc('exams/' + String(item.examId || '')).get()));
+  const nowMillis = Date.now();
+  const hasAvailableExam = mappedSnapshots.some(snapshot =>
+    snapshot.exists && isCommercialExamEligible(snapshot.data(), nowMillis)
+  );
+  if (!hasAvailableExam) throw new HttpsError('failed-precondition', 'This test series has no currently available examinations.');
+  const { keyId, keySecret } = razorpayCredentials();
+  const paymentRef = db.collection('commercialPayments').doc();
+  const receipt = 'pmc_' + paymentRef.id.slice(0, 32);
+  const order = await razorpayRequest('https://api.razorpay.com/v1/orders', {
+    method: 'POST',
+    headers: { Authorization: razorpayAuthHeader(keyId, keySecret), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ amount: amountPaise, currency: 'INR', receipt,
+      notes: { pmcPaymentId: paymentRef.id, seriesId, studentUid: uid } })
+  });
+  if (!order?.id || Number(order.amount) !== amountPaise || order.currency !== 'INR') {
+    throw new HttpsError('internal', 'Payment provider returned an invalid order response.');
+  }
+  await paymentRef.create({
+    uid, email, seriesId, seriesTitle: String(series.title || 'Test Series'),
+    seriesDescription: String(series.description || ''), seriesSubject: String(series.subject || ''),
+    testsSnapshot: mappedTests.map(item => ({
+      examId: String(item.examId || ''), category: String(item.category || 'Other'), order: Number(item.order || 1)
+    })),
+    amountPaise, currency: 'INR', razorpayOrderId: String(order.id),
+    status: 'created', mode: 'test', createdAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp()
+  });
+  return { paymentId: paymentRef.id, orderId: String(order.id), amount: amountPaise,
+    currency: 'INR', keyId };
+});
+
+exports.verifyRazorpayPayment = onCall({ region: REGION, secrets: [RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET] }, async (request) => {
+  const { uid } = requireVerifiedCommercialIdentity(request, HttpsError, requireAuth);
+  const paymentId = String(request.data?.paymentId || '').trim();
+  const orderId = String(request.data?.razorpayOrderId || '').trim();
+  const paymentGatewayId = String(request.data?.razorpayPaymentId || '').trim();
+  const signature = String(request.data?.razorpaySignature || '').trim();
+  if (!paymentId || !orderId || !paymentGatewayId || !/^[a-f0-9]{64}$/i.test(signature)) {
+    throw new HttpsError('invalid-argument', 'Payment verification details are incomplete.');
+  }
+  const ref = db.doc('commercialPayments/' + paymentId);
+  const snap = await ref.get();
+  if (!snap.exists || snap.data().uid !== uid || snap.data().razorpayOrderId !== orderId) {
+    throw new HttpsError('permission-denied', 'This payment order does not belong to your account.');
+  }
+  const record = snap.data();
+  if (record.status === 'paid') {
+    // Backfill an entitlement for payments already marked paid before PR12,
+    // while keeping a same-payment revocation intact.
+    await db.runTransaction(async tx => {
+      const latest = await tx.get(ref);
+      if (!latest.exists || latest.data().status !== 'paid') {
+        throw new HttpsError('failed-precondition', 'Payment is no longer marked as paid.');
+      }
+      const paidPaymentId = String(latest.data().razorpayPaymentId || paymentGatewayId);
+      if (!paidPaymentId) throw new HttpsError('failed-precondition', 'The verified payment reference is missing.');
+      const prepared = await preparePaymentEntitlement(tx, ref, latest.data(), paidPaymentId, 'checkout');
+      if (!prepared.samePayment) {
+        tx.set(prepared.entitlementRef, prepared.entitlement, { merge: true });
+        tx.create(db.collection('commercialEntitlementAuditLogs').doc(), {
+          entitlementId: prepared.entitlementRef.id, uid: prepared.uid, seriesId: prepared.seriesId,
+          action: 'payment_grant', actorUid: uid, source: 'checkout',
+          paymentId: paidPaymentId, previousStatus: prepared.existing?.status || null,
+          newStatus: prepared.entitlement.status, createdAt: prepared.now
+        });
+      }
+    });
+    return { verified: true, status: 'paid', paymentId };
+  }
+  if (record.status !== 'created') throw new HttpsError('failed-precondition', 'This payment order is no longer pending.');
+  const { keyId, keySecret } = razorpayCredentials();
+  if (!verifyCheckoutSignature(orderId, paymentGatewayId, signature, keySecret)) {
+    throw new HttpsError('permission-denied', 'Payment signature verification failed.');
+  }
+  const gatewayPayment = await razorpayRequest('https://api.razorpay.com/v1/payments/' + encodeURIComponent(paymentGatewayId), {
+    method: 'GET', headers: { Authorization: razorpayAuthHeader(keyId, keySecret) }
+  });
+  if (String(gatewayPayment.id) !== paymentGatewayId || !paymentAmountMatches(gatewayPayment, record) || gatewayPayment.status !== 'captured') {
+    throw new HttpsError('failed-precondition', 'The payment has not been captured for the expected amount.');
+  }
+  await db.runTransaction(async tx => {
+    const latest = await tx.get(ref);
+    if (!latest.exists || latest.data().uid !== uid || latest.data().razorpayOrderId !== orderId) {
+      throw new HttpsError('permission-denied', 'Payment order ownership could not be confirmed.');
+    }
+    if (latest.data().status === 'paid') {
+      const prepared = await preparePaymentEntitlement(tx, ref, latest.data(), paymentGatewayId, 'checkout');
+      if (!prepared.samePayment) {
+        tx.set(prepared.entitlementRef, prepared.entitlement, { merge: true });
+        tx.create(db.collection('commercialEntitlementAuditLogs').doc(), {
+          entitlementId: prepared.entitlementRef.id, uid: prepared.uid, seriesId: prepared.seriesId,
+          action: 'payment_grant', actorUid: uid, source: 'checkout',
+          paymentId: paymentGatewayId, previousStatus: prepared.existing?.status || null,
+          newStatus: prepared.entitlement.status, createdAt: prepared.now
+        });
+      }
+      return;
+    }
+    if (latest.data().status !== 'created') throw new HttpsError('failed-precondition', 'Payment order is not pending.');
+    const paidRecord = { ...latest.data(), status: 'paid', razorpayPaymentId: paymentGatewayId };
+    const prepared = await preparePaymentEntitlement(tx, ref, paidRecord, paymentGatewayId, 'checkout');
+    tx.update(ref, { status: 'paid', razorpayPaymentId: paymentGatewayId,
+      verifiedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+      verificationSource: 'checkout' });
+    tx.set(prepared.entitlementRef, prepared.entitlement, { merge: true });
+    if (!prepared.samePayment) {
+      tx.create(db.collection('commercialEntitlementAuditLogs').doc(), {
+        entitlementId: prepared.entitlementRef.id, uid: prepared.uid, seriesId: prepared.seriesId,
+        action: 'payment_grant', actorUid: uid, source: 'checkout',
+        paymentId: paymentGatewayId, previousStatus: prepared.existing?.status || null,
+        newStatus: prepared.entitlement.status, createdAt: prepared.now
+      });
+    }
+  });
+  return { verified: true, status: 'paid', paymentId };
+});
+
+exports.razorpayWebhook = onRequest({ region: REGION, secrets: [RAZORPAY_KEY_ID, RAZORPAY_WEBHOOK_SECRET] }, async (req, res) => {
+  if (req.method !== 'POST') return res.status(405).send('Method not allowed');
+  const signature = String(req.get('X-Razorpay-Signature') || '');
+  const eventId = String(req.get('x-razorpay-event-id') || '');
+  const secret = RAZORPAY_WEBHOOK_SECRET.value();
+  const keyId = RAZORPAY_KEY_ID.value();
+  if (!keyId || !keyId.startsWith('rzp_test_') || !secret || !signature || !eventId || eventId.length > 200 || !Buffer.isBuffer(req.rawBody)
+    || !verifyWebhookSignature(req.rawBody, signature, secret)) {
+    return res.status(400).send('Invalid webhook signature or headers');
+  }
+  const eventRef = db.doc('razorpayWebhookEvents/' + crypto.createHash('sha256').update(eventId).digest('hex'));
+  const body = req.body || {};
+  const eventType = String(body.event || '');
+  try {
+    await db.runTransaction(async tx => {
+      const seen = await tx.get(eventRef);
+      if (seen.exists) return;
+      const paymentEntity = body.payload?.payment?.entity;
+      const orderEntity = body.payload?.order?.entity;
+      const gatewayOrderId = String(paymentEntity?.order_id || orderEntity?.id || '');
+      const paymentQuery = gatewayOrderId
+        ? await tx.get(db.collection('commercialPayments').where('razorpayOrderId', '==', gatewayOrderId).limit(1))
+        : null;
+      let paymentRef = null;
+      let paymentRecord = null;
+      if (paymentQuery && !paymentQuery.empty) {
+        paymentRef = paymentQuery.docs[0].ref;
+        paymentRecord = paymentQuery.docs[0].data();
+      }
+      let preparedEntitlement = null;
+      const validCapture = eventType === 'payment.captured' && paymentEntity
+        && Number(paymentEntity.amount) === Number(paymentRecord?.amountPaise)
+        && paymentEntity.currency === 'INR'
+        && paymentEntity.status === 'captured'
+        && String(paymentEntity.order_id || '') === String(paymentRecord?.razorpayOrderId || '')
+        && String(paymentEntity.id || '').length > 0;
+      if (paymentRef && paymentRecord && validCapture) {
+        const paidRecord = { ...paymentRecord, status: 'paid', razorpayPaymentId: String(paymentEntity.id) };
+        preparedEntitlement = await preparePaymentEntitlement(tx, paymentRef, paidRecord, String(paymentEntity.id), 'webhook');
+      }
+      tx.create(eventRef, { eventId, eventType, receivedAt: FieldValue.serverTimestamp(),
+        processed: Boolean(paymentRef), paymentId: paymentRef?.id || null });
+      if (!paymentRef || !paymentRecord) return;
+      if (validCapture) {
+        tx.update(paymentRef, { status: 'paid', razorpayPaymentId: String(paymentEntity.id),
+          verifiedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+          verificationSource: 'webhook' });
+        tx.set(preparedEntitlement.entitlementRef, preparedEntitlement.entitlement, { merge: true });
+        if (!preparedEntitlement.samePayment) {
+          tx.create(db.collection('commercialEntitlementAuditLogs').doc(), {
+            entitlementId: preparedEntitlement.entitlementRef.id, uid: preparedEntitlement.uid,
+            seriesId: preparedEntitlement.seriesId, action: 'payment_grant',
+            actorUid: 'razorpay-webhook', source: 'webhook', paymentId: String(paymentEntity.id),
+            previousStatus: preparedEntitlement.existing?.status || null,
+            newStatus: preparedEntitlement.entitlement.status, createdAt: preparedEntitlement.now
+          });
+        }
+      } else if (eventType === 'payment.failed' && paymentRecord.status === 'created') {
+        tx.update(paymentRef, { status: 'failed', updatedAt: FieldValue.serverTimestamp(),
+          failureCode: String(paymentEntity?.error_code || '').slice(0, 80) });
+      }
+    });
+    return res.status(200).send('ok');
+  } catch (error) {
+    console.error('Razorpay webhook processing failed:', error.message);
+    return res.status(500).send('Webhook processing failed');
+  }
+});

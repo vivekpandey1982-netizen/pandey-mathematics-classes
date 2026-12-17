@@ -1,0 +1,84 @@
+name: PMC Deploy Latest Cumulative Backend to Staging
+
+on:
+  push:
+    branches:
+      - feature/test-series-legal-policies-v1
+    paths:
+      - "tools/deploy-staging-cumulative.trigger"
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-staging:
+    name: Test and deploy latest backend to PMC staging only
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the exact PR26 source
+        uses: actions/checkout@v4
+        with:
+          ref: feature/test-series-legal-policies-v1
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+
+      - name: Set up Java for Firestore Rules Emulator
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install locked dependencies
+        working-directory: functions
+        run: npm ci
+
+      - name: Run Cloud Functions tests
+        working-directory: functions
+        run: npm test
+
+      - name: Install pinned Firestore Rules test dependencies
+        working-directory: functions
+        run: npm install --no-save --package-lock=false @firebase/rules-unit-testing@4.0.1 firebase@11.10.0 firebase-tools@15.35.0
+
+      - name: Run Firestore Rules Emulator tests
+        env:
+          RUN_FIRESTORE_RULES_TESTS: "1"
+        run: ./functions/node_modules/.bin/firebase emulators:exec --only firestore --project demo-pmc-commercial-rules --config firebase.staging.deploy.json "node functions/test/commercial-student-firestore-rules.test.js"
+
+      - name: Verify staging deployment configuration
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          config = json.loads(Path("firebase.staging.deploy.json").read_text())
+          indexes = json.loads(Path("firestore.indexes.json").read_text())
+          assert config["functions"]["source"] == "functions"
+          assert config["functions"]["runtime"] == "nodejs22"
+          assert config["firestore"]["rules"] == "firestore.rules"
+          assert config["firestore"]["indexes"] == "firestore.indexes.json"
+          assert isinstance(indexes.get("indexes"), list)
+          print("Verified complete staging config: Functions, Firestore Rules and Indexes.")
+          PY
+
+      - name: Authenticate to PMC staging only
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PMC_STAGING }}
+
+      - name: Install pinned Firebase CLI
+        run: npm install --global firebase-tools@15.35.0
+
+      - name: Verify deployment target is staging
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REF}" = "refs/heads/feature/test-series-legal-policies-v1"
+          echo "Deployment target locked to pmc-staging-2014."
+
+      - name: Deploy all current Functions, Firestore Rules and Indexes to staging
+        run: firebase deploy --only functions,firestore:rules,firestore:indexes --project pmc-staging-2014 --config firebase.staging.deploy.json --non-interactive

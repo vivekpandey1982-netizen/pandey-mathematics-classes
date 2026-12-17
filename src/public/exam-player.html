@@ -95,6 +95,39 @@
 .tab-switch-dialog-actions button{min-height:42px;padding:9px 16px;border:1px solid var(--blue);border-radius:7px;background:var(--blue);color:#fff;font-weight:700}
 @media(max-width:600px){.tab-switch-dialog{padding:17px}.tab-switch-dialog h2{font-size:18px}.tab-switch-dialog p{font-size:13px}}
 
+
+/* Historical result review is a reading view, not an active CBT session. */
+.historical-review .timer,
+.historical-review #viewInstructions,
+.historical-review #saveStatus { display:none !important; }
+.historical-review .exam-app { grid-template-rows:auto minmax(0,1fr); }
+.historical-review .exam-titlebar { padding:10px 16px; }
+.historical-review .screen-message { align-items:start; padding:18px 12px 28px; }
+.historical-review .result-panel { width:min(920px,100%); max-height:100%; padding:clamp(16px,3vw,28px); }
+.historical-review .result-panel h1 { margin:0 0 8px; font-size:22px; }
+.historical-review .result-panel h2 { margin:4px 0 12px; color:var(--navy); font-size:17px; }
+.historical-review .result-score { margin:12px 0 4px; }
+.review-section { margin:16px 0; border:1px solid var(--line); border-radius:9px; background:#fff; }
+.review-section > summary { cursor:pointer; padding:13px 15px; color:var(--navy); font-weight:800; }
+.review-section > summary::marker { color:var(--blue); }
+.review-section > p { margin:8px 15px; color:var(--muted); font-size:13px; }
+.review-section > h3 { margin:14px 15px 6px; color:var(--navy); font-size:14px; }
+.performance-table { width:calc(100% - 30px); margin:8px 15px 16px; border-collapse:collapse; font-size:12px; }
+.performance-table th,.performance-table td { padding:8px 6px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+.performance-table th { color:var(--navy); background:#f8fafc; }
+.historical-review .review-item { padding:13px 15px; }
+.historical-review .review-question { color:var(--navy); font-weight:700; white-space:pre-wrap; }
+.historical-review .review-meta { color:var(--muted); font-size:12px; }
+.historical-review .review-status { font-weight:700; }
+.historical-review .review-explanation { padding:9px 11px; border-left:3px solid var(--blue); background:#f8fafc; white-space:pre-wrap; }
+.historical-review mjx-container[display="true"] { max-width:100%; overflow-x:auto; overflow-y:hidden; padding:3px 0; }
+.historical-review .result-panel > .btn { margin-top:14px; }
+@media(max-width:600px) {
+ .historical-review .screen-message { padding:10px 8px 20px; }
+ .historical-review .result-panel { padding:14px; }
+ .performance-table { font-size:10px; }
+ .performance-table th,.performance-table td { padding:6px 3px; }
+}
 </style>
 </head><body>
 <div class="exam-app" id="examApp">

@@ -1,17 +1,33 @@
-name: PMC Cloud Functions Tests
+name: PMC Cloud Functions Tests and Staging Build
 
 on:
   pull_request:
     branches:
       - develop
+      - cloudflare-preview
+      - feature/pmc-website-mvp-v1
+      - feature/mathematical-performance-profile-v1
+      - feature/performance-report-history-admin-v1
+      - feature/razorpay-payment-integration-v1
     paths:
       - "functions/**"
+      - "tools/**"
+      - "config/**"
+      - "src/**"
+      - "firestore.rules"
+      - "firestore.indexes.json"
+      - "firebase.staging.deploy.json"
       - ".github/workflows/cloud-functions-tests.yml"
   push:
     branches-ignore:
       - main
     paths:
       - "functions/**"
+      - "tools/**"
+      - "config/**"
+      - "src/**"
+      - "firestore.rules"
+      - "firebase.staging.deploy.json"
       - ".github/workflows/cloud-functions-tests.yml"
 
 permissions:
@@ -19,7 +35,7 @@ permissions:
 
 jobs:
   functions-tests:
-    name: Node.js 22 test suite
+    name: Node.js 22 tests and PMC staging build
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -35,8 +51,52 @@ jobs:
           cache: npm
           cache-dependency-path: functions/package-lock.json
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Set up Java for the Firestore Emulator
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
       - name: Install locked dependencies
         run: npm ci
 
       - name: Run Cloud Functions tests
         run: npm test
+
+      - name: Install pinned Firestore rules test dependencies
+        run: npm install --no-save --package-lock=false @firebase/rules-unit-testing@4.0.1 firebase@11.10.0 firebase-tools@15.35.0
+
+      - name: Run Firestore Rules Unit Tests in the Emulator
+        working-directory: .
+        env:
+          RUN_FIRESTORE_RULES_TESTS: "1"
+        run: ./functions/node_modules/.bin/firebase emulators:exec --only firestore --project demo-pmc-commercial-rules --config firebase.staging.deploy.json "node functions/test/commercial-student-firestore-rules.test.js"
+
+      - name: Build PMC for Firebase Staging
+        working-directory: .
+        run: python3 tools/build.py --target staging
+
+      - name: Validate Cloudflare Pages staging and production build targets (no deployment)
+        working-directory: .
+        env:
+          CF_PAGES_BRANCH: feature/test-series-legal-policies-v1
+        run: |
+          bash tools/cloudflare-pages-build.sh
+          test "$(python3 -c "import json; print(json.load(open('dist/staging/build-manifest.json'))['firebaseProjectId'])")" = "pmc-staging-2014"
+          CF_PAGES_BRANCH=cloudflare-preview bash tools/cloudflare-pages-build.sh
+          test "$(python3 -c "import json; print(json.load(open('dist/production/build-manifest.json'))['firebaseProjectId'])")" = "pandey-mathematics-classes"
+
+      - name: Upload PMC staging build
+        uses: actions/upload-artifact@v4
+        with:
+          name: pmc-staging-build-${{ github.sha }}
+          path: dist/staging/
+          if-no-files-found: error
+          retention-days: 7
+
+# PR12 stacked-branch validation is enabled for the Razorpay feature base.

@@ -30,11 +30,15 @@ class MockDocRef {
   }
 }
 class MockQuery {
-  constructor(collection, field, value) { Object.assign(this, { collection, field, value }); }
+  constructor(collection, filters = []) { Object.assign(this, { collection, filters }); }
+  where(field, _operator, value) {
+    return new MockQuery(this.collection, [...this.filters, { field, value }]);
+  }
   async get() {
     const docs = [];
     for (const [path, data] of store.entries()) {
-      if (path.startsWith(`${this.collection}/`) && data?.[this.field] === this.value) {
+      const matches = this.filters.every(filter => data?.[filter.field] === filter.value);
+      if (path.startsWith(`${this.collection}/`) && matches) {
         const ref = new MockDocRef(path);
         docs.push({ id: ref.id, ref, exists: true, data: () => data });
       }
@@ -47,7 +51,7 @@ const mockDb = {
   collection(name) {
     return {
       doc(id) { return new MockDocRef(`${name}/${id || `phase3-${nextId++}`}`); },
-      where(field, _operator, value) { return new MockQuery(name, field, value); }
+      where(field, _operator, value) { return new MockQuery(name, [{ field, value }]); }
     };
   },
   async runTransaction(callback) {
@@ -79,7 +83,7 @@ const mockDb = {
 
 const originalLoad = Module._load;
 Module._load = function(request, parent, isMain) {
-  if (request === 'firebase-functions/v2/https') return { onCall: (_options, handler) => handler, HttpsError: MockHttpsError };
+  if (request === 'firebase-functions/v2/https') return { onCall: (_options, handler) => handler, onRequest: (_options, handler) => handler, HttpsError: MockHttpsError };
   if (request === 'firebase-admin/app') return { initializeApp() {} };
   if (request === 'firebase-admin/firestore') {
     return { getFirestore: () => mockDb, Timestamp: MockTimestamp, FieldValue: { serverTimestamp: () => serverTimestamp, delete: () => deleteField } };
@@ -104,8 +108,8 @@ function seedMixedSession({ expired = false, responses } = {}) {
     schemaVersion: 2, title: 'Phase 3 Mixed Test', targetClass: '10', durationMinutes: 30,
     markingScheme: { correct: 4, incorrect: -1, unattempted: 0 },
     questions: [
-      { questionType: 'single', text: '2 + 2?', options: ['1', '2', '3', '4'], subject: 'Maths' },
-      { questionType: 'multiple', text: 'Select primes', options: ['2', '4', '5', '9'], subject: 'Maths' },
+      { questionType: 'single', text: '2 + 2?', options: ['1', '2', '3', '4'], subject: 'Maths', chapter: 'Algebra' },
+      { questionType: 'multiple', text: 'Select primes', options: ['2', '4', '5', '9'], subject: 'Maths', chapter: 'Number Theory' },
       { questionType: 'numerical', text: '5/2?', subject: 'Maths' }
     ]
   });
@@ -245,6 +249,16 @@ test('manual submission grades multiple, numerical and legacy single responses o
   assert.equal(result.maxScore, 12);
   assert.equal(result.correctCount, 3);
   assert.equal(result.partialCount, 0);
+  assert.equal(result.chapterBreakdown['Algebra'].total, 1);
+  assert.equal(result.chapterBreakdown['Number Theory'].total, 1);
+  assert.equal(result.questionTypeBreakdown.multiple.correct, 1);
+  assert.equal(result.questionTypeBreakdown.numerical.correct, 1);
+  assert.equal(result.questionTypeBreakdown.single.correct, 1);
+  assert.equal(result.questionTypeBreakdown.multiple.score, 4);
+  assert.equal(result.questionTypeBreakdown.numerical.score, 4);
+  assert.equal(result.questionTypeBreakdown.single.score, 4);
+  assert.ok(result.elapsedSeconds >= 0);
+  assert.ok(result.averageSecondsPerQuestion >= 0);
   assert.deepEqual(result.questionSnapshot.map(q => q.questionType), ['multiple', 'numerical', undefined]);
   assert.equal(result.questionSnapshot[0].marksAwarded, 4);
   assert.equal(result.questionSnapshot[1].response, '2.51');
@@ -821,7 +835,7 @@ test('Student lifecycle deactivation, archive and deletion request are audited w
   assert.equal(store.get(`students/${studentUid}`).status, 'approved');
   assert.equal(store.get(`students/${studentUid}`).lifecycleStatus, 'inactive');
   assert.ok(store.has('studentLifecycleAuditLogs/' + deactivated.auditId));
-  await assert.rejects(functions.getActiveExamSession(auth), error => error.code === 'permission-denied');
+  assert.deepEqual(await functions.getActiveExamSession(auth), { active: false });
 
   const archived = await functions.adminSetStudentLifecycle(adminRequest({
     studentUid, action: 'archive', reason: 'Course completed and record archived'
@@ -918,4 +932,324 @@ test('Student reactivation restores access and clears a pending deletion request
   assert.equal('deletionRequestReason' in saved, false);
   const access = await functions.getActiveExamSession(auth);
   assert.equal(access.active, false);
+});
+
+const commercialAuth = {
+  auth: { uid: studentUid, token: { email: 'buyer@example.com', email_verified: true } }
+};
+
+function seedCommercialExam({ audience = 'commercial', pmcStatus = 'inactive', withEntitlement = true, snapshot = true } = {}) {
+  store.clear();
+  store.set(`students/${studentUid}`, {
+    uid: studentUid, fullName: 'PMC Student', class: '10', status: pmcStatus
+  });
+  store.set(`commercialStudents/${studentUid}`, {
+    uid: studentUid, fullName: 'Commercial Buyer', class: 'Dropper',
+    email: 'buyer@example.com', accountStatus: 'active'
+  });
+  store.set('exams/commercial-exam', {
+    title: 'Commercial Mathematics Test', targetClass: '12', accessType: audience,
+    status: 'published', subjects: ['Mathematics'], totalQuestions: 1,
+    questions: [{ text: '2 + 2?', options: ['1', '2', '3', '4'], subject: 'Mathematics' }],
+    durationMinutes: 30, attemptsAllowed: 2, questionOrder: 'fixed',
+    markingScheme: { correct: 4, incorrect: -1, unattempted: 0 }
+  });
+  store.set('examAnswerKeys/commercial-exam', {
+    questions: [{ correctIndex: 3, explanation: 'Four.' }]
+  });
+  store.set('testSeries/series-commercial', {
+    title: 'JEE Mathematics Series',
+    description: 'Commercial Mathematics tests',
+    subject: 'Mathematics',
+    tests: [{ examId: 'commercial-exam', category: 'JEE Main', order: 1 }]
+  });
+  if (withEntitlement) {
+    store.set('commercialEntitlements/entitlement-commercial', {
+      uid: studentUid, seriesId: 'series-commercial', status: 'active',
+      ...(snapshot ? { testsSnapshot: [{ examId: 'commercial-exam', category: 'JEE Main', order: 1 }] } : {})
+    });
+  }
+}
+
+test('A commercial purchaser can start a commercial-only exam despite inactive PMC status and a different academic level', async () => {
+  seedCommercialExam({ audience: 'commercial', pmcStatus: 'inactive' });
+  const started = await functions.startExam({ ...commercialAuth, data: { examId: 'commercial-exam' } });
+  assert.equal(started.candidateType, 'commercial');
+  assert.equal(started.studentClass, 'Dropper');
+  assert.equal(store.get('examSessions/' + started.sessionId).candidateType, 'commercial');
+});
+
+test('A Both-audience exam uses the purchased commercial entitlement when both profiles exist', async () => {
+  seedCommercialExam({ audience: 'both', pmcStatus: 'approved' });
+  const started = await functions.startExam({ ...commercialAuth, data: { examId: 'commercial-exam' } });
+  assert.equal(started.candidateType, 'commercial');
+});
+
+test('A purchased commercial session can resume, save and submit after PMC deactivation and entitlement revocation', async () => {
+  seedCommercialExam({ audience: 'both', pmcStatus: 'approved' });
+  const started = await functions.startExam({ ...commercialAuth, data: { examId: 'commercial-exam' } });
+  // The mock transaction deep-clones Firestore Timestamp instances; restore their methods for this session read.
+  const storedSession = store.get('examSessions/' + started.sessionId);
+  storedSession.startedAt = MockTimestamp.fromMillis(storedSession.startedAt.ms);
+  storedSession.deadline = MockTimestamp.fromMillis(storedSession.deadline.ms);
+  store.get(`students/${studentUid}`).lifecycleStatus = 'inactive';
+  store.get('commercialEntitlements/entitlement-commercial').status = 'revoked';
+
+  const active = await functions.getActiveExamSession(commercialAuth);
+  assert.equal(active.active, true);
+  assert.equal(active.candidateType, 'commercial');
+
+  const saved = await functions.saveExamProgress({
+    ...commercialAuth,
+    data: {
+      sessionId: started.sessionId, answers: [-1], currentQuestionIndex: 0,
+      expectedRevision: 0, visited: [true], marked: [false]
+    }
+  });
+  assert.equal(saved.saved, true);
+
+  const submitted = await functions.submitExam({
+    ...commercialAuth,
+    data: { sessionId: started.sessionId, answers: [3], visited: [true], marked: [false] }
+  });
+  assert.equal(submitted.score, 4);
+  assert.equal(store.get('examSessions/' + started.sessionId).status, 'submitted');
+});
+
+test('A commercial entitlement keeps its purchased exam mapping when the current catalogue mapping changes', async () => {
+  seedCommercialExam({ audience: 'commercial', pmcStatus: 'inactive', snapshot: true });
+  store.get('testSeries/series-commercial').tests = [];
+  const started = await functions.startExam({ ...commercialAuth, data: { examId: 'commercial-exam' } });
+  assert.equal(started.candidateType, 'commercial');
+});
+
+test('Legacy commercial entitlements without a snapshot continue to use the existing series mapping', async () => {
+  seedCommercialExam({ audience: 'commercial', pmcStatus: 'inactive', snapshot: false });
+  const started = await functions.startExam({ ...commercialAuth, data: { examId: 'commercial-exam' } });
+  assert.equal(started.candidateType, 'commercial');
+});
+
+test('A suspended commercial profile remains an explicit administrator restriction', async () => {
+  seedCommercialExam({ audience: 'commercial', pmcStatus: 'inactive' });
+  const started = await functions.startExam({ ...commercialAuth, data: { examId: 'commercial-exam' } });
+  store.get(`commercialStudents/${studentUid}`).accountStatus = 'suspended';
+  await assert.rejects(
+    functions.getActiveExamSession(commercialAuth),
+    error => error.code === 'permission-denied'
+  );
+});
+
+test('A purchased exam remains commercially accessible if its audience metadata is later changed', async () => {
+  seedCommercialExam({ audience: 'commercial', pmcStatus: 'inactive' });
+  store.get('exams/commercial-exam').accessType = 'pmc';
+  const started = await functions.startExam({ ...commercialAuth, data: { examId: 'commercial-exam' } });
+  assert.equal(started.candidateType, 'commercial');
+  const owned = await functions.getMyCommercialTestSeries(commercialAuth);
+  assert.equal(owned.series.length, 1);
+  assert.equal(owned.series[0].tests.length, 1);
+});
+
+test('Admin-controlled answer release hides keys until an administrator releases them', async () => {
+  seedMixedSession();
+  const exam = store.get('exams/exam-phase3');
+  exam.status = 'published';
+  exam.answerReleasePolicy = 'admin_manual';
+  const payload = {
+    ...auth,
+    data: {
+      sessionId: 'session-phase3', answers: [-1, -1, 3],
+      responses: [
+        { type: 'multiple', selectedIndices: [0, 2] },
+        { type: 'numerical', value: '2.50' }, null
+      ],
+      visited: [true, true, true], marked: [false, false, false]
+    }
+  };
+  const submitted = await functions.submitExam(payload);
+  assert.equal(submitted.answersReleased, false);
+  assert.equal('correctIndices' in submitted.questionSnapshot[0], false);
+  assert.equal('correctAnswer' in submitted.questionSnapshot[1], false);
+  assert.equal('explanation' in submitted.questionSnapshot[0], false);
+  assert.deepEqual(store.get('examAttempts/' + submitted.attemptId).questionSnapshot[0].correctIndices, [0, 2]);
+
+  const repeatedBeforeRelease = await functions.submitExam(payload);
+  assert.equal(repeatedBeforeRelease.answersReleased, false);
+  assert.equal('correctIndices' in repeatedBeforeRelease.questionSnapshot[0], false);
+
+  const released = await functions.adminReleaseExamAnswers({
+    auth: { uid: admin.uid, token: { email: 'admin@example.com' } },
+    data: { examId: 'exam-phase3' }
+  });
+  assert.equal(released.released, true);
+  const studentResult = await functions.getMyExamAttemptResult({
+    ...auth, data: { attemptId: submitted.attemptId }
+  });
+  assert.equal(studentResult.answersReleased, true);
+  assert.deepEqual(studentResult.questionSnapshot[0].correctIndices, [0, 2]);
+  assert.equal(studentResult.questionSnapshot[1].correctAnswer, '2.50');
+  const repeatedAfterRelease = await functions.submitExam(payload);
+  assert.equal(repeatedAfterRelease.answersReleased, true);
+});
+
+test('Scheduled answer release keeps review locked until the configured closing time', async () => {
+  seedMixedSession();
+  const exam = store.get('exams/exam-phase3');
+  exam.answerReleasePolicy = 'after_scheduled_end';
+  exam.scheduledEnd = MockTimestamp.fromMillis(Date.now() + 600000);
+  const submitted = await functions.submitExam({
+    ...auth,
+    data: {
+      sessionId: 'session-phase3', answers: [-1, -1, 3],
+      responses: [
+        { type: 'multiple', selectedIndices: [0, 2] },
+        { type: 'numerical', value: '2.50' }, null
+      ],
+      visited: [true, true, true], marked: [false, false, false]
+    }
+  });
+  assert.equal(submitted.answersReleased, false);
+  assert.equal('correctIndex' in submitted.questionSnapshot[2], false);
+  // Release time is snapshotted into the submitted attempt; simulate the clock passing that snapshot.
+  store.get('examAttempts/' + submitted.attemptId).answerReleaseAt = MockTimestamp.fromMillis(Date.now() - 1000);
+  const released = await functions.getMyExamAttemptResult({
+    ...auth, data: { attemptId: submitted.attemptId }
+  });
+  assert.equal(released.answersReleased, true);
+  assert.equal(released.questionSnapshot[2].correctIndex, 3);
+});
+
+test('Immediate answer release remains the backward-compatible default', async () => {
+  seedMixedSession();
+  const submitted = await functions.submitExam({
+    ...auth,
+    data: {
+      sessionId: 'session-phase3', answers: [-1, -1, 3],
+      responses: [
+        { type: 'multiple', selectedIndices: [0, 2] },
+        { type: 'numerical', value: '2.50' }, null
+      ],
+      visited: [true, true, true], marked: [false, false, false]
+    }
+  });
+  assert.equal(submitted.answersReleased, true);
+  assert.equal(submitted.answerReleasePolicy, 'immediate');
+  assert.equal(submitted.questionSnapshot[2].correctIndex, 3);
+});
+
+
+
+test('getMyExamAttemptResult verifies active account identity and session-to-attempt linkage', async () => {
+  seedMixedSession();
+  const attemptId = 'attempt-result-ownership';
+  const submittedAt = MockTimestamp.now();
+  store.set('examSessions/session-phase3', {
+    ...store.get('examSessions/session-phase3'),
+    candidateType: 'pmc',
+    status: 'submitted',
+    attemptId
+  });
+  store.set('examAttempts/' + attemptId, {
+    attemptId, studentUid, sessionId: 'session-phase3', examId: 'exam-phase3',
+    candidateType: 'pmc', examTitle: 'Phase 3 Mixed Test', score: 12,
+    maxScore: 12, questionSnapshot: [{ correctIndex: 3, text: '2+2?' }],
+    submittedAt, answerReleasePolicy: 'immediate'
+  });
+  const result = await functions.getMyExamAttemptResult({ ...auth, data: { attemptId } });
+  assert.equal(result.score, 12);
+  assert.equal(result.answersReleased, true);
+  assert.equal(result.questionSnapshot[0].correctIndex, 3);
+
+  await assert.rejects(
+    functions.getMyExamAttemptResult({ auth: { uid: 'another-student' }, data: { attemptId } }),
+    error => error.code === 'permission-denied'
+  );
+
+  store.set('examSessions/session-phase3', {
+    ...store.get('examSessions/session-phase3'), examId: 'different-exam'
+  });
+  await assert.rejects(
+    functions.getMyExamAttemptResult({ ...auth, data: { attemptId } }),
+    error => error.code === 'failed-precondition'
+  );
+});
+
+test('getMyExamAttemptResult rejects a deactivated PMC account', async () => {
+  seedMixedSession();
+  const attemptId = 'attempt-result-lifecycle';
+  store.set('examSessions/session-phase3', {
+    ...store.get('examSessions/session-phase3'),
+    status: 'submitted', attemptId, candidateType: 'pmc'
+  });
+  store.set('examAttempts/' + attemptId, {
+    studentUid, sessionId: 'session-phase3', examId: 'exam-phase3',
+    candidateType: 'pmc', score: 4, maxScore: 12,
+    questionSnapshot: [], answerReleasePolicy: 'immediate'
+  });
+  store.set('students/' + studentUid, { ...student, lifecycleStatus: 'inactive' });
+  await assert.rejects(
+    functions.getMyExamAttemptResult({ ...auth, data: { attemptId } }),
+    error => error.code === 'permission-denied'
+  );
+});
+
+
+test('Legacy PMC history keeps attempts without candidateType and remains reviewable after exam catalogue removal', async () => {
+  seedMixedSession();
+  const attemptId = 'attempt-legacy-history';
+  const submittedAt = MockTimestamp.now();
+  store.set('examSessions/session-phase3', {
+    ...store.get('examSessions/session-phase3'),
+    status: 'submitted',
+    attemptId
+  });
+  store.set('examAttempts/' + attemptId, {
+    studentUid,
+    sessionId: 'session-phase3',
+    examId: 'exam-phase3',
+    examTitle: 'Legacy PMC Examination',
+    score: 8,
+    maxScore: 12,
+    percentage: 66.67,
+    totalQuestions: 3,
+    submittedAt,
+    answerReleasePolicy: 'immediate',
+    questionSnapshot: [{ text: 'Legacy saved question', correctIndex: 2, explanation: 'Saved explanation' }]
+  });
+
+  const history = await functions.getMyPmcExamHistory({ ...auth, data: {} });
+  assert.equal(history.attempts.length, 1);
+  assert.equal(history.attempts[0].attemptId, attemptId);
+  assert.equal(history.attempts[0].examTitle, 'Legacy PMC Examination');
+
+  // The active catalogue entry is no longer present, but the attempt retains
+  // its own question snapshot and can still be opened by its owner.
+  store.delete('exams/exam-phase3');
+  const result = await functions.getMyExamAttemptResult({ ...auth, data: { attemptId } });
+  assert.equal(result.attemptId, attemptId);
+  assert.equal(result.answersReleased, true);
+  assert.equal(result.questionSnapshot[0].correctIndex, 2);
+  assert.equal(result.questionSnapshot[0].explanation, 'Saved explanation');
+});
+
+test('Legacy PMC history infers candidate type from its linked session and excludes commercial attempts', async () => {
+  seedMixedSession();
+  const submittedAt = MockTimestamp.now();
+  store.set('examSessions/legacy-pmc-session', {
+    studentUid, examId: 'exam-phase3', status: 'submitted', attemptId: 'legacy-pmc-attempt'
+  });
+  store.set('examAttempts/legacy-pmc-attempt', {
+    studentUid, sessionId: 'legacy-pmc-session', examId: 'exam-phase3',
+    examTitle: 'Legacy PMC', score: 4, submittedAt
+  });
+  store.set('examSessions/legacy-commercial-session', {
+    studentUid, examId: 'exam-phase3', status: 'submitted', attemptId: 'legacy-commercial-attempt',
+    candidateType: 'commercial'
+  });
+  store.set('examAttempts/legacy-commercial-attempt', {
+    studentUid, sessionId: 'legacy-commercial-session', examId: 'exam-phase3',
+    examTitle: 'Legacy Commercial', score: 12, submittedAt
+  });
+
+  const history = await functions.getMyPmcExamHistory({ ...auth, data: {} });
+  assert.deepEqual(history.attempts.map(attempt => attempt.attemptId), ['legacy-pmc-attempt']);
 });

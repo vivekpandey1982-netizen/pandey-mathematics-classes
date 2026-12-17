@@ -42,6 +42,7 @@ def build(target,confirm):
  if not project: fail('Firebase project ID missing')
  if target=='emulator' and project!='demo-pmc-mathematics-test': fail('Emulator build must use the demo project')
  if target=='production' and project=='demo-pmc-mathematics-test': fail('Production build cannot use emulator project')
+ if target=='staging' and project!='pmc-staging-2014': fail('Staging build must use the PMC staging project')
  output=DIST/target/'public'
  if output.exists(): shutil.rmtree(output)
  output.parent.mkdir(parents=True,exist_ok=True);shutil.copytree(SOURCE,output)
@@ -51,7 +52,7 @@ def build(target,confirm):
  (DIST/target/'build-manifest.json').write_text(json.dumps(manifest,indent=2))
  print(f'Built PMC V13.3.2 Player/Admin ({target})');print(f'Firebase project: {project}');print(f'Files: {len(files)}');print(f'Output: {output}');print('Deployment: NOT performed')
 def main():
- ap=argparse.ArgumentParser();ap.add_argument('--target',choices=['emulator','production'],default='emulator');ap.add_argument('--confirm-production-build',action='store_true');a=ap.parse_args()
+ ap=argparse.ArgumentParser();ap.add_argument('--target',choices=['emulator','staging','production'],default='emulator');ap.add_argument('--confirm-production-build',action='store_true');a=ap.parse_args()
  try: build(a.target,a.confirm_production_build)
  except (OSError,json.JSONDecodeError) as e: print(f'BUILD ERROR: {e}',file=sys.stderr);return 1
  return 0
