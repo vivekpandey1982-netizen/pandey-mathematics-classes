@@ -2772,8 +2772,11 @@ exports.razorpayWebhook = onRequest({ region: REGION, secrets: [RAZORPAY_KEY_ID,
           });
         }
       } else if (eventType === 'payment.failed' && paymentRecord.status === 'created') {
-        tx.update(paymentRef, { status: 'failed', updatedAt: FieldValue.serverTimestamp(),
-          failureCode: String(paymentEntity?.error_code || '').slice(0, 80) });
+        // A failed attempt does not close the Razorpay order; the buyer may retry
+        // against this same order, so keep the payment record pending.
+        tx.update(paymentRef, { updatedAt: FieldValue.serverTimestamp(),
+          lastFailureCode: String(paymentEntity?.error_code || '').slice(0, 80),
+          lastFailureAt: FieldValue.serverTimestamp() });
       }
     });
     return res.status(200).send('ok');
