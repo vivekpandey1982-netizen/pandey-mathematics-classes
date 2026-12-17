@@ -120,8 +120,8 @@
 .historical-review .review-meta { color:var(--muted); font-size:12px; }
 .historical-review .review-status { font-weight:700; }
 .historical-review .review-explanation { padding:9px 11px; border-left:3px solid var(--blue); background:#f8fafc; white-space:pre-wrap; }
-.historical-review mjx-container { max-width:100%; overflow-x:auto; overflow-y:hidden; box-sizing:border-box; }
-.historical-review mjx-container[display="true"] { display:block; padding:3px 0; }
+.historical-review mjx-container:not([display="true"]) { display:inline-block !important; max-width:100% !important; overflow-x:auto; overflow-y:hidden; box-sizing:border-box; vertical-align:middle; }
+.historical-review mjx-container[display="true"] { display:block; max-width:100%; overflow-x:auto; overflow-y:hidden; box-sizing:border-box; padding:3px 0; }
 .historical-review .result-panel > .btn { margin-top:14px; }
 @media(max-width:600px) {
  .historical-review .screen-message { padding:10px 8px 20px; }
