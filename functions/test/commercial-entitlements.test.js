@@ -244,3 +244,28 @@ test('Commercial attempt history returns the same saved performance breakdown an
   assert.match(history, /isAttemptAnswerReviewReleased\(attempt, exam, Timestamp\.now\(\)\)/);
   assert.doesNotMatch(history, /questionSnapshot|correctAnswer|correctIndices|explanation/);
 });
+
+
+test('Razorpay checkout reservation reuses one unique receipt for concurrent and interrupted requests', () => {
+  const create = source.slice(source.indexOf('exports.createRazorpayOrder'), source.indexOf('exports.verifyRazorpayPayment'));
+  assert.match(source, /function commercialCheckoutLockId\(uid, seriesId\)/);
+  assert.match(create, /commercialCheckoutLocks\\//);
+  assert.match(create, /db\\.runTransaction/);
+  assert.match(create, /receipt: 'pmc_' \\+ proposedPaymentId/);
+  assert.match(create, /orders\\?receipt=/);
+  assert.match(create, /order\\.receipt !== reservation\\.receipt/);
+  assert.match(create, /Another concurrent invocation may have created this unique receipt/);
+  assert.match(create, /saved\\.status === 'paid'/);
+  assert.match(create, /Number\\(lock\\.amountPaise\\) !== amountPaise/);
+});
+
+test('Razorpay capture processing cannot replace a different already-recorded payment', () => {
+  const verify = source.slice(source.indexOf('exports.verifyRazorpayPayment'), source.indexOf('exports.razorpayWebhook'));
+  const webhook = source.slice(source.indexOf('exports.razorpayWebhook'));
+  assert.match(verify, /record\\.razorpayPaymentId && record\\.razorpayPaymentId !== paymentGatewayId/);
+  assert.match(verify, /latest\\.data\\(\\)\\.razorpayPaymentId !== paymentGatewayId/);
+  assert.match(webhook, /sameRecordedCapture/);
+  assert.match(webhook, /paymentRecord\\?\\.status === 'created' \\|\\| sameRecordedCapture/);
+  assert.match(webhook, /lastFailureCode/);
+  assert.doesNotMatch(webhook, /status: 'failed'/);
+});
