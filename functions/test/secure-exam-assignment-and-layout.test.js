@@ -21,7 +21,9 @@ test('Secure CBT selected-student assignment is enforced by trusted server funct
 test('Student exam discovery uses server-filtered results, not a broad Firestore exam query', () => {
   const studentPage = read('src/public/secure-exam.html');
   assert.match(studentPage, /getAvailableSecureExams/);
-  assert.match(studentPage, /response\.data\?\.exams/);
+  assert.match(studentPage, /payload\.contractVersion !== 2/);
+  assert.match(studentPage, /const exams = payload\.exams/);
+  assert.match(studentPage, /validUsage/);
   assert.doesNotMatch(studentPage, /collection\(db,\s*["']exams["']\)/);
 });
 
