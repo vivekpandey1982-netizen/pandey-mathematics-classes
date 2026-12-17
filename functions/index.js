@@ -2635,6 +2635,9 @@ exports.verifyRazorpayPayment = onCall({ region: REGION, secrets: [RAZORPAY_KEY_
   }
   const record = snap.data();
   if (record.status === 'paid') {
+    if (record.razorpayPaymentId && record.razorpayPaymentId !== paymentGatewayId) {
+      throw new HttpsError('failed-precondition', 'A different payment has already been recorded for this order. Contact the institute if you were charged more than once.');
+    }
     // Backfill an entitlement for payments already marked paid before PR12,
     // while keeping a same-payment revocation intact.
     await db.runTransaction(async tx => {
@@ -2674,6 +2677,9 @@ exports.verifyRazorpayPayment = onCall({ region: REGION, secrets: [RAZORPAY_KEY_
       throw new HttpsError('permission-denied', 'Payment order ownership could not be confirmed.');
     }
     if (latest.data().status === 'paid') {
+      if (latest.data().razorpayPaymentId && latest.data().razorpayPaymentId !== paymentGatewayId) {
+        throw new HttpsError('failed-precondition', 'A different payment has already been recorded for this order. Contact the institute if you were charged more than once.');
+      }
       const prepared = await preparePaymentEntitlement(tx, ref, latest.data(), paymentGatewayId, 'checkout');
       if (!prepared.samePayment) {
         tx.set(prepared.entitlementRef, prepared.entitlement, { merge: true });
@@ -2735,7 +2741,10 @@ exports.razorpayWebhook = onRequest({ region: REGION, secrets: [RAZORPAY_KEY_ID,
         paymentRecord = paymentQuery.docs[0].data();
       }
       let preparedEntitlement = null;
+      const sameRecordedCapture = paymentRecord?.status === 'paid'
+        && String(paymentRecord.razorpayPaymentId || '') === String(paymentEntity?.id || '');
       const validCapture = eventType === 'payment.captured' && paymentEntity
+        && (paymentRecord?.status === 'created' || sameRecordedCapture)
         && Number(paymentEntity.amount) === Number(paymentRecord?.amountPaise)
         && paymentEntity.currency === 'INR'
         && paymentEntity.status === 'captured'
