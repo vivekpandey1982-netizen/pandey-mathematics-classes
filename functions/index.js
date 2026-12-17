@@ -29,6 +29,7 @@ const RAZORPAY_KEY_ID = defineSecret('RAZORPAY_KEY_ID');
 const RAZORPAY_KEY_SECRET = defineSecret('RAZORPAY_KEY_SECRET');
 const RAZORPAY_WEBHOOK_SECRET = defineSecret('RAZORPAY_WEBHOOK_SECRET');
 const MAX_SERIES_PRICE_PAISE = 10000000; // INR 100,000
+const SECURE_CBT_CONTRACT_VERSION = 2;
 
 function requireAuth(request) {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Please sign in first.');
@@ -711,10 +712,22 @@ exports.adminSetStudentLifecycle = onCall({ region: REGION }, async (request) =>
 // Student resume endpoint: finds the student's existing active session without creating a new attempt.
 exports.getActiveExamSession = onCall({ region: REGION }, async (request) => {
   const uid = requireAuth(request);
-  const participationSnap = await db.collection('examParticipation').where('studentUid', '==', uid).get();
-  const activeIds = [...new Set(participationSnap.docs.map(d => d.data().activeSessionId).filter(Boolean).map(String))];
-  if (!activeIds.length) return { active: false };
-  const sessionSnaps = await Promise.all(activeIds.map(id => db.doc('examSessions/' + id).get()));
+  const [participationSnap, lockSnap] = await Promise.all([
+    db.collection('examParticipation').where('studentUid', '==', uid).get(),
+    db.doc('activeExamLocks/' + uid).get()
+  ]);
+  // Resolve the same server-owned pointers used by startExam. The lock is the
+  // authoritative fallback when a legacy or partially repaired participation
+  // record has lost its activeSessionId.
+  const activeIds = new Set();
+  const lockSessionId = lockSnap.exists ? lockSnap.data().activeSessionId : null;
+  if (lockSessionId) activeIds.add(String(lockSessionId));
+  participationSnap.docs.forEach(doc => {
+    const id = doc.data().activeSessionId;
+    if (id) activeIds.add(String(id));
+  });
+  if (!activeIds.size) return { active: false };
+  const sessionSnaps = await Promise.all([...activeIds].map(id => db.doc('examSessions/' + id).get()));
   const candidates = sessionSnaps.filter(s => s.exists && s.data().studentUid === uid && s.data().status === 'in_progress')
     .sort((a, b) => b.data().startedAt.toMillis() - a.data().startedAt.toMillis());
   if (!candidates.length) return { active: false };
@@ -802,7 +815,7 @@ exports.getAvailableSecureExams = onCall({ region: REGION }, async (request) => 
   // Exhausted exams belong in attempt history, not the available-exam list.
   // Active sessions remain resumable through getActiveExamSession/startExam before
   // this discovery response is rendered.
-  return { exams };
+  return { contractVersion: SECURE_CBT_CONTRACT_VERSION, exams };
 });
 
 exports.startExam = onCall({ region: REGION }, async (request) => {
@@ -839,6 +852,9 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
       .sort((a, b) => b.data().startedAt.toMillis() - a.data().startedAt.toMillis());
 
     let candidateType, studentRecord;
+    if (activeSessions.length > 1) {
+      throw new HttpsError('failed-precondition', 'More than one active Secure CBT session was found. Contact the institute before continuing.');
+    }
     if (activeSessions.length) {
       const other = activeSessions.find(x => x.data().examId !== examId);
       if (other) throw new HttpsError('failed-precondition', 'You already have another Secure CBT in progress. Resume or submit that examination before starting a new one.');
@@ -1257,6 +1273,7 @@ exports.getMyPmcExamHistory = onCall({ region: REGION }, async (request) => {
     };
   }));
   return {
+    contractVersion: SECURE_CBT_CONTRACT_VERSION,
     attempts: rows.filter(Boolean).sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')))
   };
 });
