@@ -2448,6 +2448,10 @@ function commercialEntitlementId(uid, seriesId) {
   return crypto.createHash('sha256').update(String(uid) + ':' + String(seriesId)).digest('hex');
 }
 
+function commercialCheckoutLockId(uid, seriesId) {
+  return crypto.createHash('sha256').update('checkout:' + String(uid) + ':' + String(seriesId)).digest('hex');
+}
+
 // Called only inside a Firestore transaction after trusted payment validation.
 // Reads are completed before the caller performs any transaction writes.
 async function preparePaymentEntitlement(tx, paymentRef, paymentRecord, paymentId, source) {
@@ -2500,7 +2504,8 @@ exports.createRazorpayOrder = onCall({ region: REGION, secrets: [RAZORPAY_KEY_ID
   requireVerifiedCommercialIdentity(request, HttpsError, requireAuth, profileSnap.data().email);
   const seriesId = String(request.data?.seriesId || '').trim();
   if (!/^[A-Za-z0-9_-]{1,150}$/.test(seriesId)) throw new HttpsError('invalid-argument', 'Choose a valid test series.');
-  const existingEntitlement = await db.doc('commercialEntitlements/' + commercialEntitlementId(uid, seriesId)).get();
+  const entitlementRef = db.doc('commercialEntitlements/' + commercialEntitlementId(uid, seriesId));
+  const existingEntitlement = await entitlementRef.get();
   if (existingEntitlement.exists && existingEntitlement.data().status === 'active') {
     throw new HttpsError('already-exists', 'You already have lifetime access to this test series. Open My Test Series from your dashboard.');
   }
@@ -2519,32 +2524,101 @@ exports.createRazorpayOrder = onCall({ region: REGION, secrets: [RAZORPAY_KEY_ID
     snapshot.exists && isCommercialExamEligible(snapshot.data(), nowMillis)
   );
   if (!hasAvailableExam) throw new HttpsError('failed-precondition', 'This test series has no currently available examinations.');
-  const { keyId, keySecret } = razorpayCredentials();
-  const paymentRef = db.collection('commercialPayments').doc();
-  const receipt = 'pmc_' + paymentRef.id.slice(0, 32);
-  const order = await razorpayRequest('https://api.razorpay.com/v1/orders', {
-    method: 'POST',
-    headers: { Authorization: razorpayAuthHeader(keyId, keySecret), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ amount: amountPaise, currency: 'INR', receipt,
-      notes: { pmcPaymentId: paymentRef.id, seriesId, studentUid: uid } })
+
+  // Reserve one stable receipt/payment ID per student + series before calling
+  // Razorpay. Razorpay enforces receipt uniqueness, so concurrent retries can
+  // recover the same external order even if a function instance stops midway.
+  const lockRef = db.doc('commercialCheckoutLocks/' + commercialCheckoutLockId(uid, seriesId));
+  const proposedPaymentId = db.collection('commercialPayments').doc().id;
+  const reservation = await db.runTransaction(async tx => {
+    const [lockSnap, latestEntitlement] = await Promise.all([tx.get(lockRef), tx.get(entitlementRef)]);
+    if (latestEntitlement.exists && latestEntitlement.data().status === 'active') {
+      throw new HttpsError('already-exists', 'You already have lifetime access to this test series. Open My Test Series from your dashboard.');
+    }
+    if (lockSnap.exists) {
+      const lock = lockSnap.data();
+      if (Number(lock.amountPaise) !== amountPaise) {
+        throw new HttpsError('failed-precondition', 'A checkout is already pending at the previous price. Please contact the institute before starting another payment.');
+      }
+      return lock;
+    }
+    const lock = {
+      uid, seriesId, paymentId: proposedPaymentId, receipt: 'pmc_' + proposedPaymentId,
+      amountPaise, currency: 'INR', status: 'creating',
+      createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp()
+    };
+    tx.create(lockRef, lock);
+    return lock;
   });
-  if (!order?.id || Number(order.amount) !== amountPaise || order.currency !== 'INR') {
-    throw new HttpsError('internal', 'Payment provider returned an invalid order response.');
+
+  const paymentRef = db.doc('commercialPayments/' + reservation.paymentId);
+  let paymentSnap = await paymentRef.get();
+  if (paymentSnap.exists && paymentSnap.data().razorpayOrderId) {
+    const saved = paymentSnap.data();
+    if (saved.uid !== uid || saved.seriesId !== seriesId || Number(saved.amountPaise) !== amountPaise) {
+      throw new HttpsError('failed-precondition', 'The existing checkout reservation does not match this purchase. Contact the institute.');
+    }
+    if (saved.status === 'paid') {
+      throw new HttpsError('already-exists', 'This purchase has already been paid. Open My Test Series from your dashboard.');
+    }
+    return { paymentId: paymentRef.id, orderId: String(saved.razorpayOrderId), amount: amountPaise,
+      currency: 'INR', keyId: razorpayCredentials().keyId };
   }
-  await paymentRef.create({
+
+  const { keyId, keySecret } = razorpayCredentials();
+  const authorization = razorpayAuthHeader(keyId, keySecret);
+  const ordersUrl = 'https://api.razorpay.com/v1/orders?receipt=' + encodeURIComponent(reservation.receipt) + '&count=1';
+  let orderList = await razorpayRequest(ordersUrl, { method: 'GET', headers: { Authorization: authorization } });
+  let order = Array.isArray(orderList?.items) ? orderList.items.find(item => item.receipt === reservation.receipt) : null;
+  if (!order) {
+    try {
+      order = await razorpayRequest('https://api.razorpay.com/v1/orders', {
+        method: 'POST',
+        headers: { Authorization: authorization, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amount: amountPaise, currency: 'INR', receipt: reservation.receipt,
+          notes: { pmcPaymentId: paymentRef.id, seriesId, studentUid: uid } })
+      });
+    } catch (createError) {
+      // Another concurrent invocation may have created this unique receipt.
+      // Re-read by receipt rather than issuing a second independent order.
+      orderList = await razorpayRequest(ordersUrl, { method: 'GET', headers: { Authorization: authorization } });
+      order = Array.isArray(orderList?.items) ? orderList.items.find(item => item.receipt === reservation.receipt) : null;
+      if (!order) throw createError;
+    }
+  }
+  if (!order?.id || order.receipt !== reservation.receipt || Number(order.amount) !== amountPaise || order.currency !== 'INR') {
+    throw new HttpsError('internal', 'Payment provider returned an invalid or mismatched order response.');
+  }
+
+  const paymentRecord = {
     uid, email, seriesId, seriesTitle: String(series.title || 'Test Series'),
     seriesDescription: String(series.description || ''), seriesSubject: String(series.subject || ''),
     testsSnapshot: mappedTests.map(item => ({
       examId: String(item.examId || ''), category: String(item.category || 'Other'), order: Number(item.order || 1)
     })),
     amountPaise, currency: 'INR', razorpayOrderId: String(order.id),
-    status: 'created', mode: 'test', createdAt: FieldValue.serverTimestamp(),
-    updatedAt: FieldValue.serverTimestamp()
+    status: 'created', mode: 'test', receipt: reservation.receipt,
+    createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp()
+  };
+  await db.runTransaction(async tx => {
+    const [latestPayment, latestLock] = await Promise.all([tx.get(paymentRef), tx.get(lockRef)]);
+    if (latestPayment.exists) {
+      const existing = latestPayment.data();
+      if (existing.razorpayOrderId !== String(order.id) || existing.uid !== uid || existing.seriesId !== seriesId) {
+        throw new HttpsError('failed-precondition', 'A different payment order is already recorded for this checkout.');
+      }
+    } else {
+      tx.create(paymentRef, paymentRecord);
+    }
+    if (!latestLock.exists || latestLock.data().paymentId !== paymentRef.id) {
+      throw new HttpsError('failed-precondition', 'Checkout reservation changed unexpectedly. Please retry.');
+    }
+    tx.set(lockRef, { status: 'pending', razorpayOrderId: String(order.id),
+      updatedAt: FieldValue.serverTimestamp() }, { merge: true });
   });
   return { paymentId: paymentRef.id, orderId: String(order.id), amount: amountPaise,
     currency: 'INR', keyId };
 });
-
 exports.verifyRazorpayPayment = onCall({ region: REGION, secrets: [RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET] }, async (request) => {
   const { uid } = requireVerifiedCommercialIdentity(request, HttpsError, requireAuth);
   const paymentId = String(request.data?.paymentId || '').trim();
