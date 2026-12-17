@@ -712,9 +712,10 @@ exports.adminSetStudentLifecycle = onCall({ region: REGION }, async (request) =>
 // Student resume endpoint: finds the student's existing active session without creating a new attempt.
 exports.getActiveExamSession = onCall({ region: REGION }, async (request) => {
   const uid = requireAuth(request);
-  const [participationSnap, lockSnap] = await Promise.all([
+  const [participationSnap, lockSnap, activeSessionsSnap] = await Promise.all([
     db.collection('examParticipation').where('studentUid', '==', uid).get(),
-    db.doc('activeExamLocks/' + uid).get()
+    db.doc('activeExamLocks/' + uid).get(),
+    db.collection('examSessions').where('studentUid', '==', uid).where('status', '==', 'in_progress').get()
   ]);
   // Resolve the same server-owned pointers used by startExam. The lock is the
   // authoritative fallback when a legacy or partially repaired participation
@@ -726,6 +727,9 @@ exports.getActiveExamSession = onCall({ region: REGION }, async (request) => {
     const id = doc.data().activeSessionId;
     if (id) activeIds.add(String(id));
   });
+  // Session records are authoritative. This final query recovers an in-progress
+  // session even if both denormalized pointers are missing or stale.
+  activeSessionsSnap.docs.forEach(doc => activeIds.add(doc.id));
   if (!activeIds.size) return { active: false };
   const sessionSnaps = await Promise.all([...activeIds].map(id => db.doc('examSessions/' + id).get()));
   const candidates = sessionSnaps.filter(s => s.exists && s.data().studentUid === uid && s.data().status === 'in_progress')
@@ -829,24 +833,26 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
   const commercialParticipationRef = db.doc('examParticipation/' + examId + '_' + uid + '_commercial');
   const lockRef = db.doc('activeExamLocks/' + uid);
   const allParticipationQuery = db.collection('examParticipation').where('studentUid', '==', uid);
+  const allActiveSessionsQuery = db.collection('examSessions')
+    .where('studentUid', '==', uid).where('status', '==', 'in_progress');
   const sessionRef = db.collection('examSessions').doc();
   const now = Timestamp.now();
 
   return db.runTransaction(async tx => {
-    const [examSnap, pmcSnap, commercialSnap, pmcParticipationSnap, commercialParticipationSnap, keySnap, lockSnap, allParticipationSnap, submittedAttemptsSnap] = await Promise.all([
+    const [examSnap, pmcSnap, commercialSnap, pmcParticipationSnap, commercialParticipationSnap, keySnap, lockSnap, allParticipationSnap, allActiveSessionsSnap, submittedAttemptsSnap] = await Promise.all([
       tx.get(examRef), tx.get(db.doc('students/' + uid)), tx.get(db.doc('commercialStudents/' + uid)),
       tx.get(pmcParticipationRef), tx.get(commercialParticipationRef), tx.get(keyRef), tx.get(lockRef), tx.get(allParticipationQuery),
-      tx.get(db.collection('examAttempts').where('studentUid', '==', uid))
+      tx.get(allActiveSessionsQuery), tx.get(db.collection('examAttempts').where('studentUid', '==', uid))
     ]);
     if (!examSnap.exists) throw new HttpsError('permission-denied', 'Student or exam is unavailable.');
     const exam = examSnap.data();
-    if (exam.status !== 'published') throw new HttpsError('permission-denied', 'This examination is not currently available.');
     if (!keySnap.exists) throw new HttpsError('internal', 'The exam answer key is missing. Contact the institute.');
 
     const candidateIds = new Set();
     const lockSessionId = lockSnap.exists ? lockSnap.data().activeSessionId : null;
     if (lockSessionId) candidateIds.add(String(lockSessionId));
     allParticipationSnap.docs.forEach(part => { const id = part.data().activeSessionId; if (id) candidateIds.add(String(id)); });
+    allActiveSessionsSnap.docs.forEach(session => candidateIds.add(session.id));
     const activeSnaps = await Promise.all([...candidateIds].map(id => tx.get(db.doc('examSessions/' + id))));
     const activeSessions = activeSnaps.filter(x => x.exists && x.data().studentUid === uid && x.data().status === 'in_progress')
       .sort((a, b) => b.data().startedAt.toMillis() - a.data().startedAt.toMillis());
@@ -880,6 +886,8 @@ exports.startExam = onCall({ region: REGION }, async (request) => {
         tabSwitchCount: Number(existing.tabSwitchCount) || 0, resumed: true
       };
     }
+
+    if (exam.status !== 'published') throw new HttpsError('permission-denied', 'This examination is not currently available.');
 
     const audience = ['pmc', 'commercial', 'both'].includes(exam.accessType) ? exam.accessType : 'pmc';
     const pmc = pmcSnap.exists ? pmcSnap.data() : null;
