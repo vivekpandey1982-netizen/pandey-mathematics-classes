@@ -149,3 +149,10 @@ test('Student login routes active PMC students first and falls back to verified 
   assert.match(studentLogin, /studentData.lifecycleStatus !== "active"/);
   assert.match(studentLogin, /httpsCallable\(functions,\s*"getCommercialStudentProfile"\)/);
 });
+
+test('historical performance tables are contained in an accessible horizontal-scroll region on narrow screens', () => {
+  assert.match(studentUi, /history-performance-table-wrap/);
+  assert.match(studentUi, /overflow-x:auto/);
+  assert.match(studentUi, /scroll horizontally to see all columns/);
+  assert.match(studentUi, /tableWrap\.tabIndex=0/);
+});
