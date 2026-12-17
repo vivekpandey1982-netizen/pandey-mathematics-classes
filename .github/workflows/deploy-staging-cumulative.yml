@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/test-series-legal-policies-v1
+      - review/pr28-unified-exam-lifecycle
     paths:
       - "tools/deploy-staging-cumulative.trigger"
 
@@ -15,10 +16,10 @@ jobs:
     name: Test and deploy latest backend to PMC staging only
     runs-on: ubuntu-latest
     steps:
-      - name: Check out the exact PR26 source
+      - name: Check out the exact triggering review source
         uses: actions/checkout@v4
         with:
-          ref: feature/test-series-legal-policies-v1
+          ref: ${{ github.ref_name }}
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -77,7 +78,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "${GITHUB_REF}" = "refs/heads/feature/test-series-legal-policies-v1"
+          case "${GITHUB_REF}" in
+            refs/heads/feature/test-series-legal-policies-v1|refs/heads/review/pr28-unified-exam-lifecycle) ;;
+            *) echo "Refusing deployment from unapproved branch: ${GITHUB_REF}"; exit 1 ;;
+          esac
+          test "$(python3 -c "import json; print(json.load(open('config/firebase.staging.json'))['firebaseConfig']['projectId'])")" = "pmc-staging-2014"
           echo "Deployment target locked to pmc-staging-2014."
 
       - name: Deploy all current Functions, Firestore Rules and Indexes to staging

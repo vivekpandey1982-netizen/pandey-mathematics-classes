@@ -99,6 +99,8 @@ test('Both portals consume server-authoritative attempt usage and preserve the e
   assert.match(functions, /attemptsUsed: effectiveAttemptUsage\(startedByExam\.get\(examSnap\.id\), submittedByExam\.get\(examSnap\.id\)\)/);
   assert.match(functions, /attemptsAllowed: exam\.attemptsAllowed === 'unlimited'/);
   assert.match(pmcPortal, /Number\(exam\.attemptsUsed\)/);
+  assert.match(pmcPortal, /payload\.contractVersion !== 2/);
+  assert.match(pmcPortal, /validUsage/);
   assert.match(commercialPortal, /function commercialExamAvailability\(test, nowMillis\)/);
   assert.match(commercialPortal, /test\.attemptsUsed/);
   assert.match(commercialPortal, /test\.attemptsAllowed/);

@@ -151,6 +151,92 @@ test('getActiveExamSession restores the typed responses array without exposing a
   assert.equal('correctAnswer' in result.session.questions[1], false);
 });
 
+test('getActiveExamSession recovers an active session from the server lock when the participation pointer is missing', async () => {
+  seedMixedSession();
+  store.delete(`examParticipation/exam-phase3_${studentUid}`);
+
+  const result = await functions.getActiveExamSession(auth);
+  assert.equal(result.active, true);
+  assert.equal(result.examId, 'exam-phase3');
+  assert.equal(result.session.sessionId, 'session-phase3');
+});
+
+test('getActiveExamSession recovers an active session from examSessions when both pointer documents are missing', async () => {
+  seedMixedSession();
+  store.delete(`examParticipation/exam-phase3_${studentUid}`);
+  store.delete('activeExamLocks/' + studentUid);
+
+  const result = await functions.getActiveExamSession(auth);
+  assert.equal(result.active, true);
+  assert.equal(result.session.sessionId, 'session-phase3');
+});
+
+test('getAvailableSecureExams returns a versioned contract and counts legacy attempts by linked candidate identity', async () => {
+  store.clear();
+  store.set(`students/${studentUid}`, student);
+  store.set('exams/legacy-one-left', {
+    title: 'Legacy One Attempt Used', targetClass: '10', status: 'published',
+    accessType: 'pmc', attemptsAllowed: 2, durationMinutes: 30, questions: []
+  });
+  store.set('exams/legacy-exhausted', {
+    title: 'Legacy Limit Reached', targetClass: '10', status: 'published',
+    accessType: 'pmc', attemptsAllowed: 1, durationMinutes: 30, questions: []
+  });
+  store.set('exams/commercial-attempt-is-independent', {
+    title: 'Commercial Attempt Is Independent', targetClass: '10', status: 'published',
+    accessType: 'both', attemptsAllowed: 1, durationMinutes: 30, questions: []
+  });
+
+  store.set('examSessions/legacy-pmc-one-left', { studentUid, candidateType: 'pmc' });
+  store.set('examSessions/legacy-pmc-exhausted', { studentUid, candidateType: 'pmc' });
+  store.set('examSessions/legacy-commercial', { studentUid, candidateType: 'commercial' });
+  store.set('examAttempts/legacy-attempt-one-left', {
+    studentUid, examId: 'legacy-one-left', sessionId: 'legacy-pmc-one-left'
+  });
+  store.set('examAttempts/legacy-attempt-exhausted', {
+    studentUid, examId: 'legacy-exhausted', sessionId: 'legacy-pmc-exhausted'
+  });
+  store.set('examAttempts/legacy-commercial-attempt', {
+    studentUid, examId: 'commercial-attempt-is-independent', sessionId: 'legacy-commercial'
+  });
+
+  const result = await functions.getAvailableSecureExams(auth);
+  assert.equal(result.contractVersion, 2);
+  const byId = new Map(result.exams.map(exam => [exam.id, exam]));
+  assert.deepEqual([...byId.keys()].sort(), ['commercial-attempt-is-independent', 'legacy-one-left']);
+  assert.equal(byId.get('legacy-one-left').attemptsUsed, 1);
+  assert.equal(byId.get('legacy-one-left').attemptsAllowed, 2);
+  assert.equal(byId.get('commercial-attempt-is-independent').attemptsUsed, 0);
+});
+
+test('startExam resumes an active session even when both denormalized pointer documents are missing', async () => {
+  seedMixedSession();
+  store.get('exams/exam-phase3').status = 'published';
+  store.delete(`examParticipation/exam-phase3_${studentUid}`);
+  store.delete('activeExamLocks/' + studentUid);
+
+  const result = await functions.startExam({ ...auth, data: { examId: 'exam-phase3' } });
+  assert.equal(result.resumed, true);
+  assert.equal(result.sessionId, 'session-phase3');
+});
+
+test('startExam rejects duplicate active sessions for the same exam instead of silently choosing one', async () => {
+  seedMixedSession();
+  store.get('exams/exam-phase3').status = 'published';
+  store.set('examSessions/session-phase3-duplicate', {
+    ...store.get('examSessions/session-phase3'),
+    startedAt: MockTimestamp.fromMillis(Date.now() - 5000)
+  });
+  store.set('examParticipation/exam-phase3-duplicate_' + studentUid, {
+    studentUid, activeSessionId: 'session-phase3-duplicate'
+  });
+
+  await assert.rejects(
+    functions.startExam({ ...auth, data: { examId: 'exam-phase3' } }),
+    error => error.code === 'failed-precondition' && /more than one active Secure CBT session/i.test(error.message)
+  );
+});
+
 test('saveExamProgress persists typed responses, increments revision and preserves legacy answers', async () => {
   seedMixedSession();
   const result = await functions.saveExamProgress({
@@ -786,6 +872,10 @@ test('Hiding an examination blocks new starts but allows an already-started stud
   assert.equal(resumed.active, true);
   assert.equal(resumed.examId, 'exam-phase3');
   assert.equal(resumed.session.sessionId, 'session-phase3');
+
+  const resumedThroughStart = await functions.startExam({ ...auth, data: { examId: 'exam-phase3' } });
+  assert.equal(resumedThroughStart.resumed, true);
+  assert.equal(resumedThroughStart.sessionId, 'session-phase3');
 
   const submitted = await functions.submitExam({
     ...auth,

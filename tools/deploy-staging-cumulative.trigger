@@ -1,7 +1,8 @@
-Approved staging-only deployment of the exact cumulative PR26 source.
+Approved staging-only deployment of the PR28 unified Secure CBT lifecycle review.
 
-Target: pmc-staging-2014
-Scope: all Cloud Functions, Firestore Rules and Firestore Indexes.
-No Hosting deployment. No production resources.
+Source branch: review/pr28-unified-exam-lifecycle
+Target Firebase project: pmc-staging-2014
+Scope: all 33 current Cloud Functions, Firestore Rules and Firestore Indexes.
+No Firebase Hosting deployment. No production resources. No student or payment data migration.
 
-Staging deployment trigger: verify latest CI success for e2bbe333a5ba32716124e8ac41b5ece29e5d1ed1.
+The workflow must rerun the Cloud Functions suite, Firestore Rules Emulator tests and staging configuration checks before it deploys. Deployment is restricted to the pmc-staging-2014 project and the explicitly allow-listed review branch.
