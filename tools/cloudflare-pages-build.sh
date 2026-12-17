@@ -43,6 +43,7 @@ else
     "fix/cumulative-available-exam-discovery-v1"
     "fix/historical-review-mathjax-rendering-v1"
     "feature/test-series-legal-policies-v1"
+    "review/pr28-unified-exam-lifecycle"
   )
 
   if [[ ! " ${ALLOWED_STAGING_BRANCHES[*]} " =~ " ${BRANCH} " ]]; then
