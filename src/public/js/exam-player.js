@@ -1,12 +1,12 @@
-import { auth, db, functions } from "./firebase-client.js";
+import { auth, functions } from "./firebase-client.js";
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
-import { doc, getDoc } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
 
 const $ = id => document.getElementById(id);
 const getActiveExamSession = httpsCallable(functions, "getActiveExamSession");
 const saveExamProgress = httpsCallable(functions, "saveExamProgress");
 const submitExam = httpsCallable(functions, "submitExam");
+const getMyExamAttemptResult = httpsCallable(functions, "getMyExamAttemptResult");
 const ui = {
   loading: $("loadingState"), loadingMessage: $("loadingMessage"), main: $("examMain"), result: $("resultState"),
   title: $("examTitle"), student: $("studentMeta"), timer: $("examTimer"), save: $("saveStatus"), network: $("networkStatus"),
@@ -17,6 +17,8 @@ const ui = {
   tabWarningMessage: $("tabSwitchWarningMessage"), tabWarningAcknowledge: $("acknowledgeTabSwitchWarning")
 };
 let student = null, exam = null, timerHandle = null, saveHandle = null, mutationVersion = 0;
+const reviewAttemptId = new URLSearchParams(window.location.search).get("reviewAttemptId");
+let historicalReview = false;
 let saveInFlight = false, saveQueued = false, submitting = false, submitted = false, deadlineReached = false, revisionConflict = false;
 let tabSwitchCount = 0, pendingKey = "", tabWarningKey = "", lastAcknowledgedTabSwitchCount = 0, visibilityAttached = false, initializedUid = "";
 const errorText = error => error?.message || error?.details || "An unexpected error occurred.";
@@ -158,14 +160,185 @@ function renderQuestion() {
 }
 function goToQuestion(index) { if(submitted||!Number.isInteger(index)||index<0||index>=exam.questions.length)return;exam.currentQuestionIndex=index;renderQuestion();ui.question.scrollTop=0;markDirty(0); }
 function showResult(result) {
-  submitted=true;
-  if(ui.tabWarningDialog?.open) ui.tabWarningDialog.close();if(saveHandle)clearTimeout(saveHandle);if(timerHandle)clearInterval(timerHandle);if(visibilityAttached)document.removeEventListener("visibilitychange",onVisibility);sessionStorage.removeItem(pendingKey);
-  ui.main.hidden=true;ui.loading.hidden=true;ui.result.hidden=false;ui.title.textContent="Examination submitted";ui.save.textContent="Submission recorded";ui.save.className="save-status";ui.timer.textContent="SUBMITTED";
-  const panel=document.createElement("div");panel.className="result-panel";const h=document.createElement("h1");h.textContent="Examination Submitted Successfully";const score=document.createElement("div");score.className="result-score";score.textContent=`${result.score??"—"} / ${result.maxScore??"—"} marks`;const summary=document.createElement("p");const partialText=result.partialCount==null?"":` · ${result.partialCount} partial`;summary.textContent=`${result.percentage??0}% · ${result.correctCount??0} correct · ${result.incorrectCount??0} incorrect${partialText} · ${result.unattemptedCount??0} unattempted`;
-  const note=document.createElement("p");note.textContent=result.autoSubmitted?"The server recorded this as a time-expired submission.":"Your answers have been saved and graded.";panel.append(h,score,summary,note);
-  if(Array.isArray(result.questionSnapshot)){const rh=document.createElement("h2");rh.textContent="Answer Review";panel.appendChild(rh);result.questionSnapshot.forEach((q,i)=>{const row=document.createElement("section");row.className="review-item";const prompt=document.createElement("p");prompt.textContent=`${i+1}. ${q.text||"Question"}`;const answer=document.createElement("p");if(q.questionType==="multiple"){const fmt=indices=>(indices||[]).map(index=>`${String.fromCharCode(65+index)}. ${q.options?.[index]??""}`).join("; ")||"Not attempted";answer.textContent=`Your answer: ${fmt(q.selectedIndices)} · Correct answer: ${fmt(q.correctIndices)}`;}else if(q.questionType==="numerical"){answer.textContent=`Your answer: ${q.response||"Not attempted"} · Correct answer: ${q.correctAnswer} (tolerance ±${q.tolerance})`;}else{answer.textContent=`Your answer: ${q.options?.[q.selectedIndex]??"Not attempted"} · Correct answer: ${q.options?.[q.correctIndex]??"Unavailable"}`;}const status=document.createElement("p");status.textContent=`${String(q.status||"").toUpperCase()} · ${q.marksAwarded??0} marks`;row.append(prompt,answer,status);if(q.explanation){const e=document.createElement("p");e.textContent=`Explanation: ${q.explanation}`;row.appendChild(e);}panel.appendChild(row);});}
-  const back=document.createElement("button");back.className="btn btn-primary";back.textContent="Return to Student Portal";back.addEventListener("click",()=>location.replace("student-portal.html"));panel.appendChild(back);ui.result.replaceChildren(panel);
-  if(window.MathJax?.typesetPromise)window.MathJax.typesetPromise([panel]).catch(()=>{});
+  submitted = true;
+  if (ui.tabWarningDialog?.open) ui.tabWarningDialog.close();
+  if (saveHandle) clearTimeout(saveHandle);
+  if (timerHandle) clearInterval(timerHandle);
+  if (visibilityAttached) document.removeEventListener("visibilitychange", onVisibility);
+  if (pendingKey) sessionStorage.removeItem(pendingKey);
+  ui.main.hidden = true;
+  ui.loading.hidden = true;
+  ui.result.hidden = false;
+  ui.title.textContent = historicalReview ? "Examination Review" : "Examination submitted";
+  ui.save.textContent = "Submission recorded";
+  ui.save.className = "save-status";
+  ui.timer.textContent = "SUBMITTED";
+
+  const panel = document.createElement("div");
+  panel.className = "result-panel";
+  const heading = document.createElement("h1");
+  heading.textContent = historicalReview ? "Your Examination Result" : "Examination Submitted Successfully";
+  const examName = document.createElement("h2");
+  examName.textContent = String(result.examTitle || result.title || "");
+  const score = document.createElement("div");
+  score.className = "result-score";
+  score.textContent = `${result.score ?? "—"} / ${result.maxScore ?? "—"} marks`;
+  const summary = document.createElement("p");
+  const partialText = result.partialCount == null ? "" : ` · ${result.partialCount} partial`;
+  summary.textContent = `${result.percentage ?? 0}% · ${result.correctCount ?? 0} correct · ${result.incorrectCount ?? 0} incorrect${partialText} · ${result.unattemptedCount ?? 0} unattempted`;
+  panel.append(heading);
+  if (examName.textContent) panel.appendChild(examName);
+  panel.append(score, summary);
+
+  if (result.submittedAt) {
+    const submittedAt = result.submittedAt.toDate ? result.submittedAt.toDate() : new Date(result.submittedAt);
+    if (Number.isFinite(submittedAt.getTime())) {
+      const date = document.createElement("p");
+      date.className = "review-meta";
+      date.textContent = "Submitted: " + new Intl.DateTimeFormat("en-IN", {
+        timeZone: "Asia/Kolkata", dateStyle: "long", timeStyle: "short"
+      }).format(submittedAt) + " IST";
+      panel.appendChild(date);
+    }
+  }
+  const note = document.createElement("p");
+  note.textContent = historicalReview
+    ? "This is your previously submitted and graded examination."
+    : result.autoSubmitted
+      ? "The server recorded this as a time-expired submission."
+      : "Your answers have been saved and graded.";
+  panel.appendChild(note);
+
+  const report = document.createElement("details");
+  report.className = "review-section";
+  const reportSummary = document.createElement("summary");
+  reportSummary.textContent = "Mathematical Performance Report";
+  report.appendChild(reportSummary);
+  const reportIntro = document.createElement("p");
+  reportIntro.textContent = "A summary of your performance in this attempt.";
+  report.appendChild(reportIntro);
+  if (Number.isFinite(Number(result.elapsedSeconds))) {
+    const pace = document.createElement("p");
+    const elapsed = Math.max(0, Number(result.elapsedSeconds));
+    pace.textContent = `Elapsed time: ${Math.floor(elapsed / 60)}m ${elapsed % 60}s · Average pace: ${Number(result.averageSecondsPerQuestion) || 0}s per question`;
+    report.appendChild(pace);
+  }
+  const addBreakdown = (title, data) => {
+    if (!data || !Object.keys(data).length) return;
+    const subheading = document.createElement("h3");
+    subheading.textContent = title;
+    report.appendChild(subheading);
+    const table = document.createElement("table");
+    table.className = "performance-table";
+    const body = document.createElement("tbody");
+    const rows = [["Area", "Questions", "Marks", "Correct", "Incorrect", "Partial", "Unattempted"],
+      ...Object.entries(data).sort((a, b) => a[0].localeCompare(b[0])).map(([name, item]) =>
+        [name, item.total ?? 0, item.score ?? "—", item.correct ?? 0, item.incorrect ?? 0, item.partial ?? 0, item.unattempted ?? 0])];
+    rows.forEach((values, index) => {
+      const tr = document.createElement("tr");
+      values.forEach(value => {
+        const cell = document.createElement(index === 0 ? "th" : "td");
+        cell.textContent = String(value);
+        tr.appendChild(cell);
+      });
+      body.appendChild(tr);
+    });
+    table.appendChild(body);
+    const tableWrap = document.createElement("div");
+    tableWrap.className = "performance-table-wrap";
+    tableWrap.setAttribute("role", "region");
+    tableWrap.setAttribute("aria-label", title + " table; scroll horizontally to see all columns");
+    tableWrap.tabIndex = 0;
+    tableWrap.appendChild(table);
+    report.appendChild(tableWrap);
+  };
+  addBreakdown("Subject-wise performance", result.subjectBreakdown);
+  addBreakdown("Chapter / topic performance", result.chapterBreakdown);
+  const typeLabels = {single: "Single-correct MCQ", multiple: "Multiple-correct MCQ", numerical: "Numerical"};
+  const typed = {};
+  Object.entries(result.questionTypeBreakdown || {}).forEach(([key, value]) => typed[typeLabels[key] || key] = value);
+  addBreakdown("Question-type performance", typed);
+  if (!result.subjectBreakdown && !result.chapterBreakdown && !result.questionTypeBreakdown && !Number.isFinite(Number(result.elapsedSeconds))) {
+    const unavailable = document.createElement("p");
+    unavailable.textContent = "A detailed performance report is not available for this attempt.";
+    report.appendChild(unavailable);
+  }
+  panel.appendChild(report);
+
+  if (result.answersReleased === false) {
+    const notice = document.createElement("p");
+    notice.className = "release-notice";
+    notice.textContent = result.answerReleasePolicy === "after_scheduled_end"
+      ? "Correct answers and explanations will become available after the scheduled examination closing time."
+      : "The administrator will release correct answers and explanations when ready.";
+    panel.appendChild(notice);
+    if (result.attemptId) {
+      const refresh = document.createElement("button");
+      refresh.className = "btn btn-primary";
+      refresh.textContent = "Check for Released Answers";
+      refresh.addEventListener("click", async () => {
+        refresh.disabled = true;
+        refresh.textContent = "Checking…";
+        try {
+          const latest = await getMyExamAttemptResult({attemptId: result.attemptId});
+          showResult(latest.data || {});
+        } catch (error) {
+          refresh.disabled = false;
+          refresh.textContent = "Check for Released Answers";
+          const message = document.createElement("p");
+          message.textContent = errorText(error);
+          panel.appendChild(message);
+        }
+      });
+      panel.appendChild(refresh);
+    }
+  } else if (Array.isArray(result.questionSnapshot)) {
+    const review = document.createElement("details");
+    review.className = "review-section";
+    const reviewSummary = document.createElement("summary");
+    reviewSummary.textContent = "Answer Review";
+    review.appendChild(reviewSummary);
+    result.questionSnapshot.forEach((q, index) => {
+      const row = document.createElement("section");
+      row.className = "review-item";
+      const prompt = document.createElement("p");
+      prompt.className = "review-question";
+      prompt.textContent = `${index + 1}. ${q.text || "Question"}`;
+      const type = q.questionType || "single";
+      const typeLine = document.createElement("p");
+      typeLine.className = "review-meta";
+      typeLine.textContent = type === "multiple" ? "Multiple Correct" : type === "numerical" ? "Numerical Answer" : "Single Correct";
+      const answer = document.createElement("p");
+      if (type === "multiple") {
+        const format = indices => (indices || []).map(i => `${String.fromCharCode(65 + i)}. ${q.options?.[i] ?? ""}`).join("; ") || "Not attempted";
+        answer.textContent = `Your answer: ${format(q.selectedIndices)} · Correct answer: ${format(q.correctIndices)}`;
+      } else if (type === "numerical") {
+        answer.textContent = `Your answer: ${q.response || "Not attempted"} · Correct answer: ${q.correctAnswer ?? "Unavailable"}${q.tolerance == null ? "" : ` (tolerance ±${q.tolerance})`}`;
+      } else {
+        answer.textContent = `Your answer: ${q.options?.[q.selectedIndex] ?? "Not attempted"} · Correct answer: ${q.options?.[q.correctIndex] ?? "Unavailable"}`;
+      }
+      const status = document.createElement("p");
+      status.className = "review-status";
+      status.textContent = `${String(q.status || "").toUpperCase()} · ${q.marksAwarded ?? 0} marks`;
+      row.append(prompt, typeLine, answer, status);
+      if (q.explanation) {
+        const explanation = document.createElement("p");
+        explanation.className = "review-explanation";
+        explanation.textContent = `Explanation: ${q.explanation}`;
+        row.appendChild(explanation);
+      }
+      review.appendChild(row);
+    });
+    panel.appendChild(review);
+  }
+
+  const back = document.createElement("button");
+  back.className = "btn btn-primary";
+  back.textContent = historicalReview ? "Return to Commercial Dashboard" : "Return to Student Portal";
+  back.addEventListener("click", () => location.replace(historicalReview ? "commercial-dashboard.html" : "student-portal.html"));
+  panel.appendChild(back);
+  ui.result.replaceChildren(panel);
+  if (window.MathJax?.typesetPromise) window.MathJax.typesetPromise([panel]).catch(() => {});
 }
 async function submitCurrentAttempt(auto=false) {
   if(!exam||submitted||submitting)return;
@@ -263,19 +436,32 @@ function initializeExam(data) {
   showTabSwitchWarning();
 }
 async function initializeForUser(user){
-  if(!user){location.replace("student-login.html");return;}if(initializedUid===user.uid)return;initializedUid=user.uid;
-  ui.loadingMessage.textContent="Verifying student approval…";const snap=await getDoc(doc(db,"students",user.uid));if(!snap.exists()||snap.data().status!=="approved"){location.replace("student-login.html");return;}student={uid:user.uid,...snap.data()};
-  ui.loadingMessage.textContent="Restoring your active examination…";const response=await getActiveExamSession();if(!response.data?.active){location.replace("secure-exam.html");return;}  const activeData = response.data;
-  let instructions = null;
-  try { instructions = sessionStorage.getItem("pmc-cbt-instructions:" + activeData.examId); } catch (_) {}
-  if (instructions === null) {
-   try { const examSnapshot = await getDoc(doc(db, "exams", activeData.examId)); if (examSnapshot.exists()) instructions = String(examSnapshot.data().instructions || ""); }
-   catch (error) { console.warn("Could not reload examination instructions:", error); }
+  if(!user){let commercial=false;try{commercial=sessionStorage.getItem("pmc-cbt-commercial-entry")==="1";}catch(_){}location.replace(commercial?"commercial-login.html":"student-login.html");return;}if(initializedUid===user.uid)return;
+  ui.loadingMessage.textContent="Verifying your examination account…";
+  if(reviewAttemptId) {
+    historicalReview = true;
+    document.getElementById("examApp")?.classList.add("historical-review");
+    initializedUid = user.uid;
+    ui.loadingMessage.textContent = "Loading your submitted examination review…";
+    const result = await getMyExamAttemptResult({ attemptId: reviewAttemptId });
+    const attempt = result.data || {};
+    ui.title.textContent = "Examination review";
+    ui.student.textContent = String(attempt.studentName || "Commercial student");
+    ui.timer.textContent = "SUBMITTED";
+    showResult(attempt);
+    return;
   }
-  activeData.instructions = instructions == null ? "" : String(instructions);
+  initializedUid = user.uid;
+  const response=await getActiveExamSession();
+  if(!response.data?.active){location.replace(response.data?.candidateType==="commercial"?"commercial-dashboard.html":"secure-exam.html");return;}
+  const activeData=response.data;
+  student={uid:user.uid,name:String(activeData.studentName||"Student"),class:String(activeData.studentClass||"")};
+  let instructions="";
+  try { instructions=sessionStorage.getItem("pmc-cbt-instructions:"+activeData.examId)||""; } catch (_) {}
+  activeData.instructions=String(instructions);
   initializeExam(activeData);
 }
 window.addEventListener("offline",()=>{ui.network.textContent="Offline · changes will wait to synchronize";if(!submitted)setSave("Offline · waiting to sync","pending");});
 window.addEventListener("online",()=>{ui.network.textContent="Connection restored";if(!exam||submitted)return;if(Date.now()+exam.serverTimeOffsetMillis>=exam.deadlineMillis){deadlineReached=true;submitCurrentAttempt(true);}else flushSaves();});
 ui.network.textContent=navigator.onLine?"Online":"Offline";ui.save.addEventListener("click",()=>{if(!exam||submitted)return;if(revisionConflict){location.reload();return;}if(navigator.onLine)flushSaves();});
-onAuthStateChanged(auth,user=>{initializeForUser(user).catch(error=>{console.error("Unable to restore Secure CBT:",error);initializedUid="";ui.loadingMessage.textContent=`Unable to restore the active examination: ${errorText(error)}. Restore your connection and reload this page.`;setSave("Session recovery needs attention","failed");});});
+onAuthStateChanged(auth,user=>{initializeForUser(user).catch(error=>{console.error(historicalReview?"Unable to load historical examination review:":"Unable to restore Secure CBT:",error);initializedUid="";ui.loadingMessage.textContent=historicalReview?`Unable to load this submitted review: ${errorText(error)}. Please return to your dashboard and try again.`:`Unable to restore the active examination: ${errorText(error)}. Restore your connection and reload this page.`;if(historicalReview){ui.save.textContent="";ui.save.className="save-status";}else setSave("Session recovery needs attention","failed");});});

@@ -14,7 +14,7 @@ header .bar{display:flex;align-items:center;justify-content:space-between;gap:14
 main{max-width:1000px;margin:24px auto;padding:0 16px 32px}.welcome,.panel{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px;margin-bottom:18px}
 .welcome{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.welcome h2{margin:0 0 5px}.welcome p{margin:0;color:var(--muted)}.panel h2{margin:0 0 7px;color:var(--navy)}.intro{margin:0 0 14px;color:var(--muted);line-height:1.5}
 .exam-card,.history-card{border:1px solid var(--line);border-radius:9px;padding:15px;margin:10px 0;background:#fff}.exam-card h3,.history-card h3{margin:0 0 7px;color:var(--navy)}.meta{margin:0 0 12px;color:var(--muted);font-size:13px;line-height:1.5}.availability-label{display:inline-block;margin:0 0 8px;padding:4px 8px;border-radius:6px;font-size:12px;font-weight:700}.availability-upcoming{background:#eff6ff;color:#1d4ed8}.availability-available{background:#ecfdf3;color:#166534}.availability-closed{background:#f1f5f9;color:#475569}.availability-submitted{background:#ecfdf3;color:#166534}
-button{border:0;border-radius:7px;padding:10px 15px;background:var(--blue);color:#fff;font-weight:700;cursor:pointer}button:disabled{opacity:.55;cursor:not-allowed}.secondary{background:#fff;color:var(--navy);border:1px solid #cbd5e1}.status{margin:12px 0;color:var(--muted);line-height:1.5}.empty{padding:15px;background:#f8fafc;border-radius:8px;color:var(--muted)}.history-card details summary{cursor:pointer;font-weight:700;color:var(--navy)}.review-item{padding:11px 0;border-top:1px solid var(--line)}.review-item p{margin:6px 0;line-height:1.5;font-size:13px}.review-item mjx-container[display="true"]{max-width:100%;overflow-x:auto;overflow-y:hidden;padding:2px 0}.result-line{font-weight:700;color:var(--green)}footer{text-align:center;color:var(--muted);font-size:12px;padding:18px}
+button{border:0;border-radius:7px;padding:10px 15px;background:var(--blue);color:#fff;font-weight:700;cursor:pointer}button:disabled{opacity:.55;cursor:not-allowed}.secondary{background:#fff;color:var(--navy);border:1px solid #cbd5e1}.status{margin:12px 0;color:var(--muted);line-height:1.5}.empty{padding:15px;background:#f8fafc;border-radius:8px;color:var(--muted)}.history-card details summary{cursor:pointer;font-weight:700;color:var(--navy)}.review-item{padding:11px 0;border-top:1px solid var(--line)}.review-item p{margin:6px 0;line-height:1.5;font-size:13px}.review-item mjx-container[display="true"]{max-width:100%;overflow-x:auto;overflow-y:hidden;padding:2px 0}.result-line{font-weight:700;color:var(--green)}.history-performance-table-wrap{width:100%;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;margin:8px 0 16px;border:1px solid var(--line);border-radius:7px}.history-performance-table-wrap table{width:max-content;min-width:100%;border-collapse:collapse;margin:0;font-size:13px}.history-performance-table-wrap th,.history-performance-table-wrap td{white-space:nowrap}footer{text-align:center;color:var(--muted);font-size:12px;padding:18px}
 .instructions-dialog{width:min(720px,calc(100% - 28px));max-height:min(82vh,760px);border:0;border-radius:14px;padding:0;box-shadow:0 22px 70px rgba(15,23,42,.28);color:#172b4d}
 .instructions-dialog::backdrop{background:rgba(15,23,42,.58)}
 .instructions-dialog-inner{padding:20px}
@@ -46,9 +46,9 @@ button{border:0;border-radius:7px;padding:10px 15px;background:var(--blue);color
 <script type="module">
 import { auth, db, functions } from "./js/firebase-client.js";
 import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
-import { doc, getDoc, collection, query, where, getDocs } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
+import { doc, getDoc } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
-const $=id=>document.getElementById(id), startExam=httpsCallable(functions,"startExam"), getActiveExamSession=httpsCallable(functions,"getActiveExamSession"), getAvailableSecureExams=httpsCallable(functions,"getAvailableSecureExams");
+const $=id=>document.getElementById(id), startExam=httpsCallable(functions,"startExam"), getActiveExamSession=httpsCallable(functions,"getActiveExamSession"), getAvailableSecureExams=httpsCallable(functions,"getAvailableSecureExams"), getMyPmcExamHistory=httpsCallable(functions,"getMyPmcExamHistory"), getMyExamAttemptResult=httpsCallable(functions,"getMyExamAttemptResult");
 let student=null;
 function message(value,error=false){$("examMessage").textContent=value;$("examMessage").style.color=error?"#b42318":"#64748b";}
 function empty(container,text){const p=document.createElement("p");p.className="empty";p.textContent=text;container.replaceChildren(p);}
@@ -109,6 +109,43 @@ function formatDateTimeIST(value) {
  if (!date || !Number.isFinite(date.getTime())) return "Submitted";
  return new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "long", timeStyle: "short" }).format(date) + " IST";
 }
+function renderPerformanceReport(container, attempt) {
+ const report = document.createElement("details"); report.className = "performance-report-history";
+ const summary = document.createElement("summary"); summary.textContent = "View Mathematical Performance Report"; report.appendChild(summary);
+ const intro = document.createElement("p"); intro.className = "meta";
+ intro.textContent = "Saved analysis from this submitted attempt."; report.appendChild(intro);
+ if (Number.isFinite(Number(attempt.elapsedSeconds))) {
+  const pace = document.createElement("p"); const elapsed = Math.max(0, Number(attempt.elapsedSeconds));
+  pace.textContent = "Elapsed time: " + Math.floor(elapsed / 60) + "m " + (elapsed % 60) + "s · Average pace: " + (Number(attempt.averageSecondsPerQuestion) || 0) + "s per question";
+  report.appendChild(pace);
+ }
+ const addBreakdown = (title, data) => {
+  if (!data || !Object.keys(data).length) return;
+  const heading = document.createElement("h4"); heading.textContent = title; report.appendChild(heading);
+  const table = document.createElement("table"); table.style.cssText = "width:100%;border-collapse:collapse;margin:8px 0 16px;font-size:13px";
+  const body = document.createElement("tbody");
+  [["Area","Questions","Marks","Correct","Incorrect","Partial","Unattempted"], ...Object.entries(data).sort((x,y)=>x[0].localeCompare(y[0])).map(([name,item])=>[name,item.total??0,item.score??"—",item.correct??0,item.incorrect??0,item.partial??0,item.unattempted??0])].forEach((values,index)=>{
+   const row=document.createElement("tr"); values.forEach(value=>{const cell=document.createElement(index===0?"th":"td");cell.textContent=String(value);cell.style.cssText="text-align:left;padding:7px;border-bottom:1px solid #dbe4f0";row.appendChild(cell);});body.appendChild(row);
+  });
+  table.appendChild(body);
+  const tableWrap=document.createElement("div");
+  tableWrap.className="history-performance-table-wrap";
+  tableWrap.setAttribute("role","region");
+  tableWrap.setAttribute("aria-label",title+" table; scroll horizontally to see all columns");
+  tableWrap.tabIndex=0;
+  tableWrap.appendChild(table);
+  report.appendChild(tableWrap);
+ };
+ addBreakdown("Subject-wise performance", attempt.subjectBreakdown);
+ addBreakdown("Chapter / topic performance", attempt.chapterBreakdown);
+ const labels={single:"Single-correct MCQ",multiple:"Multiple-correct MCQ",numerical:"Numerical"};
+ const typed={}; Object.entries(attempt.questionTypeBreakdown||{}).forEach(([key,value])=>typed[labels[key]||key]=value);
+ addBreakdown("Question-type performance", typed);
+ if (!attempt.subjectBreakdown && !attempt.chapterBreakdown && !attempt.questionTypeBreakdown && !Number.isFinite(Number(attempt.elapsedSeconds))) {
+  const unavailable=document.createElement("p"); unavailable.textContent="A detailed performance report is not available for this older attempt."; report.appendChild(unavailable);
+ }
+ container.appendChild(report);
+}
 function renderReview(container, attempt) {
  const card = document.createElement("article"); card.className = "history-card";
  if (attempt.attemptId) card.id = "exam-attempt-" + attempt.attemptId;
@@ -117,16 +154,49 @@ function renderReview(container, attempt) {
  meta.textContent = `${attempt.totalQuestions || 0} questions · Score ${attempt.score ?? 0}/${attempt.maxScore ?? 0} · ${attempt.percentage ?? 0}% · ${attempt.correctCount ?? 0} correct · ${attempt.incorrectCount ?? 0} incorrect · ${attempt.unattemptedCount ?? 0} unattempted`;
  const result = document.createElement("p"); result.className = "result-line"; result.textContent = formatDateTimeIST(attempt.submittedAt);
  const details = document.createElement("details"); const summary = document.createElement("summary"); summary.textContent = "View answer review"; details.appendChild(summary);
- details.addEventListener("toggle", async () => { if (!details.open || details.dataset.mathTypeset === "true") return; try { if (await waitForMathJax()) { await window.MathJax.typesetPromise([details]); details.dataset.mathTypeset = "true"; } } catch (error) { console.error("Secure CBT answer-review MathJax error:", error); } });
- (attempt.questionSnapshot || []).forEach((q, index) => {
-  const row = document.createElement("div"); row.className = "review-item";
-  const prompt = document.createElement("p"); prompt.textContent = `${index + 1}. ${q.text || "Question"}`;
-  const type = q.questionType || "single"; const typeLine = document.createElement("p"); typeLine.className = "meta"; typeLine.textContent = type === "multiple" ? "Multiple Correct" : type === "numerical" ? "Numerical Answer" : "Single Correct";
-  const answer = document.createElement("p"); answer.textContent = historicalAnswerText(q);
-  const status = document.createElement("p"); status.textContent = `${String(q.status || "").toUpperCase()} · ${q.marksAwarded ?? 0} marks`;
-  row.append(prompt, typeLine, answer, status);
-  if (q.explanation) { const explanation = document.createElement("p"); explanation.textContent = `Explanation: ${q.explanation}`; row.appendChild(explanation); }
-  details.appendChild(row);
+ const loading = document.createElement("p"); loading.className = "meta"; loading.textContent = "Open to load the secured review."; details.appendChild(loading);
+ details.addEventListener("toggle", async () => {
+  if (!details.open || details.dataset.loaded === "true" || details.dataset.loading === "true") return;
+  details.dataset.loading = "true"; loading.textContent = "Loading your authorised result…";
+  try {
+   const response = await getMyExamAttemptResult({ attemptId: attempt.attemptId });
+   const fullAttempt = response.data || {};
+   details.replaceChildren(summary);
+   if (!fullAttempt.answersReleased) {
+    const notice = document.createElement("p"); notice.className = "meta";
+    notice.textContent = "The answer key and explanations have not yet been released. Your submitted responses and performance report are shown below.";
+    details.appendChild(notice);
+   }
+   (fullAttempt.questionSnapshot || []).forEach((q, index) => {
+    const row = document.createElement("div"); row.className = "review-item";
+    const prompt = document.createElement("p"); prompt.textContent = `${index + 1}. ${q.text || "Question"}`;
+    const type = q.questionType || "single"; const typeLine = document.createElement("p"); typeLine.className = "meta"; typeLine.textContent = type === "multiple" ? "Multiple Correct" : type === "numerical" ? "Numerical Answer" : "Single Correct";
+    const answer = document.createElement("p");
+    if (fullAttempt.answersReleased) answer.textContent = historicalAnswerText(q);
+    else if (type === "multiple") answer.textContent = "Your answer: " + formatMultipleReviewAnswer(q.options, q.selectedIndices) + " · Correct answer: Not yet released";
+    else if (type === "numerical") answer.textContent = "Your answer: " + (q.response == null || String(q.response).trim() === "" ? "Not attempted" : String(q.response)) + " · Correct answer: Not yet released";
+    else answer.textContent = "Your answer: " + (Number.isInteger(q.selectedIndex) && q.selectedIndex >= 0 ? (q.options?.[q.selectedIndex] ?? "Unavailable") : "Not attempted") + " · Correct answer: Not yet released";
+    const status = document.createElement("p"); status.textContent = `${String(q.status || "").toUpperCase()} · ${q.marksAwarded ?? 0} marks`;
+    row.append(prompt, typeLine, answer, status);
+    if (fullAttempt.answersReleased && q.explanation) { const explanation = document.createElement("p"); explanation.textContent = `Explanation: ${q.explanation}`; row.appendChild(explanation); }
+    details.appendChild(row);
+   });
+   renderPerformanceReport(card, fullAttempt);
+   details.dataset.loaded = "true";
+   if (await waitForMathJax()) {
+    // Typeset the opened review subtree once. Passing both a parent and its
+    // nested <details> element can make MathJax process overlapping roots.
+    try {
+     await window.MathJax.typesetPromise([details]);
+    } catch (error) {
+     console.error("Secure CBT historical review MathJax typesetting failed:", error);
+    }
+   }
+  } catch (error) {
+   loading.textContent = error?.message || "Unable to load this result. Close and reopen to retry.";
+   if (!loading.isConnected) details.appendChild(loading);
+   console.error("Secure CBT historical review load failed:", error);
+  } finally { details.dataset.loading = "false"; }
  });
  card.append(heading, meta, result, details); container.appendChild(card);
 }
@@ -143,10 +213,11 @@ let publishedExamsForDisplay = [];
 let attemptsByExam = new Map();
 let availabilityRefreshTimer = null;
 
-function studentExamAvailability(exam, nowMillis, submittedAttempts) {
+function studentExamAvailability(exam, nowMillis) {
  const start = examDateValue(exam.scheduledStart), end = examDateValue(exam.scheduledEnd);
  const allowed = exam.attemptsAllowed === "unlimited" ? Infinity : Math.max(1, Number(exam.attemptsAllowed) || 1);
- if (submittedAttempts.length >= allowed) return { state: "submitted", label: "Attempt Submitted", detail: "You have used all " + allowed + " allowed attempt(s).", canStart: false };
+ const used = Math.max(0, Number(exam.attemptsUsed) || 0);
+ if (used >= allowed) return { state: "submitted", label: "Attempt Limit Reached", detail: "You have used all " + allowed + " allowed attempt(s).", canStart: false };
  if (exam.manuallyClosed === true) return { state: "closed", label: "Closed", detail: "Closed by the institute. New attempts are not available.", canStart: false };
  if (start && nowMillis < start.getTime()) return { state: "upcoming", label: "Upcoming", detail: "Opens " + formatExamTimeIST(start), canStart: false };
  if (end && nowMillis >= end.getTime()) return { state: "closed", label: "Closed", detail: "Closed " + formatExamTimeIST(end), canStart: false };
@@ -157,7 +228,7 @@ function renderExamCards() {
  if (!publishedExamsForDisplay.length) { empty(host, "No published examinations are currently available for your class."); return; }
  publishedExamsForDisplay.forEach(item => {
   const id = item.id, exam = item.exam, attempts = attemptsByExam.get(id) || [];
-  const availability = studentExamAvailability(exam, Date.now(), attempts);
+  const availability = studentExamAvailability(exam, Date.now());
   const card = document.createElement("article"); card.className = "exam-card";
   const title = document.createElement("h3"); title.textContent = exam.title || "Secure Examination";
   const status = document.createElement("span"); status.className = "availability-label availability-" + availability.state; status.textContent = availability.label;
@@ -181,16 +252,30 @@ function renderExamCards() {
 }
 async function loadExams() {
  const response = await getAvailableSecureExams();
- publishedExamsForDisplay = (response.data?.exams || []).map(exam => ({ id: exam.id, exam }));
+ const payload = response.data || {};
+ const exams = payload.exams;
+ const validUsage = exam => Number.isFinite(Number(exam?.attemptsUsed))
+  && Number(exam.attemptsUsed) >= 0
+  && (exam.attemptsAllowed === "unlimited"
+   || (Number.isInteger(Number(exam.attemptsAllowed)) && Number(exam.attemptsAllowed) >= 1));
+ if (payload.contractVersion !== 2 || !Array.isArray(exams) || exams.some(exam => !validUsage(exam))) {
+  throw new Error("Secure Examination services are on incompatible versions. The examination list has been disabled to protect attempt limits. Please contact the institute.");
+ }
+ publishedExamsForDisplay = exams.map(exam => ({ id: exam.id, exam }));
+ const requestedExamId = new URLSearchParams(location.search).get("examId");
+ if (requestedExamId) publishedExamsForDisplay = publishedExamsForDisplay.filter(item => item.id === requestedExamId);
  renderExamCards();
  if (availabilityRefreshTimer) window.clearInterval(availabilityRefreshTimer);
  availabilityRefreshTimer = window.setInterval(() => { if (!document.hidden) renderExamCards(); }, 15000);
 }
 async function loadHistory() {
  const host = $("examHistory"); host.replaceChildren();
- const snap = await getDocs(query(collection(db, "examAttempts"), where("studentUid", "==", student.uid)));
- const attempts = snap.docs.map(d => ({ ...d.data(), attemptId: d.id }))
-  .sort((a,b) => (b.submittedAt?.toMillis?.() || 0) - (a.submittedAt?.toMillis?.() || 0));
+ const response = await getMyPmcExamHistory();
+ const payload = response.data || {};
+ if (payload.contractVersion !== 2 || !Array.isArray(payload.attempts)) {
+  throw new Error("Examination history service is on an incompatible version.");
+ }
+ const attempts = payload.attempts;
  attemptsByExam = new Map();
  attempts.forEach(attempt => {
   if (!attempt.examId) return;
@@ -217,9 +302,23 @@ onAuthStateChanged(auth, async user => {
   const active = await getActiveExamSession();
   if (active.data?.active) { location.replace("exam-player.html"); return; }
   message("No examination is currently in progress. Choose an available examination below.");
-  await loadHistory();
-  await loadExams();
- } catch (e) { console.error(e); message("Unable to load the examination centre. Please try again.", true); }
+  // History and exam availability are independent services. A history failure
+  // must not prevent the student from seeing or starting an available exam.
+  try {
+   await loadHistory();
+  } catch (historyError) {
+   console.error("Unable to load Secure CBT history:", historyError);
+   const historyHost = $("examHistory");
+   empty(historyHost, "Examination history is temporarily unavailable. Please try again later.");
+  }
+  try {
+   await loadExams();
+  } catch (examError) {
+   console.error("Unable to load available Secure CBT examinations:", examError);
+   $("examList").replaceChildren();
+   message(examError?.message || "Unable to load available examinations. Please try again.", true);
+  }
+ } catch (e) { console.error(e); message("Unable to verify your student account or examination session. Please try again.", true); }
 });
 $("logout").addEventListener("click",async()=>{await signOut(auth);location.replace("student-login.html");});$("backToPortal").addEventListener("click",()=>location.assign("student-portal.html"));
 </script></body></html>

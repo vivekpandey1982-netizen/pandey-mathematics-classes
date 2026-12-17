@@ -41,8 +41,9 @@ test('player renders checkbox and numerical controls and clears either typed res
 
 test('manual submission includes typed responses and answer review supports both typed types', () => {
   assert.match(player, /submitExam\(\{sessionId:exam\.sessionId,answers:\[\.\.\.exam\.answers\],responses:/);
-  assert.match(player, /q\.questionType==="multiple"/);
-  assert.match(player, /q\.questionType==="numerical"/);
+  assert.match(player, /const type = q\.questionType \|\| "single"/);
+  assert.match(player, /type === "multiple"/);
+  assert.match(player, /type === "numerical"/);
 });
 
 test('admin builder exposes single, multiple and numerical question authoring', () => {
