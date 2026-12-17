@@ -248,24 +248,30 @@ test('Commercial attempt history returns the same saved performance breakdown an
 
 test('Razorpay checkout reservation reuses one unique receipt for concurrent and interrupted requests', () => {
   const create = source.slice(source.indexOf('exports.createRazorpayOrder'), source.indexOf('exports.verifyRazorpayPayment'));
-  assert.match(source, /function commercialCheckoutLockId\(uid, seriesId\)/);
-  assert.match(create, /commercialCheckoutLocks\\//);
-  assert.match(create, /db\\.runTransaction/);
-  assert.match(create, /receipt: 'pmc_' \\+ proposedPaymentId/);
-  assert.match(create, /orders\\?receipt=/);
-  assert.match(create, /order\\.receipt !== reservation\\.receipt/);
-  assert.match(create, /Another concurrent invocation may have created this unique receipt/);
-  assert.match(create, /saved\\.status === 'paid'/);
-  assert.match(create, /Number\\(lock\\.amountPaise\\) !== amountPaise/);
+  assert.ok(source.includes('function commercialCheckoutLockId(uid, seriesId)'));
+  for (const fragment of [
+    'commercialCheckoutLocks/',
+    'db.runTransaction',
+    "receipt: 'pmc_' + proposedPaymentId",
+    'orders?receipt=',
+    'order.receipt !== reservation.receipt',
+    'Another concurrent invocation may have created this unique receipt',
+    "saved.status === 'paid'",
+    'Number(lock.amountPaise) !== amountPaise'
+  ]) assert.ok(create.includes(fragment), 'checkout code includes ' + fragment);
 });
 
 test('Razorpay capture processing cannot replace a different already-recorded payment', () => {
   const verify = source.slice(source.indexOf('exports.verifyRazorpayPayment'), source.indexOf('exports.razorpayWebhook'));
   const webhook = source.slice(source.indexOf('exports.razorpayWebhook'));
-  assert.match(verify, /record\\.razorpayPaymentId && record\\.razorpayPaymentId !== paymentGatewayId/);
-  assert.match(verify, /latest\\.data\\(\\)\\.razorpayPaymentId !== paymentGatewayId/);
-  assert.match(webhook, /sameRecordedCapture/);
-  assert.match(webhook, /paymentRecord\\?\\.status === 'created' \\|\\| sameRecordedCapture/);
-  assert.match(webhook, /lastFailureCode/);
-  assert.doesNotMatch(webhook, /status: 'failed'/);
+  for (const fragment of [
+    'record.razorpayPaymentId && record.razorpayPaymentId !== paymentGatewayId',
+    'latest.data().razorpayPaymentId !== paymentGatewayId'
+  ]) assert.ok(verify.includes(fragment), 'verification code includes ' + fragment);
+  for (const fragment of [
+    'sameRecordedCapture',
+    "paymentRecord?.status === 'created' || sameRecordedCapture",
+    'lastFailureCode'
+  ]) assert.ok(webhook.includes(fragment), 'webhook code includes ' + fragment);
+  assert.ok(!webhook.includes("status: 'failed'"), 'failed attempts remain retryable');
 });
