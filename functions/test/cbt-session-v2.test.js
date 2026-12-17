@@ -1191,3 +1191,65 @@ test('getMyExamAttemptResult rejects a deactivated PMC account', async () => {
     error => error.code === 'permission-denied'
   );
 });
+
+
+test('Legacy PMC history keeps attempts without candidateType and remains reviewable after exam catalogue removal', async () => {
+  seedMixedSession();
+  const attemptId = 'attempt-legacy-history';
+  const submittedAt = MockTimestamp.now();
+  store.set('examSessions/session-phase3', {
+    ...store.get('examSessions/session-phase3'),
+    status: 'submitted',
+    attemptId
+  });
+  store.set('examAttempts/' + attemptId, {
+    studentUid,
+    sessionId: 'session-phase3',
+    examId: 'exam-phase3',
+    examTitle: 'Legacy PMC Examination',
+    score: 8,
+    maxScore: 12,
+    percentage: 66.67,
+    totalQuestions: 3,
+    submittedAt,
+    answerReleasePolicy: 'immediate',
+    questionSnapshot: [{ text: 'Legacy saved question', correctIndex: 2, explanation: 'Saved explanation' }]
+  });
+
+  const history = await functions.getMyPmcExamHistory({ ...auth, data: {} });
+  assert.equal(history.attempts.length, 1);
+  assert.equal(history.attempts[0].attemptId, attemptId);
+  assert.equal(history.attempts[0].examTitle, 'Legacy PMC Examination');
+
+  // The active catalogue entry is no longer present, but the attempt retains
+  // its own question snapshot and can still be opened by its owner.
+  store.delete('exams/exam-phase3');
+  const result = await functions.getMyExamAttemptResult({ ...auth, data: { attemptId } });
+  assert.equal(result.attemptId, attemptId);
+  assert.equal(result.answersReleased, true);
+  assert.equal(result.questionSnapshot[0].correctIndex, 2);
+  assert.equal(result.questionSnapshot[0].explanation, 'Saved explanation');
+});
+
+test('Legacy PMC history infers candidate type from its linked session and excludes commercial attempts', async () => {
+  seedMixedSession();
+  const submittedAt = MockTimestamp.now();
+  store.set('examSessions/legacy-pmc-session', {
+    studentUid, examId: 'exam-phase3', status: 'submitted', attemptId: 'legacy-pmc-attempt'
+  });
+  store.set('examAttempts/legacy-pmc-attempt', {
+    studentUid, sessionId: 'legacy-pmc-session', examId: 'exam-phase3',
+    examTitle: 'Legacy PMC', score: 4, submittedAt
+  });
+  store.set('examSessions/legacy-commercial-session', {
+    studentUid, examId: 'exam-phase3', status: 'submitted', attemptId: 'legacy-commercial-attempt',
+    candidateType: 'commercial'
+  });
+  store.set('examAttempts/legacy-commercial-attempt', {
+    studentUid, sessionId: 'legacy-commercial-session', examId: 'exam-phase3',
+    examTitle: 'Legacy Commercial', score: 12, submittedAt
+  });
+
+  const history = await functions.getMyPmcExamHistory({ ...auth, data: {} });
+  assert.deepEqual(history.attempts.map(attempt => attempt.attemptId), ['legacy-pmc-attempt']);
+});

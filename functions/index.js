@@ -1208,8 +1208,11 @@ exports.getMyExamAttemptResult = onCall({ region: REGION }, async (request) => {
   // Deliberately do not recheck purchase entitlement: a completed attempt remains
   // part of the student's academic record if a commercial entitlement is later revoked.
   await assertSessionIdentity(request, uid, session);
-  if (!examSnap.exists) throw new HttpsError('not-found', 'The examination is no longer available.');
-  return studentFacingAttempt({ ...attempt, attemptId }, examSnap.data(), Timestamp.now());
+  // Historical attempts remain reviewable even if an administrator later removes
+  // the original exam from the active catalogue. The immutable questionSnapshot
+  // on the attempt is sufficient for review; the exam document is only needed
+  // when it still exists to supply current release-policy metadata.
+  return studentFacingAttempt({ ...attempt, attemptId }, examSnap.exists ? examSnap.data() : {}, Timestamp.now());
 });
 
 // PMC-owned attempt history. Return summaries only; detailed review is loaded
