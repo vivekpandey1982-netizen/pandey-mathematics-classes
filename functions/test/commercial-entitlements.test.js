@@ -181,7 +181,7 @@ test('Commercial attempt cards link to the existing authenticated attempt-review
   assert.match(dashboard, /exam-player\.html\?reviewAttemptId=/);
   assert.match(dashboard, /encodeURIComponent\(attempt\.attemptId\)/);
   assert.match(player, /getMyExamAttemptResult\(\{ attemptId: reviewAttemptId \}\)/);
-  assert.match(player, /historicalReview\s*\?\s*"Submitted examination review"/);
+  assert.match(player, /historicalReview\s*\?\s*"Examination Review"\s*:\s*"Examination submitted"/);
   assert.match(player, /Return to Commercial Dashboard/);
   assert.match(player, /getActiveExamSession\(\)/);
 });
