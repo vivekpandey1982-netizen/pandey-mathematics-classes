@@ -12,9 +12,7 @@ PRODUCTION_BRANCH="cloudflare-preview"
 
 if [[ "$BRANCH" == "$PRODUCTION_BRANCH" ]]; then
   echo "Building Cloudflare production branch with production Firebase."
-
   python3 tools/build.py --target production --confirm-production-build
-
   python3 - <<'PY'
 import json
 from pathlib import Path
@@ -25,6 +23,7 @@ print("Verified Firebase production project:", manifest["firebaseProjectId"])
 PY
 else
   ALLOWED_STAGING_BRANCHES=(
+    "cloudflare-preproduction"
     "feature/commercial-student-accounts-v1"
     "feature/razorpay-payment-integration-v1"
     "feature/commercial-test-series-entitlements-v1"
@@ -50,7 +49,6 @@ else
   rm -rf dist/production/public
   mkdir -p dist/production
   cp -a dist/staging/public dist/production/public
-
   python3 - <<'PY'
 import json
 from pathlib import Path
