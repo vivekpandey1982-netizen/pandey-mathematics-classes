@@ -18,6 +18,7 @@ on:
       - "firestore.rules"
       - "firestore.indexes.json"
       - "firebase.staging.deploy.json"
+      - "firebase.production.deploy.json"
       - ".github/workflows/cloud-functions-tests.yml"
   push:
     branches-ignore:
@@ -78,6 +79,10 @@ jobs:
         env:
           RUN_FIRESTORE_RULES_TESTS: "1"
         run: ./functions/node_modules/.bin/firebase emulators:exec --only firestore --project demo-pmc-commercial-rules --config firebase.staging.deploy.json "node functions/test/commercial-student-firestore-rules.test.js"
+
+      - name: Validate production release configuration (read-only; no deployment)
+        working-directory: .
+        run: python3 tools/validate-production-release.py
 
       - name: Build PMC for Firebase Staging
         working-directory: .
