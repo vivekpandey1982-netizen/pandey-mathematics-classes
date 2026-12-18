@@ -39,26 +39,29 @@ requires a separate explicit approval.
 9. After deployment, verify all 30 function states and run the production smoke tests
    against a controlled admin/student test workflow.
 
-## Remaining release gate: Firebase CLI configuration
+## Deployment configuration and guarded script
 
-The source branch has the environment profiles under `config/firebase.*.json`, but the
-repository path `firebase.json` was not present when inspected for this package. These
-environment profiles are frontend build configuration; they do not, by themselves,
-establish the Firebase CLI Functions source mapping.
+The repository contains `firebase.production.template.json`. It maps Functions to the
+committed `functions/` source and declares Node.js 22. The file also declares Firestore
+and Hosting configuration, but the Stage A script explicitly selects only the 30
+allowlisted Functions, so those other services are not deployed.
 
-Before issuing a final executable command, confirm the actual Firebase CLI config used
-for the previously successful staging Functions deployment. In particular, verify:
+The guarded executable is
+`tools/deploy-production-functions-stage-a.sh`. From the repository root, run it
+without arguments to perform source/config/allowlist checks, install exact locked
+dependencies with `npm ci`, run the Functions test suite, and print the exact deploy
+command without deploying. It requires the Firebase CLI to be installed, but it does
+not select or change the user's active Firebase project.
 
-- the config file path and its `functions[].source` mapping;
-- the project alias mapping, if any;
-- the deployment working directory;
-- that the config resolves the same `functions/` source whose package lockfile is
-  committed here.
+The script will deploy only when invoked with
+`--confirm-production-deploy`. That flag is reserved for use only after the user has
+reviewed the release plan and explicitly approved production deployment. It pins
+`--project pandey-mathematics-classes` and `--config firebase.production.template.json`,
+and never deploys Hosting, Firestore rules, or indexes.
 
-Do not create a guessed Firebase CLI config or deploy from a different source directory.
-Once this gate is resolved, generate the exact explicit `--only functions:name,...`
-command from the allowlist and validate the command's project/config/source before
-requesting production deployment approval.
+The script validates that the source contains exactly 33 exports: the 30 allowlisted
+functions plus the three excluded Razorpay functions. It also validates runtime and
+source mapping before tests. It does not delete unlisted functions.
 
 ## Separate later work
 
