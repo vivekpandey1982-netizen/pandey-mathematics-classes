@@ -32,7 +32,7 @@ const pkg = JSON.parse(fs.readFileSync('functions/package.json','utf8'));
 const index = fs.readFileSync('functions/index.js','utf8');
 const names = manifest.includedFunctions;
 const excluded = manifest.excludedFunctions;
-const exportsFound = [...index.matchAll(/exports\\.([A-Za-z0-9_]+)\\s*=/g)].map(m=>m[1]);
+const exportsFound = [...index.matchAll(/exports\.([A-Za-z0-9_]+)\s*=/g)].map(m=>m[1]);
 const duplicates = names.filter((n,i)=>names.indexOf(n)!==i);
 const missing = names.filter(n=>!exportsFound.includes(n));
 const unexpected = exportsFound.filter(n=>!names.includes(n) && !excluded.includes(n));
@@ -79,7 +79,7 @@ source = source
   .replace(/^const RAZORPAY_WEBHOOK_SECRET = defineSecret\('RAZORPAY_WEBHOOK_SECRET'\);\\n/m,'')
   .replace(/^const MAX_SERIES_PRICE_PAISE = 10000000;.*\\n/m,'');
 fs.writeFileSync(indexPath,source);
-const exportsFound = [...source.matchAll(/exports\\.([A-Za-z0-9_]+)\\s*=/g)].map(m=>m[1]);
+const exportsFound = [...source.matchAll(/exports\.([A-Za-z0-9_]+)\s*=/g)].map(m=>m[1]);
 const missing = manifest.includedFunctions.filter(n=>!exportsFound.includes(n));
 const extra = exportsFound.filter(n=>!manifest.includedFunctions.includes(n));
 if (missing.length || extra.length || exportsFound.length !== 30) {
@@ -89,7 +89,7 @@ if (/RAZORPAY_KEY_ID|RAZORPAY_KEY_SECRET|RAZORPAY_WEBHOOK_SECRET|defineSecret/.t
   throw new Error('Payment secret declaration remains in Stage A source.');
 }
 const stageConfig = {functions:{source:'functions',runtime:'nodejs22'}};
-fs.writeFileSync(path.resolve('.release-stage-a/firebase.production.stage-a.json'),JSON.stringify(stageConfig,null,2)+'\\n');
+fs.writeFileSync(path.resolve('.release-stage-a/firebase.production.stage-a.json'),JSON.stringify(stageConfig,null,2)+'\n');
 console.log('PASS: isolated source contains exactly 30 approved exports and zero Razorpay secret declarations.');
 NODE
 
