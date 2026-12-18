@@ -34,7 +34,7 @@ def validate_source():
    fail(f'Environment-specific Firebase configuration in HTML: {p.relative_to(SOURCE)}')
  if not (SOURCE/'js'/'firebase-client.js').is_file(): fail('Shared Firebase client missing')
  if not (SOURCE/'exam-player.html').is_file() or not (SOURCE/'js'/'exam-player.js').is_file(): fail('Dedicated CBT player missing')
-def build(target,confirm):
+def build(target,confirm,build_identity=None):
  if target=='production' and not confirm: fail('Production output requires --confirm-production-build; this does not authorize deployment.')
  validate_source(); profile=json.loads((CONFIG/f'firebase.{target}.json').read_text())
  if profile.get('environment')!=target: fail('Target Firebase profile mismatch')
@@ -43,17 +43,21 @@ def build(target,confirm):
  if target=='emulator' and project!='demo-pmc-mathematics-test': fail('Emulator build must use the demo project')
  if target=='production' and project=='demo-pmc-mathematics-test': fail('Production build cannot use emulator project')
  if target=='staging' and project!='pmc-staging-2014': fail('Staging build must use the PMC staging project')
+ if build_identity is None: build_identity=target
+ if build_identity not in ('emulator','staging','production','production-preview'): fail('Unsupported build identity')
+ if build_identity=='production-preview' and target!='production': fail('Production-preview identity requires production Firebase')
+ if build_identity!=target and build_identity!='production-preview': fail('Build identity does not match Firebase target')
  output=DIST/target/'public'
  if output.exists(): shutil.rmtree(output)
  output.parent.mkdir(parents=True,exist_ok=True);shutil.copytree(SOURCE,output)
  (output/'js'/'firebase-env.js').write_text(env_module(profile))
  files=sorted(p for p in output.rglob('*') if p.is_file())
- manifest={'version':'13.3.2','target':target,'firebaseProjectId':project,'builtAtUtc':datetime.now(timezone.utc).isoformat(),'sourceOfTruth':'src/public','fileCount':len(files),'files':{p.relative_to(output).as_posix():sha(p) for p in files},'deploymentPerformed':False}
+ manifest={'version':'13.3.2','target':target,'buildIdentity':build_identity,'firebaseProjectId':project,'builtAtUtc':datetime.now(timezone.utc).isoformat(),'sourceOfTruth':'src/public','fileCount':len(files),'files':{p.relative_to(output).as_posix():sha(p) for p in files},'deploymentPerformed':False}
  (DIST/target/'build-manifest.json').write_text(json.dumps(manifest,indent=2))
- print(f'Built PMC V13.3.2 Player/Admin ({target})');print(f'Firebase project: {project}');print(f'Files: {len(files)}');print(f'Output: {output}');print('Deployment: NOT performed')
+ print(f'Built PMC V13.3.2 Player/Admin ({build_identity})');print(f'Firebase project: {project}');print(f'Files: {len(files)}');print(f'Output: {output}');print('Deployment: NOT performed')
 def main():
- ap=argparse.ArgumentParser();ap.add_argument('--target',choices=['emulator','staging','production'],default='emulator');ap.add_argument('--confirm-production-build',action='store_true');a=ap.parse_args()
- try: build(a.target,a.confirm_production_build)
+ ap=argparse.ArgumentParser();ap.add_argument('--target',choices=['emulator','staging','production'],default='emulator');ap.add_argument('--build-identity',choices=['emulator','staging','production','production-preview']);ap.add_argument('--confirm-production-build',action='store_true');a=ap.parse_args()
+ try: build(a.target,a.confirm_production_build,a.build_identity)
  except (OSError,json.JSONDecodeError) as e: print(f'BUILD ERROR: {e}',file=sys.stderr);return 1
  return 0
 if __name__=='__main__': raise SystemExit(main())

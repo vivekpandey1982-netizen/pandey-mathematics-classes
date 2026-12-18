@@ -1,24 +1,35 @@
 #!/usr/bin/env bash
 # Cloudflare Pages build for PMC.
-# Ordinary feature/PR previews are pinned to staging Firebase.
-# The live Cloudflare production branch uses production Firebase.
-# Every non-production review branch must be explicitly allow-listed below
-# and is built with staging Firebase; no review branch gets production config.
+# The live production branch and one explicitly designated test branch use
+# production Firebase. All other allow-listed review branches use staging.
 # This script builds static assets only; it never deploys Firebase services.
 set -euo pipefail
 
 BRANCH="${CF_PAGES_BRANCH:-}"
 PRODUCTION_BRANCH="cloudflare-preview"
+PRODUCTION_TEST_BRANCH="production-firebase-test"
 
-if [[ "$BRANCH" == "$PRODUCTION_BRANCH" ]]; then
-  echo "Building Cloudflare production branch with production Firebase."
-  python3 tools/build.py --target production --confirm-production-build
+if [[ "$BRANCH" == "$PRODUCTION_BRANCH" ]] || [[ "$BRANCH" == "$PRODUCTION_TEST_BRANCH" ]]; then
+  if [[ "$BRANCH" == "$PRODUCTION_TEST_BRANCH" ]]; then
+    echo "Building dedicated production-Firebase test preview."
+  else
+    echo "Building Cloudflare production branch with production Firebase."
+  fi
+  if [[ "$BRANCH" == "$PRODUCTION_TEST_BRANCH" ]]; then
+    python3 tools/build.py --target production --build-identity production-preview --confirm-production-build
+    EXPECTED_BUILD_IDENTITY="production-preview"
+  else
+    python3 tools/build.py --target production --confirm-production-build
+    EXPECTED_BUILD_IDENTITY="production"
+  fi
+  export EXPECTED_BUILD_IDENTITY
   python3 - <<'PY'
-import json
+import json, os
 from pathlib import Path
 manifest = json.loads(Path("dist/production/build-manifest.json").read_text())
-if manifest.get("target") != "production" or manifest.get("firebaseProjectId") != "pandey-mathematics-classes":
-    raise SystemExit("BUILD ERROR: production manifest verification failed")
+if manifest.get("target") != "production" or manifest.get("buildIdentity") != os.environ["EXPECTED_BUILD_IDENTITY"] or manifest.get("firebaseProjectId") != "pandey-mathematics-classes":
+    raise SystemExit("BUILD ERROR: production build identity or Firebase manifest verification failed")
+print("Verified build identity:", manifest["buildIdentity"])
 print("Verified Firebase production project:", manifest["firebaseProjectId"])
 PY
 else
@@ -27,8 +38,8 @@ else
     "feature/commercial-student-accounts-v1"
     "feature/razorpay-payment-integration-v1"
     "feature/commercial-test-series-entitlements-v1"
-    "feature/commercial-exam-authorization-v1"
     "feature/commercial-launch-readiness-v1"
+    "feature/commercial-exam-authorization-v1"
     "fix/secure-pmc-exam-attempt-history-v1"
     "fix/pr18-cloudflare-preview-allowlist"
     "fix/pr18-cumulative-preview-v2"
