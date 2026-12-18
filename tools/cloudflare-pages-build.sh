@@ -1,17 +1,26 @@
 #!/usr/bin/env bash
 # Cloudflare Pages build for PMC.
-# Ordinary feature/PR previews are pinned to staging Firebase.
 # The live Cloudflare production branch uses production Firebase.
-# Every non-production review branch must be explicitly allow-listed below
-# and is built with staging Firebase; no review branch gets production config.
+# A separate production-test Pages project may use production Firebase only
+# when its dedicated branch AND project-specific opt-in variable both match.
+# Ordinary feature/PR previews remain pinned to staging Firebase.
 # This script builds static assets only; it never deploys Firebase services.
 set -euo pipefail
 
 BRANCH="${CF_PAGES_BRANCH:-}"
 PRODUCTION_BRANCH="cloudflare-preview"
+PRODUCTION_TEST_BRANCH="production-firebase-test"
+PRODUCTION_TEST_OPT_IN="${PMC_PRODUCTION_TEST_BUILD:-}"
 
-if [[ "$BRANCH" == "$PRODUCTION_BRANCH" ]]; then
-  echo "Building Cloudflare production branch with production Firebase."
+if [[ "$BRANCH" == "$PRODUCTION_BRANCH" ]] || {
+  [[ "$BRANCH" == "$PRODUCTION_TEST_BRANCH" ]] &&
+  [[ "$PRODUCTION_TEST_OPT_IN" == "1" ]]
+}; then
+  if [[ "$BRANCH" == "$PRODUCTION_TEST_BRANCH" ]]; then
+    echo "Building isolated production-test Pages project with production Firebase."
+  else
+    echo "Building Cloudflare production branch with production Firebase."
+  fi
   python3 tools/build.py --target production --confirm-production-build
   python3 - <<'PY'
 import json
@@ -21,6 +30,9 @@ if manifest.get("target") != "production" or manifest.get("firebaseProjectId") !
     raise SystemExit("BUILD ERROR: production manifest verification failed")
 print("Verified Firebase production project:", manifest["firebaseProjectId"])
 PY
+elif [[ "$BRANCH" == "$PRODUCTION_TEST_BRANCH" ]]; then
+  echo "BUILD ERROR: production-test branch requires PMC_PRODUCTION_TEST_BUILD=1 in its dedicated Cloudflare Pages project."
+  exit 1
 else
   ALLOWED_STAGING_BRANCHES=(
     "cloudflare-preproduction"
