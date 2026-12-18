@@ -69,15 +69,16 @@ const paymentExports = source.indexOf('exports.createRazorpayOrder =');
 if (paymentStart < 0 || paymentExports < 0 || paymentStart >= paymentExports) {
   throw new Error('Could not locate the audited Razorpay-only source section; refusing to build.');
 }
-source = source.slice(0,paymentStart) + source.slice(paymentExports).replace(/[\\s\\S]*/, '');
-source = source
-  .replace(/^const crypto = require\('node:crypto'\);\\n/m,'')
-  .replace(/^const \\{ defineSecret \\} = require\('firebase-functions\\/params'\\);\\n/m,'')
-  .replace(/^const \\{ verifyCheckoutSignature, verifyWebhookSignature, razorpayRequest \\} = require\('\.\\/razorpay'\\);\\n/m,'')
-  .replace(/^const RAZORPAY_KEY_ID = defineSecret\('RAZORPAY_KEY_ID'\);\\n/m,'')
-  .replace(/^const RAZORPAY_KEY_SECRET = defineSecret\('RAZORPAY_KEY_SECRET'\);\\n/m,'')
-  .replace(/^const RAZORPAY_WEBHOOK_SECRET = defineSecret\('RAZORPAY_WEBHOOK_SECRET'\);\\n/m,'')
-  .replace(/^const MAX_SERIES_PRICE_PAISE = 10000000;.*\\n/m,'');
+source = source.slice(0,paymentStart);
+for (const line of [
+  "const crypto = require('node:crypto');",
+  "const { defineSecret } = require('firebase-functions/params');",
+  "const { verifyCheckoutSignature, verifyWebhookSignature, razorpayRequest } = require('./razorpay');",
+  "const RAZORPAY_KEY_ID = defineSecret('RAZORPAY_KEY_ID');",
+  "const RAZORPAY_KEY_SECRET = defineSecret('RAZORPAY_KEY_SECRET');",
+  "const RAZORPAY_WEBHOOK_SECRET = defineSecret('RAZORPAY_WEBHOOK_SECRET');",
+  "const MAX_SERIES_PRICE_PAISE = 10000000; // INR 100,000"
+]) source = source.replace(line + '\n','');
 fs.writeFileSync(indexPath,source);
 const exportsFound = [...source.matchAll(/exports\.([A-Za-z0-9_]+)\s*=/g)].map(m=>m[1]);
 const missing = manifest.includedFunctions.filter(n=>!exportsFound.includes(n));
