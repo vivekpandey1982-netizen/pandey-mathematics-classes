@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "release": "PMC production backend rollout",
+  "sourceBranch": "cloudflare-preproduction",
+  "targetFirebaseProject": "pandey-mathematics-classes",
+  "region": "asia-south2",
+  "includedFunctions": [
+    "adminListExamStudents",
+    "adminSaveExam",
+    "adminGetExam",
+    "adminSetExamAvailability",
+    "adminSetStudentLifecycle",
+    "getActiveExamSession",
+    "getAvailableSecureExams",
+    "startExam",
+    "saveExamProgress",
+    "submitExam",
+    "getMyExamAttemptResult",
+    "getMyPmcExamHistory",
+    "getMyCommercialExamHistory",
+    "adminRegradeExamAttempt",
+    "adminPreviewExamAnswerKeyCorrection",
+    "adminApplyExamAnswerKeyCorrection",
+    "adminReleaseExamAnswers",
+    "adminGetExamAttemptAudit",
+    "adminListTestSeriesExams",
+    "adminListTestSeries",
+    "adminSaveTestSeries",
+    "getPublicTestSeries",
+    "getMyTestSeries",
+    "completeCommercialStudentRegistration",
+    "getCommercialStudentProfile",
+    "getMyCommercialTestSeries",
+    "adminListCommercialEntitlements",
+    "adminGrantCommercialEntitlement",
+    "adminRevokeCommercialEntitlement",
+    "adminRestoreCommercialEntitlement"
+  ],
+  "excludedFunctions": [
+    "createRazorpayOrder",
+    "verifyRazorpayPayment",
+    "razorpayWebhook"
+  ],
+  "deploymentSemantics": {
+    "mode": "explicit-function-allowlist",
+    "preserveExistingFunctions": true,
+    "deleteUnlistedFunctions": false,
+    "deployFirestoreRules": false,
+    "deployFirestoreIndexes": false,
+    "deployHosting": false
+  },
+  "validation": {
+    "sourceExportCount": 33,
+    "includedCount": 30,
+    "excludedPaymentCount": 3,
+    "duplicateNames": 0,
+    "existingProductionFunctionsAtAudit": 14,
+    "additionalNonPaymentFunctionsAtAudit": 16
+  },
+  "notes": [
+    "This manifest is a reviewed scope declaration, not authorization to deploy.",
+    "Firebase CLI configuration and the actual functions source mapping must be supplied/verified before generating the final executable deployment command.",
+    "Do not deploy or enable Razorpay until the source accepts live credentials and production payment controls, webhook verification, and end-to-end tests are approved."
+  ]
+}
