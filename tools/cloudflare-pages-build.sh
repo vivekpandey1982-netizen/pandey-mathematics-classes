@@ -15,13 +15,21 @@ if [[ "$BRANCH" == "$PRODUCTION_BRANCH" ]] || [[ "$BRANCH" == "$PRODUCTION_TEST_
   else
     echo "Building Cloudflare production branch with production Firebase."
   fi
-  python3 tools/build.py --target production --confirm-production-build
+  if [[ "$BRANCH" == "$PRODUCTION_TEST_BRANCH" ]]; then
+    python3 tools/build.py --target production --build-identity production-preview --confirm-production-build
+    EXPECTED_BUILD_IDENTITY="production-preview"
+  else
+    python3 tools/build.py --target production --confirm-production-build
+    EXPECTED_BUILD_IDENTITY="production"
+  fi
+  export EXPECTED_BUILD_IDENTITY
   python3 - <<'PY'
-import json
+import json, os
 from pathlib import Path
 manifest = json.loads(Path("dist/production/build-manifest.json").read_text())
-if manifest.get("target") != "production" or manifest.get("firebaseProjectId") != "pandey-mathematics-classes":
-    raise SystemExit("BUILD ERROR: production manifest verification failed")
+if manifest.get("target") != "production" or manifest.get("buildIdentity") != os.environ["EXPECTED_BUILD_IDENTITY"] or manifest.get("firebaseProjectId") != "pandey-mathematics-classes":
+    raise SystemExit("BUILD ERROR: production build identity or Firebase manifest verification failed")
+print("Verified build identity:", manifest["buildIdentity"])
 print("Verified Firebase production project:", manifest["firebaseProjectId"])
 PY
 else

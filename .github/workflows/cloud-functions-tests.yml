@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - develop
+      - cloudflare-preproduction
       - cloudflare-preview
       - review/pr26-production-firebase-validation
       - feature/pmc-website-mvp-v1
@@ -92,6 +93,10 @@ jobs:
           test "$(python3 -c "import json; print(json.load(open('dist/staging/build-manifest.json'))['firebaseProjectId'])")" = "pmc-staging-2014"
           CF_PAGES_BRANCH=cloudflare-preview bash tools/cloudflare-pages-build.sh
           test "$(python3 -c "import json; print(json.load(open('dist/production/build-manifest.json'))['firebaseProjectId'])")" = "pandey-mathematics-classes"
+
+      - name: Test Cloudflare branch routing and build identities
+        working-directory: .
+        run: python3 tools/test_cloudflare_pages_build.py
 
       - name: Upload PMC staging build
         uses: actions/upload-artifact@v4
