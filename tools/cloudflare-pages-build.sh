@@ -40,6 +40,7 @@ else
     "feature/test-series-legal-policies-v1"
     "review/pr28-unified-exam-lifecycle"
     "release/pmc-cloudflare-production-v1"
+    "review/razorpay-checkout-mode-labels"
   )
 
   if [[ ! " ${ALLOWED_STAGING_BRANCHES[*]} " =~ " ${BRANCH} " ]]; then

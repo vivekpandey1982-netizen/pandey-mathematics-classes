@@ -119,12 +119,15 @@
     async function beginTestCheckout(item, button, message) {
       rememberSelectedSeries(item.id);
       if (!currentUser) { location.href = "commercial-login.html?seriesId=" + encodeURIComponent(item.id); return; }
-      button.disabled = true; message.textContent = "Preparing secure test checkout…";
+      button.disabled = true; message.textContent = "Preparing secure checkout…";
       try {
         await currentUser.reload();
         if (!currentUser.emailVerified) { message.textContent = "Please verify your email, then sign in again."; button.disabled = false; return; }
         const orderResult = await createOrder({ seriesId: item.id });
         const order = orderResult.data;
+        const paymentMode = typeof order.keyId === "string" && order.keyId.startsWith("rzp_live_")
+          ? "live" : (typeof order.keyId === "string" && order.keyId.startsWith("rzp_test_") ? "test" : null);
+        if (!paymentMode) throw new Error("The payment provider mode could not be verified. Please contact PMC.");
         await loadRazorpay();
         const checkout = new window.Razorpay({
           key: order.keyId, amount: order.amount, currency: order.currency,
@@ -154,7 +157,7 @@
           },
           modal: { ondismiss: () => { message.textContent = "Checkout closed. If your payment was completed, sign in to your dashboard to check your access before trying again."; button.disabled = false; } }
         });
-        checkout.on("payment.failed", () => { message.textContent = "Test payment failed or was cancelled. You may try again."; button.disabled = false; });
+        checkout.on("payment.failed", () => { message.textContent = (paymentMode === "live" ? "Payment failed or was cancelled." : "Test payment failed or was cancelled.") + " You may try again."; button.disabled = false; });
         checkout.open();
       } catch (error) {
         console.error(error); message.textContent = error.code === "functions/failed-precondition"
@@ -190,7 +193,7 @@
           card.append(make("span",futureOnly?"Available for advance purchase":"Available to purchase", "test-series-status"+(futureOnly?" future":"")),make("h3",item.title),make("p",item.description || item.subject));
           const access=make("p","Lifetime access to the examinations included in this purchase, subject to the published schedules and these policies.","test-series-intro");
           card.append(access);
-          if (Number(item.pricePaise) > 0) card.append(make("p","Price: ₹"+(Number(item.pricePaise)/100).toFixed(2)+" · Razorpay test mode","test-series-intro"));
+          if (Number(item.pricePaise) > 0) card.append(make("p","Price: ₹"+(Number(item.pricePaise)/100).toFixed(2)+" · Secure Razorpay checkout","test-series-intro"));
           const list=make("ul");
           const formatDate=value=>value?new Date(value).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"Not scheduled";
           item.tests.forEach(test=>{
@@ -218,7 +221,7 @@
             privacyNotice.append(document.createTextNode("Please read our "));
             const privacyLink = make("a", "Privacy Policy"); privacyLink.href = "privacy-policy.html";
             privacyNotice.append(privacyLink, document.createTextNode(" to understand how your information is used."));
-            const buy=make("button","Continue to secure checkout (test mode)","main-button");
+            const buy=make("button","Continue to secure checkout","main-button");
             buy.type="button"; buy.style.marginLeft="8px"; buy.disabled=false;
             const paymentMessage=make("p","","test-series-intro");
             buy.addEventListener("click",()=>{ rememberSelectedSeries(item.id); beginTestCheckout(item,buy,paymentMessage); });
