@@ -1,7 +1,7 @@
 const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
 const { defineSecret } = require('firebase-functions/params');
 const crypto = require('node:crypto');
-const { verifyCheckoutSignature, verifyWebhookSignature, razorpayRequest } = require('./razorpay');
+const { verifyCheckoutSignature, verifyWebhookSignature, razorpayRequest, razorpayModeFromKeyId, isRazorpayModeMatch } = require('./razorpay');
 const { initializeApp } = require('firebase-admin/app');
 const { getFirestore, Timestamp, FieldValue } = require('firebase-admin/firestore');
 const { prepareV2ExamQuestions, assertV2PublishCompatibility } = require('./cbt-exam-publisher');
@@ -2429,12 +2429,6 @@ exports.adminRestoreCommercialEntitlement = onCall({ region: REGION }, async (re
   return { restored: true, entitlementId };
 });
 
-function razorpayModeFromKeyId(keyId) {
-  if (typeof keyId !== 'string') return null;
-  if (keyId.startsWith('rzp_test_')) return 'test';
-  if (keyId.startsWith('rzp_live_')) return 'live';
-  return null;
-}
 function razorpayCredentials() {
   const keyId = RAZORPAY_KEY_ID.value();
   const keySecret = RAZORPAY_KEY_SECRET.value();
@@ -2569,7 +2563,7 @@ exports.createRazorpayOrder = onCall({ region: REGION, secrets: [RAZORPAY_KEY_ID
       throw new HttpsError('already-exists', 'This purchase has already been paid. Open My Test Series from your dashboard.');
     }
     const configured = razorpayCredentials();
-    if (saved.mode !== configured.mode) {
+    if (!isRazorpayModeMatch(saved.mode, configured.mode)) {
       throw new HttpsError('failed-precondition', 'A pending checkout was created in a different Razorpay mode. Please contact the institute before retrying.');
     }
     return { paymentId: paymentRef.id, orderId: String(saved.razorpayOrderId), amount: amountPaise,
@@ -2645,6 +2639,13 @@ exports.verifyRazorpayPayment = onCall({ region: REGION, secrets: [RAZORPAY_KEY_
     throw new HttpsError('permission-denied', 'This payment order does not belong to your account.');
   }
   const record = snap.data();
+  // Check the configured environment before every path, including the
+  // already-paid entitlement-repair path. A mode switch must never let an
+  // old Test payment be treated as a Live payment (or vice versa).
+  const configured = razorpayCredentials();
+  if (!isRazorpayModeMatch(record.mode, configured.mode)) {
+    throw new HttpsError('failed-precondition', 'Payment mode does not match the configured Razorpay environment.');
+  }
   if (record.status === 'paid') {
     if (record.razorpayPaymentId && record.razorpayPaymentId !== paymentGatewayId) {
       throw new HttpsError('failed-precondition', 'A different payment has already been recorded for this order. Contact the institute if you were charged more than once.');
@@ -2672,10 +2673,7 @@ exports.verifyRazorpayPayment = onCall({ region: REGION, secrets: [RAZORPAY_KEY_
     return { verified: true, status: 'paid', paymentId };
   }
   if (record.status !== 'created') throw new HttpsError('failed-precondition', 'This payment order is no longer pending.');
-  const { keyId, keySecret, mode } = razorpayCredentials();
-  if (record.mode !== mode) {
-    throw new HttpsError('failed-precondition', 'Payment mode does not match the configured Razorpay environment.');
-  }
+  const { keyId, keySecret } = configured;
   if (!verifyCheckoutSignature(orderId, paymentGatewayId, signature, keySecret)) {
     throw new HttpsError('permission-denied', 'Payment signature verification failed.');
   }
@@ -2756,7 +2754,7 @@ exports.razorpayWebhook = onRequest({ region: REGION, secrets: [RAZORPAY_KEY_ID,
         paymentRecord = paymentQuery.docs[0].data();
       }
       let preparedEntitlement = null;
-      const sameMode = paymentRecord?.mode === mode;
+      const sameMode = isRazorpayModeMatch(paymentRecord?.mode, mode);
       const sameRecordedCapture = sameMode && paymentRecord?.status === 'paid'
         && String(paymentRecord.razorpayPaymentId || '') === String(paymentEntity?.id || '');
       const validCapture = sameMode && eventType === 'payment.captured' && paymentEntity
