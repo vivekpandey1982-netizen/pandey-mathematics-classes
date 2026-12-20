@@ -66,11 +66,10 @@ test('Payment endpoints are server-authoritative and grant entitlements only aft
   assert.match(create, /requireVerifiedCommercialIdentity/);
   assert.match(create, /commercialStudents\//);
   assert.match(create, /series\.pricePaise/);
-  assert.match(source, /keyId\.startsWith\('rzp_test_'\)/);
-  assert.match(source, /keyId\.startsWith\('rzp_live_'\)/);
+  assert.match(source, /razorpayModeFromKeyId/);
+  assert.match(verify, /isRazorpayModeMatch\(record\.mode, configured\.mode\)/);
+  assert.match(webhook, /isRazorpayModeMatch\(paymentRecord\?\.mode, mode\)/);
   assert.match(source, /status: 'created', mode/);
-  assert.match(source, /record\.mode !== mode/);
-  assert.match(webhook, /paymentRecord\?\.mode === mode/);
   assert.doesNotMatch(create, /request\.data\?\.amount/);
   assert.match(verify, /verifyCheckoutSignature/);
   assert.match(verify, /gatewayPayment\.status !== 'captured'/);
