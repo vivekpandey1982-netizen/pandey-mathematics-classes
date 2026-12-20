@@ -5,8 +5,28 @@ const crypto = require('node:crypto');
 const {
   safeEqualHex,
   verifyCheckoutSignature,
-  verifyWebhookSignature
+  verifyWebhookSignature,
+  razorpayModeFromKeyId,
+  isRazorpayModeMatch
 } = require('../razorpay');
+
+
+test('Razorpay mode detection accepts only explicit Test and Live key prefixes', () => {
+  assert.equal(razorpayModeFromKeyId('rzp_test_abc123'), 'test');
+  assert.equal(razorpayModeFromKeyId('rzp_live_abc123'), 'live');
+  for (const invalid of ['', null, undefined, 'rzp_test', 'rzp_live', 'rzp_other_123', 123]) {
+    assert.equal(razorpayModeFromKeyId(invalid), null);
+  }
+});
+
+test('Payment records cannot cross Razorpay Test and Live environments', () => {
+  assert.equal(isRazorpayModeMatch('test', 'test'), true);
+  assert.equal(isRazorpayModeMatch('live', 'live'), true);
+  assert.equal(isRazorpayModeMatch('test', 'live'), false);
+  assert.equal(isRazorpayModeMatch('live', 'test'), false);
+  assert.equal(isRazorpayModeMatch(undefined, 'live'), false);
+  assert.equal(isRazorpayModeMatch('unknown', 'unknown'), false);
+});
 
 test('Razorpay checkout signature accepts the exact HMAC-SHA256 order/payment pair', () => {
   const secret = 'test_key_secret';
@@ -46,7 +66,10 @@ test('Payment endpoints are server-authoritative and grant entitlements only aft
   assert.match(create, /requireVerifiedCommercialIdentity/);
   assert.match(create, /commercialStudents\//);
   assert.match(create, /series\.pricePaise/);
-  assert.match(source, /keyId\.startsWith\('rzp_test_'\)/);
+  assert.match(source, /razorpayModeFromKeyId/);
+  assert.match(verify, /isRazorpayModeMatch\(record\.mode, configured\.mode\)/);
+  assert.match(webhook, /isRazorpayModeMatch\(paymentRecord\?\.mode, mode\)/);
+  assert.match(source, /status: 'created', mode/);
   assert.doesNotMatch(create, /request\.data\?\.amount/);
   assert.match(verify, /verifyCheckoutSignature/);
   assert.match(verify, /gatewayPayment\.status !== 'captured'/);

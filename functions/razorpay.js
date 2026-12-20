@@ -2,6 +2,17 @@
 
 const crypto = require('node:crypto');
 
+function razorpayModeFromKeyId(keyId) {
+  if (typeof keyId !== 'string') return null;
+  if (keyId.startsWith('rzp_test_')) return 'test';
+  if (keyId.startsWith('rzp_live_')) return 'live';
+  return null;
+}
+
+function isRazorpayModeMatch(recordMode, configuredMode) {
+  return (recordMode === 'test' || recordMode === 'live') && recordMode === configuredMode;
+}
+
 function safeEqualHex(actual, expected) {
   if (typeof actual !== 'string' || typeof expected !== 'string'
     || !/^[a-f0-9]+$/i.test(actual) || !/^[a-f0-9]+$/i.test(expected)
@@ -35,4 +46,4 @@ async function razorpayRequest(url, options = {}) {
   return payload;
 }
 
-module.exports = { safeEqualHex, verifyCheckoutSignature, verifyWebhookSignature, razorpayRequest };
+module.exports = { safeEqualHex, verifyCheckoutSignature, verifyWebhookSignature, razorpayRequest, razorpayModeFromKeyId, isRazorpayModeMatch };

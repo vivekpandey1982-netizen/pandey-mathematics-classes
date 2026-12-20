@@ -1,7 +1,7 @@
 const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
 const { defineSecret } = require('firebase-functions/params');
 const crypto = require('node:crypto');
-const { verifyCheckoutSignature, verifyWebhookSignature, razorpayRequest } = require('./razorpay');
+const { verifyCheckoutSignature, verifyWebhookSignature, razorpayRequest, razorpayModeFromKeyId, isRazorpayModeMatch } = require('./razorpay');
 const { initializeApp } = require('firebase-admin/app');
 const { getFirestore, Timestamp, FieldValue } = require('firebase-admin/firestore');
 const { prepareV2ExamQuestions, assertV2PublishCompatibility } = require('./cbt-exam-publisher');
@@ -2432,8 +2432,9 @@ exports.adminRestoreCommercialEntitlement = onCall({ region: REGION }, async (re
 function razorpayCredentials() {
   const keyId = RAZORPAY_KEY_ID.value();
   const keySecret = RAZORPAY_KEY_SECRET.value();
-  if (!keyId || !keySecret || !keyId.startsWith('rzp_test_')) throw new HttpsError('failed-precondition', 'Razorpay Test Mode credentials are not configured for this environment. Live keys are rejected.');
-  return { keyId, keySecret };
+  const mode = razorpayModeFromKeyId(keyId);
+  if (!mode || !keySecret) throw new HttpsError('failed-precondition', 'Valid Razorpay Test or Live credentials are not configured for this environment.');
+  return { keyId, keySecret, mode };
 }
 function razorpayAuthHeader(keyId, keySecret) {
   return 'Basic ' + Buffer.from(keyId + ':' + keySecret).toString('base64');
@@ -2561,11 +2562,15 @@ exports.createRazorpayOrder = onCall({ region: REGION, secrets: [RAZORPAY_KEY_ID
     if (saved.status === 'paid') {
       throw new HttpsError('already-exists', 'This purchase has already been paid. Open My Test Series from your dashboard.');
     }
+    const configured = razorpayCredentials();
+    if (!isRazorpayModeMatch(saved.mode, configured.mode)) {
+      throw new HttpsError('failed-precondition', 'A pending checkout was created in a different Razorpay mode. Please contact the institute before retrying.');
+    }
     return { paymentId: paymentRef.id, orderId: String(saved.razorpayOrderId), amount: amountPaise,
-      currency: 'INR', keyId: razorpayCredentials().keyId };
+      currency: 'INR', keyId: configured.keyId };
   }
 
-  const { keyId, keySecret } = razorpayCredentials();
+  const { keyId, keySecret, mode } = razorpayCredentials();
   const authorization = razorpayAuthHeader(keyId, keySecret);
   const ordersUrl = 'https://api.razorpay.com/v1/orders?receipt=' + encodeURIComponent(reservation.receipt) + '&count=1';
   let orderList = await razorpayRequest(ordersUrl, { method: 'GET', headers: { Authorization: authorization } });
@@ -2597,7 +2602,7 @@ exports.createRazorpayOrder = onCall({ region: REGION, secrets: [RAZORPAY_KEY_ID
       examId: String(item.examId || ''), category: String(item.category || 'Other'), order: Number(item.order || 1)
     })),
     amountPaise, currency: 'INR', razorpayOrderId: String(order.id),
-    status: 'created', mode: 'test', receipt: reservation.receipt,
+    status: 'created', mode, receipt: reservation.receipt,
     createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp()
   };
   await db.runTransaction(async tx => {
@@ -2634,6 +2639,13 @@ exports.verifyRazorpayPayment = onCall({ region: REGION, secrets: [RAZORPAY_KEY_
     throw new HttpsError('permission-denied', 'This payment order does not belong to your account.');
   }
   const record = snap.data();
+  // Check the configured environment before every path, including the
+  // already-paid entitlement-repair path. A mode switch must never let an
+  // old Test payment be treated as a Live payment (or vice versa).
+  const configured = razorpayCredentials();
+  if (!isRazorpayModeMatch(record.mode, configured.mode)) {
+    throw new HttpsError('failed-precondition', 'Payment mode does not match the configured Razorpay environment.');
+  }
   if (record.status === 'paid') {
     if (record.razorpayPaymentId && record.razorpayPaymentId !== paymentGatewayId) {
       throw new HttpsError('failed-precondition', 'A different payment has already been recorded for this order. Contact the institute if you were charged more than once.');
@@ -2661,7 +2673,7 @@ exports.verifyRazorpayPayment = onCall({ region: REGION, secrets: [RAZORPAY_KEY_
     return { verified: true, status: 'paid', paymentId };
   }
   if (record.status !== 'created') throw new HttpsError('failed-precondition', 'This payment order is no longer pending.');
-  const { keyId, keySecret } = razorpayCredentials();
+  const { keyId, keySecret } = configured;
   if (!verifyCheckoutSignature(orderId, paymentGatewayId, signature, keySecret)) {
     throw new HttpsError('permission-denied', 'Payment signature verification failed.');
   }
@@ -2717,7 +2729,8 @@ exports.razorpayWebhook = onRequest({ region: REGION, secrets: [RAZORPAY_KEY_ID,
   const eventId = String(req.get('x-razorpay-event-id') || '');
   const secret = RAZORPAY_WEBHOOK_SECRET.value();
   const keyId = RAZORPAY_KEY_ID.value();
-  if (!keyId || !keyId.startsWith('rzp_test_') || !secret || !signature || !eventId || eventId.length > 200 || !Buffer.isBuffer(req.rawBody)
+  const mode = razorpayModeFromKeyId(keyId);
+  if (!mode || !secret || !signature || !eventId || eventId.length > 200 || !Buffer.isBuffer(req.rawBody)
     || !verifyWebhookSignature(req.rawBody, signature, secret)) {
     return res.status(400).send('Invalid webhook signature or headers');
   }
@@ -2741,9 +2754,10 @@ exports.razorpayWebhook = onRequest({ region: REGION, secrets: [RAZORPAY_KEY_ID,
         paymentRecord = paymentQuery.docs[0].data();
       }
       let preparedEntitlement = null;
-      const sameRecordedCapture = paymentRecord?.status === 'paid'
+      const sameMode = isRazorpayModeMatch(paymentRecord?.mode, mode);
+      const sameRecordedCapture = sameMode && paymentRecord?.status === 'paid'
         && String(paymentRecord.razorpayPaymentId || '') === String(paymentEntity?.id || '');
-      const validCapture = eventType === 'payment.captured' && paymentEntity
+      const validCapture = sameMode && eventType === 'payment.captured' && paymentEntity
         && (paymentRecord?.status === 'created' || sameRecordedCapture)
         && Number(paymentEntity.amount) === Number(paymentRecord?.amountPaise)
         && paymentEntity.currency === 'INR'
@@ -2771,7 +2785,7 @@ exports.razorpayWebhook = onRequest({ region: REGION, secrets: [RAZORPAY_KEY_ID,
             newStatus: preparedEntitlement.entitlement.status, createdAt: preparedEntitlement.now
           });
         }
-      } else if (eventType === 'payment.failed' && paymentRecord.status === 'created') {
+      } else if (sameMode && eventType === 'payment.failed' && paymentRecord.status === 'created') {
         // A failed attempt does not close the Razorpay order; the buyer may retry
         // against this same order, so keep the payment record pending.
         tx.update(paymentRef, { updatedAt: FieldValue.serverTimestamp(),
