@@ -48,7 +48,7 @@ test('Payment endpoints are server-authoritative and grant entitlements only aft
   assert.match(create, /series\.pricePaise/);
   assert.match(source, /keyId\.startsWith\('rzp_test_'\)/);
   assert.match(source, /keyId\.startsWith\('rzp_live_'\)/);
-  assert.match(source, /status: 'created', mode);
+  assert.match(source, /status: 'created', mode/);
   assert.match(source, /record\.mode !== mode/);
   assert.match(webhook, /paymentRecord\?\.mode === mode/);
   assert.doesNotMatch(create, /request\.data\?\.amount/);
