@@ -20,6 +20,10 @@
     "functions": {
       "host": "127.0.0.1",
       "port": 5501
+    },
+    "storage": {
+      "host": "127.0.0.1",
+      "port": 9199
     }
   },
   "functionsRegion": "asia-south2"
