@@ -41,6 +41,7 @@ else
     "review/pr28-unified-exam-lifecycle"
     "release/pmc-cloudflare-production-v1"
     "review/razorpay-checkout-mode-labels"
+    "feature/hybrid-test-series-pr1"
     "feature/hybrid-test-series-pr2-secure-pdf"
   )
 
