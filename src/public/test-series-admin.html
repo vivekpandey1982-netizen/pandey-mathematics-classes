@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Test Series Manager | PMC</title>
 <style>
-:root{--navy:#102a56;--blue:#183d73;--light:#f3f7fc;--border:#dbe4f0;--muted:#64748b;--green:#287a50}*{box-sizing:border-box}body{margin:0;padding:20px;background:var(--light);font-family:Arial,sans-serif;color:var(--navy)}main{max-width:1050px;margin:auto}header{padding:22px;background:linear-gradient(135deg,#102a56,#24528b);color:#fff;border-radius:14px}header p{color:#dbeafe}.panel{background:#fff;border:1px solid var(--border);border-radius:12px;padding:20px;margin:18px 0}label{display:block;font-weight:700;margin:12px 0 5px}input,textarea,select{width:100%;padding:11px;border:1px solid #cbd5e1;border-radius:7px;font:inherit}textarea{min-height:75px}button{border:0;border-radius:7px;padding:10px 14px;background:var(--blue);color:#fff;font-weight:700;cursor:pointer;margin:5px 6px 5px 0}button:disabled{opacity:.55}.secondary{background:#64748b}.row{display:grid;grid-template-columns:2fr 1fr 90px auto;gap:8px;align-items:end;padding:10px 0;border-bottom:1px solid var(--border)}.hint,.meta{color:var(--muted);font-size:13px;line-height:1.5}.series-card{padding:14px;border:1px solid var(--border);border-radius:9px;margin:10px 0;background:#fff}.message{min-height:20px;font-weight:700;color:var(--green)}@media(max-width:700px){body{padding:10px}.row{grid-template-columns:1fr 1fr}.row .exam{grid-column:1/-1}}
+:root{--navy:#102a56;--blue:#183d73;--light:#f3f7fc;--border:#dbe4f0;--muted:#64748b;--green:#287a50}*{box-sizing:border-box}body{margin:0;padding:20px;background:var(--light);font-family:Arial,sans-serif;color:var(--navy)}main{max-width:1050px;margin:auto}header{padding:22px;background:linear-gradient(135deg,#102a56,#24528b);color:#fff;border-radius:14px}header p{color:#dbeafe}.panel{background:#fff;border:1px solid var(--border);border-radius:12px;padding:20px;margin:18px 0}label{display:block;font-weight:700;margin:12px 0 5px}input,textarea,select{width:100%;padding:11px;border:1px solid #cbd5e1;border-radius:7px;font:inherit}textarea{min-height:75px}button{border:0;border-radius:7px;padding:10px 14px;background:var(--blue);color:#fff;font-weight:700;cursor:pointer;margin:5px 6px 5px 0}button:disabled{opacity:.55}.secondary{background:#64748b}.row{display:grid;grid-template-columns:2fr 1fr 90px auto;gap:8px;align-items:end;padding:10px 0;border-bottom:1px solid var(--border)}.hint,.meta{color:var(--muted);font-size:13px;line-height:1.5}.series-card{padding:14px;border:1px solid var(--border);border-radius:9px;margin:10px 0;background:#fff}.library-tools{margin:16px 0 22px}.paper-library-row{display:grid;grid-template-columns:minmax(0,2fr) minmax(110px,1fr) minmax(150px,1.4fr) auto;gap:12px;align-items:center;padding:12px;border:1px solid var(--border);border-radius:8px;margin:8px 0}.paper-library-row strong{display:block}.paper-library-row .meta{margin-top:4px}.paper-library-actions{white-space:nowrap}@media(max-width:700px){.paper-library-row{grid-template-columns:1fr 1fr}.paper-library-actions{grid-column:1/-1}}.message{min-height:20px;font-weight:700;color:var(--green)}@media(max-width:700px){body{padding:10px}.row{grid-template-columns:1fr 1fr}.row .exam{grid-column:1/-1}}
 </style></head><body><main>
 <header><h1>Test Series Management</h1><p>Organise Secure CBT examinations and reusable PDF papers into commercial series.</p></header>
 <section class="panel" id="loginSection"><h2>Admin Login</h2><form id="adminLoginForm"><label for="adminEmail">Admin Email</label><input type="email" id="adminEmail" required placeholder="Admin Email"><label for="adminPassword">Password</label><input type="password" id="adminPassword" required placeholder="Admin Password"><button type="submit">Login as Admin</button></form><p id="loginMessage" class="message" role="status"></p></section>
@@ -21,6 +21,12 @@
 <section class="panel"><h2>Existing series</h2><div id="seriesList" class="meta">Loading…</div></section>
 <section class="panel" id="paperUploadPanel"><h2>PDF Paper Library</h2>
 <p class="hint">Upload a question paper, correction, new edition, answer key or solution. Files remain private; students receive time-limited access only after entitlement checks. PDF size limit: 25 MB.</p>
+<div class="library-tools">
+<label for="paperLibrarySearch">Find an uploaded PDF</label>
+<input id="paperLibrarySearch" type="search" placeholder="Search by title, class, subject or test series">
+<p class="hint" id="paperLibrarySummary">Loading uploaded papers…</p>
+<div id="paperLibraryList" aria-live="polite"></div>
+</div>
 <form id="paperUploadForm">
 <label for="paperId">Existing paper ID (leave blank to create a new paper)</label><input id="paperId" maxlength="150" placeholder="Optional existing paper ID">
 <label for="paperTitle">Paper title</label><input id="paperTitle" maxlength="160" required placeholder="e.g. Class 12 Calculus Practice Paper 1">
@@ -80,7 +86,49 @@ function refreshMappingOptions(){[...$("mappings").querySelectorAll(".row")].for
 function escapeHtml(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function addMapping(value={}){const row=document.createElement("div");row.className="row";const type=value.type==="pdf"?"pdf":"cbt";const selected=type==="pdf"?value.paperId:value.examId;row.innerHTML='<div class="exam"><label>Item type</label><select class="itemType"><option value="cbt" '+(type==="cbt"?"selected":"")+ '>Secure CBT</option><option value="pdf" '+(type==="pdf"?"selected":"")+ '>PDF paper</option></select><label>Content</label><select class="itemId">'+(type==="pdf"?paperOptions(selected||""):examOptions(selected||""))+'</select></div><div><label>Category</label><input class="category" maxlength="80" placeholder="Chapter Tests" value="'+escapeHtml(value.category||"")+'"></div><div><label>Order</label><input class="order" type="number" min="1" max="500" value="'+Number(value.order||1)+'"></div><div><button type="button" class="secondary remove">Remove</button></div>';$("mappings").append(row);row.querySelector(".itemType").addEventListener("change",()=>{const select=row.querySelector(".itemId");select.innerHTML=row.querySelector(".itemType").value==="pdf"?paperOptions():examOptions();});row.querySelector(".remove").addEventListener("click",()=>row.remove());}
 function clearForm(){ $("seriesId").value="";$("title").value="";$("subject").value="Mathematics";$("price").value="0";$("description").value="";$("active").checked=false;$("mappings").replaceChildren();addMapping();setMessage("");}
-async function refresh(){const [a,p,b,c]=await Promise.all([listExams(),httpsCallable(functions,"adminListTestSeriesPapers")(),listSeries(),listEntitlements()]);exams=a.data.exams||[];papers=p.data.papers||[];series=b.data.series||[];entitlements=c.data.entitlements||[];renderSeries();renderEntitlements();populateEntitlementSeries();}
+async function refresh(){const [a,p,b,c]=await Promise.all([listExams(),httpsCallable(functions,"adminListTestSeriesPapers")(),listSeries(),listEntitlements()]);exams=a.data.exams||[];papers=p.data.papers||[];series=b.data.series||[];entitlements=c.data.entitlements||[];renderSeries();renderPaperLibrary();renderEntitlements();populateEntitlementSeries();}
+function renderPaperLibrary(){
+ const host=$("paperLibraryList"),summary=$("paperLibrarySummary"),query=($("paperLibrarySearch")?.value||"").trim().toLowerCase();
+ host.replaceChildren();
+ const usedBy=new Map();
+ series.forEach(item=>(item.tests||[]).filter(test=>test.type==="pdf"&&test.paperId).forEach(test=>{
+  if(!usedBy.has(test.paperId))usedBy.set(test.paperId,[]);
+  usedBy.get(test.paperId).push(item.title);
+ }));
+ const filtered=papers.filter(p=>{
+  const seriesNames=usedBy.get(p.id)||[];
+  const haystack=[p.title,p.subject,p.targetClass,p.id,...seriesNames].join(" ").toLowerCase();
+  return haystack.includes(query);
+ }).sort((a,b)=>String(a.title||"").localeCompare(String(b.title||"")));
+ summary.textContent=papers.length+" uploaded PDF paper(s) · "+papers.filter(p=>p.published&&p.active).length+" available for new test series";
+ if(!filtered.length){host.textContent=papers.length?"No papers match this search.":"No PDFs uploaded yet. Upload your first paper using the form below.";return;}
+ filtered.forEach(p=>{
+  const row=document.createElement("article");row.className="paper-library-row";
+  const details=document.createElement("div"),heading=document.createElement("strong"),meta=document.createElement("p");
+  heading.textContent=p.title||"Untitled PDF";
+  meta.className="meta";meta.textContent="Class "+(p.targetClass||"—")+" · "+(p.subject||"—")+" · Edition "+(p.currentVersion||"—")+" · "+(p.published&&p.active?"Available":"Not available for sale");
+  details.append(heading,meta);
+  const usage=document.createElement("div"),usageTitle=document.createElement("strong"),usageMeta=document.createElement("p");
+  const names=usedBy.get(p.id)||[];usageTitle.textContent=names.length?"Used in "+names.length+" series":"Not yet assigned";
+  usageMeta.className="meta";usageMeta.textContent=names.length?[...new Set(names)].join(", "):"Available to add to a series";
+  usage.append(usageTitle,usageMeta);
+  const id=document.createElement("div"),idText=document.createElement("span");idText.className="meta";idText.textContent="Paper ID: "+p.id;id.append(idText);
+  const actions=document.createElement("div");actions.className="paper-library-actions";
+  const add=document.createElement("button");add.type="button";add.textContent="Add to series";add.disabled=!(p.published&&p.active);
+  add.addEventListener("click",()=>{
+   $("subject").value=p.subject||"Mathematics";addMapping({type:"pdf",paperId:p.id,category:"PDF Papers",order:$("mappings").querySelectorAll(".row").length+1});
+   refreshMappingOptions();$("seriesForm").scrollIntoView({behavior:"smooth"});
+  });
+  const update=document.createElement("button");update.type="button";update.className="secondary";update.textContent="Upload correction";
+  update.addEventListener("click",()=>{
+   $("paperId").value=p.id;$("paperTitle").value=p.title||"";$("paperSubject").value=p.subject||"Mathematics";$("paperClass").value=String(p.targetClass||"12");
+   $("paperAssetType").value="questionPaper";$("paperChangeType").value="correction";$("paperEditionId").value="";
+   $("paperUploadPanel").scrollIntoView({behavior:"smooth"});
+  });
+  actions.append(add,update);row.append(details,usage,id,actions);host.append(row);
+ });
+}
+$("paperLibrarySearch").addEventListener("input",renderPaperLibrary);
 function populateEntitlementSeries(){const select=$("entitlementSeries"),selected=select.value;select.replaceChildren();const first=document.createElement("option");first.value="";first.textContent="Choose a test series";select.append(first);series.forEach(item=>{const option=document.createElement("option");option.value=item.id;option.textContent=item.title;select.append(option);});select.value=selected;}
 function renderEntitlements(){const host=$("entitlementList");host.replaceChildren();if(!entitlements.length){host.textContent="No commercial entitlements found.";return;}entitlements.forEach(item=>{const card=document.createElement("article");card.className="series-card";const heading=document.createElement("strong");heading.textContent=item.studentName+" · "+item.seriesTitle;const meta=document.createElement("p");meta.className="meta";meta.textContent="UID: "+item.uid+" · Class "+(item.studentClass||"—")+" · "+(item.email||"")+" · "+item.status.toUpperCase()+" · "+(item.grantSource||"")+" grant"+(item.amountPaise?" · Paid ₹"+(item.amountPaise/100).toFixed(2):"");card.append(heading,meta);const action=document.createElement("button");action.className=item.status==="active"?"secondary":"";action.textContent=item.status==="active"?"Revoke access":"Restore access";action.addEventListener("click",async()=>{const reason=window.prompt("Enter a reason (at least 5 characters) for "+(item.status==="active"?"revoking":"restoring")+" access:");if(reason===null)return;if(reason.trim().length<5){window.alert("Please enter a reason of at least 5 characters.");return;}action.disabled=true;try{await (item.status==="active"?revokeEntitlement({entitlementId:item.id,reason}):restoreEntitlement({entitlementId:item.id,reason}));$("entitlementMessage").textContent="Entitlement updated and audit entry recorded.";const result=await listEntitlements();entitlements=result.data.entitlements||[];renderEntitlements();}catch(error){$("entitlementMessage").textContent=error.message||"Unable to update entitlement."; }finally{action.disabled=false;}});card.append(action);host.append(card);});}
 function renderSeries(){const host=$("seriesList");host.replaceChildren();if(!series.length){host.textContent="No test series created yet.";return;}series.forEach(s=>{const card=document.createElement("article");card.className="series-card";const title=document.createElement("strong");title.textContent=s.title;const meta=document.createElement("p");meta.className="meta";meta.textContent=s.subject+" · "+(s.tests||[]).length+" mapped tests · "+(Number(s.pricePaise)>0?"₹"+(s.pricePaise/100).toFixed(2):"Not priced")+" · "+(s.active?"Visible to eligible students":"Inactive");const edit=document.createElement("button");edit.textContent="Edit";edit.addEventListener("click",()=>{ $("seriesId").value=s.id;$("title").value=s.title||"";$("subject").value=s.subject||"Mathematics";$("description").value=s.description||"";$("price").value=(Number(s.pricePaise||0)/100).toFixed(2);$("active").checked=s.active===true;$("mappings").replaceChildren();(s.tests||[]).forEach(addMapping);if(!(s.tests||[]).length)addMapping();$("seriesForm").scrollIntoView({behavior:"smooth"});});card.append(title,meta,edit);host.append(card);});}
