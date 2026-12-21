@@ -29,7 +29,7 @@
 <label for="paperAssetType">PDF type</label><select id="paperAssetType"><option value="questionPaper">Question paper</option><option value="answerKey">Answer key</option><option value="solution">Detailed solution</option></select>
 <label for="paperEditionId">Edition ID (optional; use an existing ID for a correction)</label><input id="paperEditionId" maxlength="150" placeholder="Leave blank for current/new edition">
 <label for="paperChangeType">Question paper change type</label><select id="paperChangeType"><option value="original">Original</option><option value="correction">Correction to current edition</option><option value="new_edition">Create a new edition</option></select>
-<label for="paperReleasePolicy">Answer key / solution release policy</label><select id="paperReleasePolicy"><option value="immediate">Immediately</option><option value="after_scheduled_end">At a specified date and time</option><option value="admin_manual">Manual release</option></select>
+<label for="paperReleasePolicy">Answer key / solution release policy</label><select id="paperReleasePolicy"><option value="admin_manual" selected>Manual release (recommended)</option><option value="after_scheduled_end">At a specified date and time</option><option value="immediate">Immediately</option></select>
 <label for="paperReleaseAt">Release date/time (only for scheduled release)</label><input id="paperReleaseAt" type="datetime-local">
 <label><input type="checkbox" id="paperReleaseNow" style="width:auto"> Release answer key and solution now</label>
 <button type="button" id="savePaperRelease" class="secondary">Save release settings</button>
