@@ -16,6 +16,7 @@ const getProfile = httpsCallable(functions, "getCommercialStudentProfile");
 const getMySeries = httpsCallable(functions, "getMyCommercialTestSeries");
 const getMyHistory = httpsCallable(functions, "getMyCommercialExamHistory");
 const startExam = httpsCallable(functions, "startExam");
+const getPaperDownload = httpsCallable(functions, "getCommercialTestPaperDownload");
 function commercialExamAvailability(test, nowMillis) {
  const start = test.scheduledStart ? new Date(test.scheduledStart).getTime() : 0;
  const end = test.scheduledEnd ? new Date(test.scheduledEnd).getTime() : 0;
@@ -57,10 +58,20 @@ onAuthStateChanged(auth,async user=>{
       titleLine.textContent=test.title+" · PDF paper · Version "+test.availableVersion+(test.updatedSincePurchase?" · Corrected version available":"");
       li.append(titleLine);
       const notice=document.createElement("p");notice.className="muted";
-      notice.textContent="Secure PDF delivery will be enabled with the next content-access update.";
+      notice.textContent=test.updatedSincePurchase?"A corrected version is available in your purchased edition.":"Your purchased edition is ready for secure access.";
       li.append(notice);
-      const pending=document.createElement("button");pending.type="button";pending.disabled=true;
-      pending.textContent="PDF access setup pending";li.append(pending);
+      const addDownload=(assetType,label)=>{
+       const button=document.createElement("button");button.type="button";button.style.margin="6px 6px 0 0";button.textContent=label;
+       button.addEventListener("click",async()=>{
+        button.disabled=true;const original=button.textContent;button.textContent="Preparing secure download…";
+        try{const result=await getPaperDownload({paperId:test.paperId,editionId:test.editionId,assetType});location.assign(result.data.url);}
+        catch(error){alert(error?.message||"Unable to open this PDF.");button.textContent=original;button.disabled=false;}
+       });
+       li.append(button);
+      };
+      addDownload("questionPaper","Download Question Paper");
+      if(test.answersReleased&&test.hasAnswerKey)addDownload("answerKey","Answer Key");
+      if(test.answersReleased&&test.hasSolution)addDownload("solution","Detailed Solution");
       list.append(li);return;
      }
      const schedule=[];

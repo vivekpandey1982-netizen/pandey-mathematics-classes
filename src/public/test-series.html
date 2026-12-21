@@ -185,12 +185,16 @@
       host.replaceChildren();
       if (!series.length) status.textContent = "New test series will appear here as soon as they are published.";
       else {
-        status.textContent = "Choose a test series to enquire about access and availability.";
+        status.textContent = "Compare the included CBT and PDF papers, then continue to secure checkout. Contact PMC if you need help choosing.";
         series.forEach(item => {
           const card=make("article",undefined,"test-series-card");
           const now=Date.now();
           const futureOnly=item.tests.length>0 && item.tests.every(test=>test.scheduledStart && new Date(test.scheduledStart).getTime()>now);
           card.append(make("span",futureOnly?"Available for advance purchase":"Available to purchase", "test-series-status"+(futureOnly?" future":"")),make("h3",item.title),make("p",item.description || item.subject));
+          const cbtCount=item.tests.filter(test=>test.type!=="pdf").length;
+          const pdfCount=item.tests.filter(test=>test.type==="pdf").length;
+          const contents=[cbtCount?cbtCount+" Secure CBT test"+(cbtCount===1?"":"s"):null,pdfCount?pdfCount+" PDF paper"+(pdfCount===1?"":"s"):null].filter(Boolean).join(" · ");
+          if(contents)card.append(make("p",contents,"test-series-intro"));
           const access=make("p","Lifetime access to the examinations included in this purchase, subject to the published schedules and these policies.","test-series-intro");
           card.append(access);
           if (Number(item.pricePaise) > 0) card.append(make("p","Price: ₹"+(Number(item.pricePaise)/100).toFixed(2)+" · Secure Razorpay checkout","test-series-intro"));

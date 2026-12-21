@@ -42,6 +42,7 @@ else
     "release/pmc-cloudflare-production-v1"
     "review/razorpay-checkout-mode-labels"
     "feature/hybrid-test-series-pr1"
+    "feature/hybrid-test-series-pr2-secure-pdf"
   )
 
   if [[ ! " ${ALLOWED_STAGING_BRANCHES[*]} " =~ " ${BRANCH} " ]]; then

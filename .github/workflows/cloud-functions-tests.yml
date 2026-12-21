@@ -10,6 +10,7 @@ on:
       - feature/mathematical-performance-profile-v1
       - feature/performance-report-history-admin-v1
       - feature/razorpay-payment-integration-v1
+      - feature/hybrid-test-series-pr1
     paths:
       - "functions/**"
       - "tools/**"
@@ -18,6 +19,10 @@ on:
       - "firestore.rules"
       - "firestore.indexes.json"
       - "firebase.staging.deploy.json"
+      - "firebase.production.template.json"
+      - "firebase.staging.template.json"
+      - "firebase.emulator.json"
+      - "storage.rules"
       - ".github/workflows/cloud-functions-tests.yml"
   push:
     branches-ignore:
@@ -30,6 +35,10 @@ on:
       - "firestore.rules"
       - "firestore.indexes.json"
       - "firebase.staging.deploy.json"
+      - "firebase.production.template.json"
+      - "firebase.staging.template.json"
+      - "firebase.emulator.json"
+      - "storage.rules"
       - ".github/workflows/cloud-functions-tests.yml"
 
 permissions:
@@ -79,6 +88,12 @@ jobs:
           RUN_FIRESTORE_RULES_TESTS: "1"
         run: ./functions/node_modules/.bin/firebase emulators:exec --only firestore --project demo-pmc-commercial-rules --config firebase.staging.deploy.json "node functions/test/commercial-student-firestore-rules.test.js"
 
+      - name: Run Firebase Storage Rules Unit Tests in the Emulator
+        working-directory: .
+        env:
+          RUN_STORAGE_RULES_TESTS: "1"
+        run: ./functions/node_modules/.bin/firebase emulators:exec --only storage --project demo-pmc-commercial-storage-rules --config firebase.emulator.json "node functions/test/commercial-storage-rules-emulator.test.js"
+
       - name: Build PMC for Firebase Staging
         working-directory: .
         run: python3 tools/build.py --target staging
@@ -86,7 +101,7 @@ jobs:
       - name: Validate Cloudflare Pages staging and production build targets (no deployment)
         working-directory: .
         env:
-          CF_PAGES_BRANCH: feature/test-series-legal-policies-v1
+          CF_PAGES_BRANCH: feature/hybrid-test-series-pr2-secure-pdf
         run: |
           bash tools/cloudflare-pages-build.sh
           test "$(python3 -c "import json; print(json.load(open('dist/staging/build-manifest.json'))['firebaseProjectId'])")" = "pmc-staging-2014"

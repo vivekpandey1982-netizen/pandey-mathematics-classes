@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Test Series Manager | PMC</title>
 <style>
-:root{--navy:#102a56;--blue:#183d73;--light:#f3f7fc;--border:#dbe4f0;--muted:#64748b;--green:#287a50}*{box-sizing:border-box}body{margin:0;padding:20px;background:var(--light);font-family:Arial,sans-serif;color:var(--navy)}main{max-width:1050px;margin:auto}header{padding:22px;background:linear-gradient(135deg,#102a56,#24528b);color:#fff;border-radius:14px}header p{color:#dbeafe}.panel{background:#fff;border:1px solid var(--border);border-radius:12px;padding:20px;margin:18px 0}label{display:block;font-weight:700;margin:12px 0 5px}input,textarea,select{width:100%;padding:11px;border:1px solid #cbd5e1;border-radius:7px;font:inherit}textarea{min-height:75px}button{border:0;border-radius:7px;padding:10px 14px;background:var(--blue);color:#fff;font-weight:700;cursor:pointer;margin:5px 6px 5px 0}button:disabled{opacity:.55}.secondary{background:#64748b}.row{display:grid;grid-template-columns:2fr 1fr 90px auto;gap:8px;align-items:end;padding:10px 0;border-bottom:1px solid var(--border)}.hint,.meta{color:var(--muted);font-size:13px;line-height:1.5}.series-card{padding:14px;border:1px solid var(--border);border-radius:9px;margin:10px 0;background:#fff}.message{min-height:20px;font-weight:700;color:var(--green)}@media(max-width:700px){body{padding:10px}.row{grid-template-columns:1fr 1fr}.row .exam{grid-column:1/-1}}
+:root{--navy:#102a56;--blue:#183d73;--light:#f3f7fc;--border:#dbe4f0;--muted:#64748b;--green:#287a50}*{box-sizing:border-box}body{margin:0;padding:20px;background:var(--light);font-family:Arial,sans-serif;color:var(--navy)}main{max-width:1050px;margin:auto}header{padding:22px;background:linear-gradient(135deg,#102a56,#24528b);color:#fff;border-radius:14px}header p{color:#dbeafe}.panel{background:#fff;border:1px solid var(--border);border-radius:12px;padding:20px;margin:18px 0}label{display:block;font-weight:700;margin:12px 0 5px}input,textarea,select{width:100%;padding:11px;border:1px solid #cbd5e1;border-radius:7px;font:inherit}textarea{min-height:75px}button{border:0;border-radius:7px;padding:10px 14px;background:var(--blue);color:#fff;font-weight:700;cursor:pointer;margin:5px 6px 5px 0}button:disabled{opacity:.55}.secondary{background:#64748b}.row{display:grid;grid-template-columns:2fr 1fr 90px auto;gap:8px;align-items:end;padding:10px 0;border-bottom:1px solid var(--border)}.hint,.meta{color:var(--muted);font-size:13px;line-height:1.5}.series-card{padding:14px;border:1px solid var(--border);border-radius:9px;margin:10px 0;background:#fff}.library-tools{margin:16px 0 22px}.paper-library-row{display:grid;grid-template-columns:minmax(0,2fr) minmax(110px,1fr) minmax(150px,1.4fr) auto;gap:12px;align-items:center;padding:12px;border:1px solid var(--border);border-radius:8px;margin:8px 0}.paper-library-row strong{display:block}.paper-library-row .meta{margin-top:4px}.paper-library-actions{display:flex;flex-wrap:wrap;gap:4px;min-width:0}.paper-library-actions button{margin:2px 0}.paper-preview-dialog{width:min(1000px,96vw);height:min(88vh,900px);border:0;border-radius:12px;padding:0;box-shadow:0 20px 60px #0f172a55}.paper-preview-dialog::backdrop{background:#0f172a99}.paper-preview-head{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border)}.paper-preview-head h3{margin:0}.paper-preview-frame{width:100%;height:calc(100% - 58px);border:0}@media(max-width:900px){.paper-library-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.paper-library-actions{grid-column:1/-1}}@media(max-width:520px){.paper-library-row{grid-template-columns:1fr}.paper-library-actions{grid-column:auto}}@media(max-width:700px){.paper-library-row{grid-template-columns:1fr 1fr}.paper-library-actions{grid-column:1/-1}}@media(max-width:520px){.paper-library-row{grid-template-columns:1fr}.paper-library-actions{grid-column:auto}}.message{min-height:20px;font-weight:700;color:var(--green)}@media(max-width:700px){body{padding:10px}.row{grid-template-columns:1fr 1fr}.row .exam{grid-column:1/-1}}
 </style></head><body><main>
 <header><h1>Test Series Management</h1><p>Organise Secure CBT examinations and reusable PDF papers into commercial series.</p></header>
 <section class="panel" id="loginSection"><h2>Admin Login</h2><form id="adminLoginForm"><label for="adminEmail">Admin Email</label><input type="email" id="adminEmail" required placeholder="Admin Email"><label for="adminPassword">Password</label><input type="password" id="adminPassword" required placeholder="Admin Password"><button type="submit">Login as Admin</button></form><p id="loginMessage" class="message" role="status"></p></section>
@@ -19,6 +19,31 @@
 <div><button type="submit" id="save">Save series</button><button type="button" class="secondary" id="reset">Clear form</button></div><p id="message" class="message" role="status"></p>
 </form></section>
 <section class="panel"><h2>Existing series</h2><div id="seriesList" class="meta">Loading…</div></section>
+<dialog id="paperPreviewDialog" class="paper-preview-dialog" aria-label="PDF preview"><div class="paper-preview-head"><h3 id="paperPreviewTitle">PDF Preview</h3><button type="button" class="secondary" id="closePaperPreview">Close preview</button></div><iframe id="paperPreviewFrame" class="paper-preview-frame" title="PDF document preview"></iframe></dialog>
+<section class="panel" id="paperUploadPanel"><h2>PDF Paper Library</h2>
+<p class="hint">Upload a question paper, correction, new edition, answer key or solution. Files remain private; students receive time-limited access only after entitlement checks. PDF size limit: 25 MB.</p>
+<div class="library-tools">
+<label for="paperLibrarySearch">Find an uploaded PDF</label>
+<input id="paperLibrarySearch" type="search" placeholder="Search by title, class, subject or test series">
+<p class="hint" id="paperLibrarySummary">Loading uploaded papers…</p>
+<div id="paperLibraryList" aria-live="polite"></div>
+</div>
+<form id="paperUploadForm">
+<label for="paperId">Existing paper ID (leave blank to create a new paper)</label><input id="paperId" maxlength="150" placeholder="Optional existing paper ID"><input type="hidden" id="paperReleaseEditionId">
+<label for="paperTitle">Paper title</label><input id="paperTitle" maxlength="160" required placeholder="e.g. Class 12 Calculus Practice Paper 1">
+<label for="paperSubject">Subject</label><select id="paperSubject"><option>Mathematics</option><option>Physics</option><option>Chemistry</option></select>
+<label for="paperClass">Target class</label><select id="paperClass"><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option selected>12</option><option>all</option></select>
+<label for="paperAssetType">PDF type</label><select id="paperAssetType"><option value="questionPaper">Question paper</option><option value="answerKey">Answer key</option><option value="solution">Detailed solution</option></select>
+<label for="paperEditionId">Edition ID (optional; use an existing ID for a correction)</label><input id="paperEditionId" maxlength="150" placeholder="Leave blank for current/new edition">
+<label for="paperChangeType">Question paper change type</label><select id="paperChangeType"><option value="original">Original</option><option value="correction">Correction to current edition</option><option value="new_edition">Create a new edition</option></select>
+<label for="paperReleasePolicy">Answer key / solution release policy</label><select id="paperReleasePolicy"><option value="admin_manual" selected>Manual release (recommended)</option><option value="after_scheduled_end">At a specified date and time</option><option value="immediate">Immediately</option></select>
+<label for="paperReleaseAt">Release date/time (only for scheduled release)</label><input id="paperReleaseAt" type="datetime-local">
+<label><input type="checkbox" id="paperReleaseNow" style="width:auto"> Release answer key and solution now</label>
+<button type="button" id="savePaperRelease" class="secondary">Save release settings</button>
+<p id="paperReleaseMessage" class="message" role="status"></p>
+<label for="paperPdf">PDF file</label><input id="paperPdf" type="file" accept="application/pdf,.pdf" required>
+<button type="submit" id="paperUploadButton">Upload private PDF</button><p id="paperUploadMessage" class="message" role="status"></p>
+</form></section>
 <section class="panel" id="entitlementPanel"><h2>Commercial Student Access</h2>
 <p class="hint">Grant lifetime access manually, or review and revoke/restore existing entitlements. Every action requires a reason and is recorded in the audit history. Payment records are never changed here.</p>
 <form id="grantEntitlementForm">
@@ -35,13 +60,18 @@
 </div>
 </main>
 <script type="module">
-import {auth,functions} from "./js/firebase-client.js";
+import {auth,functions,storage} from "./js/firebase-client.js";
+import {ref as storageRef,uploadBytes} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-storage.js";
 import {browserSessionPersistence,onAuthStateChanged,setPersistence,signInWithEmailAndPassword,signOut} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
 import {httpsCallable} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
 const $=id=>document.getElementById(id);
 const listExams=httpsCallable(functions,"adminListTestSeriesExams");
 const listSeries=httpsCallable(functions,"adminListTestSeries");
 const saveSeries=httpsCallable(functions,"adminSaveTestSeries");
+const preparePaperUpload=httpsCallable(functions,"adminPrepareTestPaperUpload");
+const finalizePaperUpload=httpsCallable(functions,"adminFinalizeTestPaperUpload");
+const setPaperRelease=httpsCallable(functions,"adminSetTestPaperRelease");
+const getAdminPaperPreview=httpsCallable(functions,"adminGetTestPaperPreview");
 const listEntitlements=httpsCallable(functions,"adminListCommercialEntitlements");
 const grantEntitlement=httpsCallable(functions,"adminGrantCommercialEntitlement");
 const revokeEntitlement=httpsCallable(functions,"adminRevokeCommercialEntitlement");
@@ -58,7 +88,70 @@ function refreshMappingOptions(){[...$("mappings").querySelectorAll(".row")].for
 function escapeHtml(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function addMapping(value={}){const row=document.createElement("div");row.className="row";const type=value.type==="pdf"?"pdf":"cbt";const selected=type==="pdf"?value.paperId:value.examId;row.innerHTML='<div class="exam"><label>Item type</label><select class="itemType"><option value="cbt" '+(type==="cbt"?"selected":"")+ '>Secure CBT</option><option value="pdf" '+(type==="pdf"?"selected":"")+ '>PDF paper</option></select><label>Content</label><select class="itemId">'+(type==="pdf"?paperOptions(selected||""):examOptions(selected||""))+'</select></div><div><label>Category</label><input class="category" maxlength="80" placeholder="Chapter Tests" value="'+escapeHtml(value.category||"")+'"></div><div><label>Order</label><input class="order" type="number" min="1" max="500" value="'+Number(value.order||1)+'"></div><div><button type="button" class="secondary remove">Remove</button></div>';$("mappings").append(row);row.querySelector(".itemType").addEventListener("change",()=>{const select=row.querySelector(".itemId");select.innerHTML=row.querySelector(".itemType").value==="pdf"?paperOptions():examOptions();});row.querySelector(".remove").addEventListener("click",()=>row.remove());}
 function clearForm(){ $("seriesId").value="";$("title").value="";$("subject").value="Mathematics";$("price").value="0";$("description").value="";$("active").checked=false;$("mappings").replaceChildren();addMapping();setMessage("");}
-async function refresh(){const [a,p,b,c]=await Promise.all([listExams(),httpsCallable(functions,"adminListTestSeriesPapers")(),listSeries(),listEntitlements()]);exams=a.data.exams||[];papers=p.data.papers||[];series=b.data.series||[];entitlements=c.data.entitlements||[];renderSeries();renderEntitlements();populateEntitlementSeries();}
+async function refresh(){const [a,p,b,c]=await Promise.all([listExams(),httpsCallable(functions,"adminListTestSeriesPapers")(),listSeries(),listEntitlements()]);exams=a.data.exams||[];papers=p.data.papers||[];series=b.data.series||[];entitlements=c.data.entitlements||[];renderSeries();renderPaperLibrary();renderEntitlements();populateEntitlementSeries();}
+function renderPaperLibrary(){
+ const host=$("paperLibraryList"),summary=$("paperLibrarySummary"),query=($("paperLibrarySearch")?.value||"").trim().toLowerCase();
+ host.replaceChildren();
+ const usedBy=new Map();
+ series.forEach(item=>(item.tests||[]).filter(test=>test.type==="pdf"&&test.paperId).forEach(test=>{
+  if(!usedBy.has(test.paperId))usedBy.set(test.paperId,[]);
+  usedBy.get(test.paperId).push(item.title);
+ }));
+ const filtered=papers.filter(p=>{
+  const seriesNames=usedBy.get(p.id)||[];
+  const haystack=[p.title,p.subject,p.targetClass,p.id,...seriesNames].join(" ").toLowerCase();
+  return haystack.includes(query);
+ }).sort((a,b)=>String(a.title||"").localeCompare(String(b.title||"")));
+ summary.textContent=papers.length+" uploaded PDF paper(s) · "+papers.filter(p=>p.published&&p.active).length+" available for new test series";
+ if(!filtered.length){host.textContent=papers.length?"No papers match this search.":"No PDFs uploaded yet. Upload your first paper using the form below.";return;}
+ filtered.forEach(p=>{
+  const row=document.createElement("article");row.className="paper-library-row";
+  const details=document.createElement("div"),heading=document.createElement("strong"),meta=document.createElement("p");
+  heading.textContent=p.title||"Untitled PDF";
+  meta.className="meta";meta.textContent="Class "+(p.targetClass||"—")+" · "+(p.subject||"—")+" · Edition "+(p.currentVersion||"—")+" · "+(p.published&&p.active?"Available":"Not available for sale");
+  details.append(heading,meta);
+  const usage=document.createElement("div"),usageTitle=document.createElement("strong"),usageMeta=document.createElement("p");
+  const names=usedBy.get(p.id)||[];usageTitle.textContent=names.length?"Used in "+names.length+" series":"Not yet assigned";
+  usageMeta.className="meta";usageMeta.textContent=names.length?[...new Set(names)].join(", "):"Available to add to a series";
+  usage.append(usageTitle,usageMeta);
+  const actions=document.createElement("div");actions.className="paper-library-actions";
+  const preview=document.createElement("button");preview.type="button";preview.className="secondary";preview.textContent="Preview paper";preview.disabled=p.hasQuestionPaper===false;preview.addEventListener("click",()=>openPaperPreview(p,"questionPaper"));
+  const add=document.createElement("button");add.type="button";add.textContent="Add to series";add.disabled=!(p.published&&p.active);
+  add.addEventListener("click",()=>{
+   $("subject").value=p.subject||"Mathematics";addMapping({type:"pdf",paperId:p.id,category:"PDF Papers",order:$("mappings").querySelectorAll(".row").length+1});
+   refreshMappingOptions();$("seriesForm").scrollIntoView({behavior:"smooth"});
+  });
+  const release=document.createElement("button");release.type="button";release.className="secondary";release.textContent="Manage answers";
+  release.addEventListener("click",()=>{
+   $("paperId").value=p.id;$("paperReleaseEditionId").value=p.editionId||"";
+   $("paperReleasePolicy").value=p.answerReleasePolicy||"admin_manual";$("paperReleaseNow").checked=p.answersReleased===true;
+   $("paperReleaseMessage").textContent="Managing answer release for "+(p.title||"this paper")+" · current edition.";
+   $("paperUploadPanel").scrollIntoView({behavior:"smooth"});
+  });
+  const update=document.createElement("button");update.type="button";update.className="secondary";update.textContent="Upload correction";
+  update.addEventListener("click",()=>{
+   $("paperId").value=p.id;$("paperTitle").value=p.title||"";$("paperSubject").value=p.subject||"Mathematics";$("paperClass").value=String(p.targetClass||"12");
+   $("paperAssetType").value="questionPaper";$("paperChangeType").value="correction";$("paperEditionId").value="";
+   $("paperUploadPanel").scrollIntoView({behavior:"smooth"});
+  });
+  actions.append(preview);if(p.hasAnswerKey){const keyPreview=document.createElement("button");keyPreview.type="button";keyPreview.className="secondary";keyPreview.textContent="Preview answer key";keyPreview.addEventListener("click",()=>openPaperPreview(p,"answerKey"));actions.append(keyPreview);}if(p.hasSolution){const solutionPreview=document.createElement("button");solutionPreview.type="button";solutionPreview.className="secondary";solutionPreview.textContent="Preview solution";solutionPreview.addEventListener("click",()=>openPaperPreview(p,"solution"));actions.append(solutionPreview);}actions.append(add,release,update);row.append(details,usage,actions);host.append(row);
+ });
+}
+async function openPaperPreview(p,assetType){
+ const dialog=$("paperPreviewDialog"),frame=$("paperPreviewFrame");
+ const assetLabels={questionPaper:"Question paper",answerKey:"Answer key",solution:"Detailed solution"};
+ $("paperPreviewTitle").textContent=(p.title||"PDF paper")+" · "+assetLabels[assetType];
+ frame.src="about:blank";dialog.showModal();
+ try{
+  const result=await getAdminPaperPreview({paperId:p.id,editionId:p.editionId,assetType});
+  frame.src=result.data.url;
+ }catch(error){
+  dialog.close();$("paperUploadMessage").textContent=error.message||"Unable to preview this PDF.";
+ }
+}
+$("closePaperPreview").addEventListener("click",()=>{$("paperPreviewFrame").src="about:blank";$("paperPreviewDialog").close();});
+$("paperPreviewDialog").addEventListener("click",event=>{if(event.target===$("paperPreviewDialog")){$("paperPreviewFrame").src="about:blank";$("paperPreviewDialog").close();}});
+$("paperLibrarySearch").addEventListener("input",renderPaperLibrary);
 function populateEntitlementSeries(){const select=$("entitlementSeries"),selected=select.value;select.replaceChildren();const first=document.createElement("option");first.value="";first.textContent="Choose a test series";select.append(first);series.forEach(item=>{const option=document.createElement("option");option.value=item.id;option.textContent=item.title;select.append(option);});select.value=selected;}
 function renderEntitlements(){const host=$("entitlementList");host.replaceChildren();if(!entitlements.length){host.textContent="No commercial entitlements found.";return;}entitlements.forEach(item=>{const card=document.createElement("article");card.className="series-card";const heading=document.createElement("strong");heading.textContent=item.studentName+" · "+item.seriesTitle;const meta=document.createElement("p");meta.className="meta";meta.textContent="UID: "+item.uid+" · Class "+(item.studentClass||"—")+" · "+(item.email||"")+" · "+item.status.toUpperCase()+" · "+(item.grantSource||"")+" grant"+(item.amountPaise?" · Paid ₹"+(item.amountPaise/100).toFixed(2):"");card.append(heading,meta);const action=document.createElement("button");action.className=item.status==="active"?"secondary":"";action.textContent=item.status==="active"?"Revoke access":"Restore access";action.addEventListener("click",async()=>{const reason=window.prompt("Enter a reason (at least 5 characters) for "+(item.status==="active"?"revoking":"restoring")+" access:");if(reason===null)return;if(reason.trim().length<5){window.alert("Please enter a reason of at least 5 characters.");return;}action.disabled=true;try{await (item.status==="active"?revokeEntitlement({entitlementId:item.id,reason}):restoreEntitlement({entitlementId:item.id,reason}));$("entitlementMessage").textContent="Entitlement updated and audit entry recorded.";const result=await listEntitlements();entitlements=result.data.entitlements||[];renderEntitlements();}catch(error){$("entitlementMessage").textContent=error.message||"Unable to update entitlement."; }finally{action.disabled=false;}});card.append(action);host.append(card);});}
 function renderSeries(){const host=$("seriesList");host.replaceChildren();if(!series.length){host.textContent="No test series created yet.";return;}series.forEach(s=>{const card=document.createElement("article");card.className="series-card";const title=document.createElement("strong");title.textContent=s.title;const meta=document.createElement("p");meta.className="meta";meta.textContent=s.subject+" · "+(s.tests||[]).length+" mapped tests · "+(Number(s.pricePaise)>0?"₹"+(s.pricePaise/100).toFixed(2):"Not priced")+" · "+(s.active?"Visible to eligible students":"Inactive");const edit=document.createElement("button");edit.textContent="Edit";edit.addEventListener("click",()=>{ $("seriesId").value=s.id;$("title").value=s.title||"";$("subject").value=s.subject||"Mathematics";$("description").value=s.description||"";$("price").value=(Number(s.pricePaise||0)/100).toFixed(2);$("active").checked=s.active===true;$("mappings").replaceChildren();(s.tests||[]).forEach(addMapping);if(!(s.tests||[]).length)addMapping();$("seriesForm").scrollIntoView({behavior:"smooth"});});card.append(title,meta,edit);host.append(card);});}
@@ -67,6 +160,48 @@ $("addMapping").addEventListener("click",()=>addMapping());
 $("subject").addEventListener("change",refreshMappingOptions);
 $("reset").addEventListener("click",clearForm);
 $("seriesForm").addEventListener("submit",async event=>{event.preventDefault();const rows=[...$("mappings").querySelectorAll(".row")];const tests=rows.map(row=>{const type=row.querySelector(".itemType").value,id=row.querySelector(".itemId").value;return {type,...(type==="pdf"?{paperId:id}:{examId:id}),category:row.querySelector(".category").value.trim(),order:Number(row.querySelector(".order").value)};});$("save").disabled=true;try{const payload={seriesId:$("seriesId").value||undefined,title:$("title").value.trim(),subject:$("subject").value,description:$("description").value.trim(),pricePaise:Math.round(Number($("price").value)*100),active:$("active").checked,tests};const result=await saveSeries(payload);setMessage("Saved. "+result.data.mappedTests+" examination(s) mapped.");clearForm();await refresh();}catch(error){setMessage(error.message||"Unable to save this series.",true);}finally{$("save").disabled=false;}});
+
+$("paperUploadForm").addEventListener("submit",async event=>{
+ event.preventDefault();
+ const button=$("paperUploadButton"),message=$("paperUploadMessage"),file=$("paperPdf").files[0];
+ if(!file){message.textContent="Choose a PDF file.";return;}
+ if(file.type!=="application/pdf"||file.size<1||file.size>25*1024*1024){message.textContent="Choose a valid PDF no larger than 25 MB.";return;}
+ button.disabled=true;message.textContent="Preparing secure upload…";
+ try{
+  const prepared=await preparePaperUpload({
+   paperId:$("paperId").value.trim()||undefined,title:$("paperTitle").value.trim(),
+   subject:$("paperSubject").value,targetClass:$("paperClass").value,
+   assetType:$("paperAssetType").value,editionId:$("paperEditionId").value.trim()||undefined,
+   changeType:$("paperChangeType").value
+  });
+  message.textContent="Uploading PDF securely…";
+  await uploadBytes(storageRef(storage,prepared.data.uploadPath),file,{contentType:"application/pdf"});
+  message.textContent="Verifying and publishing file…";
+  await finalizePaperUpload({uploadId:prepared.data.uploadId});
+  message.textContent="PDF uploaded and verified. Paper ID: "+prepared.data.paperId+" · Edition: "+prepared.data.editionId+" · Version: "+prepared.data.version;
+  $("paperId").value=prepared.data.paperId;$("paperEditionId").value=prepared.data.editionId;
+  $("paperPdf").value="";await refresh();
+ }catch(error){message.textContent=error.message||"Unable to upload this PDF.";}
+ finally{button.disabled=false;}
+});
+
+
+$("paperChangeType").addEventListener("change",()=>{
+ if($("paperChangeType").value==="new_edition")$("paperEditionId").value="";
+});
+$("savePaperRelease").addEventListener("click",async()=>{
+ const paperId=$("paperId").value.trim(),editionId=$("paperReleaseEditionId").value.trim(),policy=$("paperReleasePolicy").value;
+ const message=$("paperReleaseMessage");
+ if(!paperId||!editionId){message.textContent="Choose a paper from the PDF Library first.";return;}
+ const button=$("savePaperRelease");button.disabled=true;message.textContent="Saving release settings…";
+ try{
+  await setPaperRelease({paperId,editionId,answerReleasePolicy:policy,
+   answerReleaseAt:$("paperReleaseAt").value?new Date($("paperReleaseAt").value).toISOString():null,releaseNow:$("paperReleaseNow").checked});
+  message.textContent="Answer release settings saved for this edition.";await refresh();
+ }catch(error){message.textContent=error.message||"Unable to save release settings.";}
+ finally{button.disabled=false;}
+});
+
 async function openAdminWorkspace(user){if(!user||user.uid!==ADMIN_UID){loginSection.hidden=false;dashboardSection.hidden=true;return;}loginSection.hidden=true;dashboardSection.hidden=false;try{await user.getIdToken();await refresh();}catch(error){setMessage(error.message||"Unable to load Test Series Manager.",true);}}
 $("adminLoginForm").addEventListener("submit",async event=>{event.preventDefault();const email=$("adminEmail").value.trim(),password=$("adminPassword").value;const message=$("loginMessage");message.textContent="Checking admin account...";try{await setPersistence(auth,browserSessionPersistence);const result=await signInWithEmailAndPassword(auth,email,password);if(result.user.uid!==ADMIN_UID){await signOut(auth);message.textContent="Access denied. This account is not an administrator.";return;}$("adminLoginForm").reset();$("loginMessage").textContent="Admin verified. Opening Test Series Manager…";}catch(error){console.error(error);message.textContent="Login failed. Please check your email and password.";}});
 $("logoutButton").addEventListener("click",async()=>{await signOut(auth);dashboardSection.hidden=true;loginSection.hidden=false;});

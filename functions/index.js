@@ -4,10 +4,12 @@ const crypto = require('node:crypto');
 const { verifyCheckoutSignature, verifyWebhookSignature, razorpayRequest, razorpayModeFromKeyId, isRazorpayModeMatch } = require('./razorpay');
 const { initializeApp } = require('firebase-admin/app');
 const { getFirestore, Timestamp, FieldValue } = require('firebase-admin/firestore');
+const { getStorage } = require('firebase-admin/storage');
 const { prepareV2ExamQuestions, assertV2PublishCompatibility } = require('./cbt-exam-publisher');
 const { requireVerifiedCommercialIdentity } = require('./commercial-identity');
 const { isCommercialExamEligible } = require('./commercial-series-eligibility');
 const { normalizeTestSeriesItems, normalizeEntitlementTestSnapshot, getPublishedPaperEdition, resolvePurchasedPaperVersion } = require('./commercial-test-series');
+const { getPaperAnswerReleaseState } = require('./commercial-paper-release');
 const {
   countSubmittedAttemptsByExam,
   resolveParticipationCandidateType,
@@ -2035,9 +2037,49 @@ exports.adminListTestSeriesPapers = onCall({ region: REGION }, async (request) =
       subject: String(paper.subject || ''), targetClass: String(paper.targetClass || ''),
       status: String(paper.status || 'draft'), active: paper.active === true,
       published: Boolean(published), editionId: published?.editionId || null,
-      currentVersion: published?.currentVersion || null };
+      currentVersion: published?.currentVersion || null,
+      answerReleasePolicy: published?.edition?.answerReleasePolicy
+        || (published?.editionId === paper.currentEditionId ? paper.answerReleasePolicy : null)
+        || 'admin_manual',
+      answersReleased: published?.edition?.answersReleased === true
+        || (published?.editionId === paper.currentEditionId && paper.answersReleased === true),
+      hasQuestionPaper: Boolean(published?.edition?.versions?.[String(published?.currentVersion)]?.questionPaperPath),
+      hasAnswerKey: Boolean(published?.edition?.versions?.[String(published?.currentVersion)]?.answerKeyPath),
+      hasSolution: Boolean(published?.edition?.versions?.[String(published?.currentVersion)]?.solutionPath) };
   }).sort((a,b) => a.title.localeCompare(b.title));
   return { papers };
+});
+
+// Admin-only preview for private PDF assets; no student entitlement is used.
+exports.adminGetTestPaperPreview = onCall({ region: REGION }, async (request) => {
+  requireAdmin(request);
+  const paperId = String(request.data?.paperId || '').trim();
+  const editionId = String(request.data?.editionId || '').trim();
+  const assetType = String(request.data?.assetType || 'questionPaper');
+  if (!validPaperId(paperId) || !validPaperId(editionId) || !PAPER_ASSET_TYPES.has(assetType)) {
+    throw new HttpsError('invalid-argument', 'Invalid PDF preview request.');
+  }
+  const paperSnap = await db.doc('testPapers/' + paperId).get();
+  if (!paperSnap.exists) throw new HttpsError('not-found', 'PDF paper not found.');
+  const edition = paperSnap.data().editions?.[editionId];
+  if (!edition) throw new HttpsError('not-found', 'PDF edition not found.');
+  const versionNumber = Number(edition.currentVersion);
+  if (!Number.isSafeInteger(versionNumber) || versionNumber < 1) {
+    throw new HttpsError('failed-precondition', 'This edition has no uploaded PDF version.');
+  }
+  const version = edition.versions?.[String(versionNumber)] || {};
+  const objectPath = version[assetType + 'Path'];
+  if (typeof objectPath !== 'string'
+    || !objectPath.startsWith('test-papers/' + paperId + '/' + editionId + '/')
+    || !objectPath.endsWith('.pdf')) {
+    throw new HttpsError('not-found', 'This PDF asset has not been uploaded for this edition.');
+  }
+  const expiresAt = Date.now() + SIGNED_PDF_URL_TTL_MS;
+  const [url] = await getStorage().bucket().file(objectPath).getSignedUrl({
+    version: 'v4', action: 'read', expires: expiresAt,
+    responseDisposition: 'inline', responseType: 'application/pdf'
+  });
+  return { url, expiresAt, paperId, editionId, assetType, version: versionNumber };
 });
 
 exports.adminListTestSeries = onCall({ region: REGION }, async (request) => {
@@ -2316,11 +2358,16 @@ exports.getMyCommercialTestSeries = onCall({ region: REGION }, async (request) =
         const paper = paperSnap.data();
         const resolved = resolvePurchasedPaperVersion(paper, item);
         if (!resolved) return null;
+        const releaseState = getPaperAnswerReleaseState(paper, resolved.editionId);
         return { type: 'pdf', paperId: String(item.paperId), editionId: resolved.editionId,
           purchasedVersion: resolved.purchasedVersion, availableVersion: resolved.availableVersion,
           updatedSincePurchase: resolved.updatedSincePurchase, category: String(item.category || 'Other'),
           order: Number(item.order || 1), title: String(paper.title || 'PDF paper'),
-          targetClass: String(paper.targetClass || ''), format: 'PDF', correctionPolicy: 'latest_corrections' };
+          targetClass: String(paper.targetClass || ''), format: 'PDF', correctionPolicy: 'latest_corrections',
+          answerReleasePolicy: releaseState.answerReleasePolicy,
+          answersReleased: releaseState.answersReleased,
+          hasAnswerKey: Boolean(paper.editions?.[resolved.editionId]?.versions?.[String(resolved.availableVersion)]?.answerKeyPath),
+          hasSolution: Boolean(paper.editions?.[resolved.editionId]?.versions?.[String(resolved.availableVersion)]?.solutionPath) };
       }
       const examSnap = await db.doc('exams/' + String(item.examId || '')).get();
       if (!examSnap.exists) return null;
@@ -2856,4 +2903,280 @@ exports.razorpayWebhook = onRequest({ region: REGION, secrets: [RAZORPAY_KEY_ID,
     console.error('Razorpay webhook processing failed:', error.message);
     return res.status(500).send('Webhook processing failed');
   }
+});
+
+
+// PR2: private commercial PDF paper lifecycle. Storage reads are denied to
+// clients; download URLs are issued only after a fresh entitlement check.
+const MAX_COMMERCIAL_PDF_BYTES = 25 * 1024 * 1024;
+const SIGNED_PDF_URL_TTL_MS = 5 * 60 * 1000;
+const PAPER_ASSET_TYPES = new Set(['questionPaper', 'answerKey', 'solution']);
+
+function validPaperId(value) {
+  return /^[A-Za-z0-9_-]{1,150}$/.test(String(value || ''));
+}
+function paperAssetPath(paperId, editionId, assetType, version, uploadId) {
+  return 'test-papers/' + paperId + '/' + editionId + '/' + assetType
+    + '/v' + version + '-' + uploadId + '.pdf';
+}
+
+exports.adminPrepareTestPaperUpload = onCall({ region: REGION }, async (request) => {
+  const adminUid = requireAdmin(request);
+  const data = request.data || {};
+  const assetType = String(data.assetType || 'questionPaper');
+  if (!PAPER_ASSET_TYPES.has(assetType)) {
+    throw new HttpsError('invalid-argument', 'Choose a valid PDF asset type.');
+  }
+  const paperId = data.paperId ? String(data.paperId).trim() : db.collection('testPapers').doc().id;
+  if (!validPaperId(paperId)) throw new HttpsError('invalid-argument', 'Invalid paper ID.');
+  const paperRef = db.doc('testPapers/' + paperId);
+  const uploadRef = db.collection('testPaperUploads').doc();
+  let result;
+  await db.runTransaction(async tx => {
+    const paperSnap = await tx.get(paperRef);
+    const existing = paperSnap.exists ? paperSnap.data() : {};
+    const title = String(data.title || existing.title || '').trim();
+    const subject = String(data.subject || existing.subject || '').trim();
+    const targetClass = String(data.targetClass || existing.targetClass || '').trim();
+    if (!title || title.length > 160 || !subject || subject.length > 50
+      || !/^(6|7|8|9|10|11|12|all)$/.test(targetClass)) {
+      throw new HttpsError('invalid-argument', 'Enter a paper title, subject and target class.');
+    }
+    const requestedChangeType = String(data.changeType || (existing.currentEditionId ? 'correction' : 'original'));
+    let editionId = String(data.editionId || (requestedChangeType === 'new_edition' ? '' : existing.currentEditionId) || '').trim();
+    if (!editionId) editionId = 'edition-' + crypto.randomUUID();
+    if (!/^[A-Za-z0-9_-]{1,150}$/.test(editionId)) {
+      throw new HttpsError('invalid-argument', 'Invalid edition ID.');
+    }
+    const edition = existing.editions?.[editionId] || null;
+    let version;
+    if (assetType === 'questionPaper') {
+      const changeType = requestedChangeType;
+      if (!['original', 'correction', 'new_edition'].includes(changeType)) {
+        throw new HttpsError('invalid-argument', 'Choose original, correction or new edition.');
+      }
+      if (changeType === 'original' && edition) {
+        throw new HttpsError('failed-precondition', 'An existing edition cannot be replaced as an original upload. Choose correction or new edition.');
+      }
+      if (changeType === 'correction' && (!edition || Number(edition.currentVersion) < 1)) {
+        throw new HttpsError('failed-precondition', 'A correction must target an existing edition. Use original or new edition instead.');
+      }
+      if (changeType === 'new_edition' && (edition || editionId === existing.currentEditionId)) {
+        throw new HttpsError('failed-precondition', 'A new edition must use a fresh edition ID.');
+      }
+      version = Math.max(0, Number(edition?.currentVersion) || 0) + 1;
+    } else {
+      if (!edition || !Number.isSafeInteger(Number(edition.currentVersion)) || Number(edition.currentVersion) < 1) {
+        throw new HttpsError('failed-precondition', 'Upload the question paper for this edition before its answer key or solution.');
+      }
+      version = Number(edition.currentVersion);
+    }
+    const uploadPath = paperAssetPath(paperId, editionId, assetType, version, uploadRef.id);
+    tx.create(uploadRef, {
+      paperId, editionId, version, assetType, uploadPath,
+      changeType: String(data.changeType || (edition ? 'correction' : 'original')),
+      title, subject, targetClass, createdBy: adminUid,
+      status: 'pending', createdAt: FieldValue.serverTimestamp(),
+      expiresAt: Timestamp.fromMillis(Date.now() + 20 * 60 * 1000)
+    });
+    result = { uploadId: uploadRef.id, paperId, editionId, version, assetType, uploadPath };
+  });
+  return result;
+});
+
+exports.adminFinalizeTestPaperUpload = onCall({ region: REGION }, async (request) => {
+  const adminUid = requireAdmin(request);
+  const uploadId = String(request.data?.uploadId || '').trim();
+  if (!validPaperId(uploadId)) throw new HttpsError('invalid-argument', 'Invalid upload reference.');
+  const uploadRef = db.doc('testPaperUploads/' + uploadId);
+  const uploadSnap = await uploadRef.get();
+  if (!uploadSnap.exists || uploadSnap.data().status !== 'pending'
+    || uploadSnap.data().createdBy !== adminUid
+    || uploadSnap.data().expiresAt?.toMillis?.() < Date.now()) {
+    throw new HttpsError('failed-precondition', 'This upload is missing, expired or already finalized.');
+  }
+  const upload = uploadSnap.data();
+  const bucket = getStorage().bucket();
+  const file = bucket.file(upload.uploadPath);
+  const [exists] = await file.exists();
+  if (!exists) throw new HttpsError('failed-precondition', 'Upload the PDF file before finalizing.');
+  const [metadata] = await file.getMetadata();
+  if (metadata.contentType !== 'application/pdf'
+    || Number(metadata.size) < 1 || Number(metadata.size) > MAX_COMMERCIAL_PDF_BYTES) {
+    await file.delete({ ignoreNotFound: true }).catch(() => {});
+    throw new HttpsError('invalid-argument', 'The uploaded file must be a PDF no larger than 25 MB.');
+  }
+  const paperRef = db.doc('testPapers/' + upload.paperId);
+  await db.runTransaction(async tx => {
+    const [latestUpload, paperSnap] = await Promise.all([tx.get(uploadRef), tx.get(paperRef)]);
+    if (!latestUpload.exists || latestUpload.data().status !== 'pending') {
+      throw new HttpsError('failed-precondition', 'This upload has already been finalized.');
+    }
+    const latest = latestUpload.data();
+    const paper = paperSnap.exists ? paperSnap.data() : {};
+    const edition = paper.editions?.[latest.editionId] || {};
+    const versions = { ...(edition.versions || {}) };
+    const key = String(latest.version);
+    const versionRecord = { ...(versions[key] || {}) };
+    versionRecord[latest.assetType + 'Path'] = latest.uploadPath;
+    if (latest.assetType === 'questionPaper') {
+      versionRecord.changeType = latest.changeType;
+      versionRecord.uploadedAt = FieldValue.serverTimestamp();
+    }
+    versions[key] = versionRecord;
+    const isNewEdition = latest.assetType === 'questionPaper' && latest.changeType === 'new_edition';
+    const nextEdition = {
+      ...edition,
+      ...(isNewEdition ? {
+        answerReleasePolicy: 'admin_manual',
+        answerReleaseAt: null,
+        answersReleased: false,
+        answersReleasedAt: null
+      } : {}),
+      currentVersion: latest.assetType === 'questionPaper'
+        ? Math.max(Number(edition.currentVersion) || 0, Number(latest.version))
+        : Number(edition.currentVersion),
+      versions
+    };
+    const currentEditionId = latest.assetType === 'questionPaper'
+      && latest.changeType === 'new_edition' ? latest.editionId
+      : (paper.currentEditionId || latest.editionId);
+    const currentEdition = currentEditionId === latest.editionId
+      ? nextEdition : (paper.editions?.[currentEditionId] || {});
+    const currentVersion = currentEdition.versions?.[String(currentEdition.currentVersion)] || {};
+    const deliveryReady = Boolean(currentVersion.questionPaperPath);
+    const editions = { ...(paper.editions || {}) };
+    // Preserve legacy paper-level release settings on the previous edition before switching editions.
+    if (isNewEdition && paper.currentEditionId && editions[paper.currentEditionId]) {
+      const previous = editions[paper.currentEditionId];
+      const previousHasReleaseSettings = Object.prototype.hasOwnProperty.call(previous, 'answerReleasePolicy')
+        || Object.prototype.hasOwnProperty.call(previous, 'answersReleased')
+        || Object.prototype.hasOwnProperty.call(previous, 'answerReleaseAt');
+      if (!previousHasReleaseSettings) {
+        editions[paper.currentEditionId] = {
+          ...previous,
+          answerReleasePolicy: paper.answerReleasePolicy || 'admin_manual',
+          answerReleaseAt: paper.answerReleaseAt || null,
+          answersReleased: paper.answersReleased === true,
+          answersReleasedAt: paper.answersReleasedAt || null
+        };
+      }
+    }
+    editions[latest.editionId] = nextEdition;
+    tx.set(paperRef, {
+      title: latest.title, subject: latest.subject, targetClass: latest.targetClass,
+      status: deliveryReady ? 'published' : 'draft',
+      active: deliveryReady,
+      currentEditionId,
+      deliveryReady,
+      editions,
+      updatedAt: FieldValue.serverTimestamp(), updatedBy: adminUid
+    }, { merge: true });
+    tx.update(uploadRef, { status: 'finalized', finalizedAt: FieldValue.serverTimestamp() });
+  });
+  return { finalized: true, paperId: upload.paperId, editionId: upload.editionId, version: upload.version };
+});
+
+exports.getCommercialTestPaperDownload = onCall({ region: REGION }, async (request) => {
+  const { uid, email } = requireVerifiedCommercialIdentity(request, HttpsError, requireAuth);
+  const profileSnap = await db.doc('commercialStudents/' + uid).get();
+  if (!profileSnap.exists || profileSnap.data().accountStatus !== 'active') {
+    throw new HttpsError('permission-denied', 'An active commercial student profile is required.');
+  }
+  requireVerifiedCommercialIdentity(request, HttpsError, requireAuth, profileSnap.data().email || email);
+  const paperId = String(request.data?.paperId || '').trim();
+  const editionId = String(request.data?.editionId || '').trim();
+  const assetType = String(request.data?.assetType || 'questionPaper');
+  if (!validPaperId(paperId) || !validPaperId(editionId) || !PAPER_ASSET_TYPES.has(assetType)) {
+    throw new HttpsError('invalid-argument', 'Invalid PDF access request.');
+  }
+  const entitlementSnap = await db.collection('commercialEntitlements')
+    .where('uid', '==', uid).where('status', '==', 'active').get();
+  let purchased = null;
+  for (const entitlementDoc of entitlementSnap.docs) {
+    const entitlement = entitlementDoc.data();
+    let mappings = Array.isArray(entitlement.testsSnapshot) ? entitlement.testsSnapshot : null;
+    if (!mappings) {
+      const seriesSnap = await db.doc('testSeries/' + String(entitlement.seriesId || '')).get();
+      mappings = seriesSnap.exists ? seriesSnap.data().tests : [];
+    }
+    const match = normalizeEntitlementTestSnapshot(mappings || []).find(item =>
+      item.type === 'pdf' && item.paperId === paperId && item.editionId === editionId);
+    if (match) { purchased = match; break; }
+  }
+  if (!purchased) throw new HttpsError('permission-denied', 'This PDF is not included in your active test-series access.');
+  const paperSnap = await db.doc('testPapers/' + paperId).get();
+  if (!paperSnap.exists) throw new HttpsError('not-found', 'PDF paper not found.');
+  const resolved = resolvePurchasedPaperVersion(paperSnap.data(), purchased);
+  if (!resolved) throw new HttpsError('failed-precondition', 'The purchased PDF edition is not available.');
+  const edition = paperSnap.data().editions?.[editionId] || {};
+  const version = edition.versions?.[String(resolved.availableVersion)] || {};
+  let objectPath;
+  if (assetType === 'questionPaper') {
+    objectPath = resolved.questionPaperPath;
+  } else {
+    const paper = paperSnap.data();
+    const editionHasReleaseSettings = Object.prototype.hasOwnProperty.call(edition, 'answerReleasePolicy')
+      || Object.prototype.hasOwnProperty.call(edition, 'answersReleased')
+      || Object.prototype.hasOwnProperty.call(edition, 'answerReleaseAt');
+    const useLegacyPaperSettings = !editionHasReleaseSettings && editionId === paper.currentEditionId;
+    const policy = String(edition.answerReleasePolicy
+      || (useLegacyPaperSettings ? paper.answerReleasePolicy : null) || 'admin_manual');
+    const releaseAt = edition.answerReleaseAt
+      || (useLegacyPaperSettings ? paper.answerReleaseAt : null);
+    const releaseMillis = releaseAt?.toMillis?.() || (releaseAt ? new Date(releaseAt).getTime() : NaN);
+    const released = edition.answersReleased === true
+      || (useLegacyPaperSettings && paper.answersReleased === true)
+      || policy === 'immediate'
+      || (policy === 'after_scheduled_end' && Number.isFinite(releaseMillis) && Date.now() >= releaseMillis);
+    if (!released) throw new HttpsError('failed-precondition', 'The answer key and solutions have not been released yet.');
+    objectPath = version[assetType + 'Path'];
+  }
+  if (typeof objectPath !== 'string' || !objectPath.startsWith('test-papers/' + paperId + '/' + editionId + '/')) {
+    throw new HttpsError('not-found', 'This PDF file is not available.');
+  }
+  const expiresAt = Date.now() + SIGNED_PDF_URL_TTL_MS;
+  const [url] = await getStorage().bucket().file(objectPath).getSignedUrl({
+    version: 'v4', action: 'read', expires: expiresAt,
+    responseDisposition: 'attachment'
+  });
+  return { url, expiresAt, assetType, version: resolved.availableVersion,
+    updatedSincePurchase: resolved.updatedSincePurchase };
+});
+
+
+exports.adminSetTestPaperRelease = onCall({ region: REGION }, async (request) => {
+  const adminUid = requireAdmin(request);
+  const paperId = String(request.data?.paperId || '').trim();
+  const policy = String(request.data?.answerReleasePolicy || 'admin_manual');
+  const releaseAt = request.data?.answerReleaseAt || null;
+  if (!validPaperId(paperId) || !['immediate', 'after_scheduled_end', 'admin_manual'].includes(policy)) {
+    throw new HttpsError('invalid-argument', 'Choose a valid paper and answer release policy.');
+  }
+  const paperRef = db.doc('testPapers/' + paperId);
+  const paperSnap = await paperRef.get();
+  if (!paperSnap.exists) throw new HttpsError('not-found', 'PDF paper not found.');
+  const paper = paperSnap.data();
+  const editionId = String(request.data?.editionId || paper.currentEditionId || '').trim();
+  if (!validPaperId(editionId) || !paper.editions?.[editionId]) {
+    throw new HttpsError('failed-precondition', 'Choose an existing paper edition before saving release settings.');
+  }
+  let timestamp = null;
+  if (policy === 'after_scheduled_end') {
+    const date = new Date(releaseAt);
+    if (!releaseAt || Number.isNaN(date.getTime())) {
+      throw new HttpsError('invalid-argument', 'Set a valid answer release date and time.');
+    }
+    timestamp = Timestamp.fromDate(date);
+  }
+  const released = policy === 'immediate' || request.data?.releaseNow === true;
+  await paperRef.update({
+    [`editions.${editionId}.answerReleasePolicy`]: policy,
+    [`editions.${editionId}.answerReleaseAt`]: timestamp,
+    [`editions.${editionId}.answersReleased`]: released,
+    [`editions.${editionId}.answersReleasedAt`]: released ? FieldValue.serverTimestamp() : null,
+    [`editions.${editionId}.releaseUpdatedAt`]: FieldValue.serverTimestamp(),
+    [`editions.${editionId}.releaseUpdatedBy`]: adminUid
+  });
+  return { updated: true, editionId, answerReleasePolicy: policy, answersReleased: released };
 });
