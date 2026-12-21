@@ -3086,7 +3086,8 @@ exports.adminSetTestPaperRelease = onCall({ region: REGION }, async (request) =>
   await paperRef.update({
     answerReleasePolicy: policy,
     answerReleaseAt: timestamp,
-    answersReleased: policy === 'immediate',
+    answersReleased: policy === 'immediate' || request.data?.releaseNow === true,
+    answersReleasedAt: policy === 'immediate' || request.data?.releaseNow === true ? FieldValue.serverTimestamp() : null,
     releaseUpdatedAt: FieldValue.serverTimestamp(),
     releaseUpdatedBy: adminUid
   });
