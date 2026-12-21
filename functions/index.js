@@ -2037,10 +2037,10 @@ exports.adminListTestSeriesPapers = onCall({ region: REGION }, async (request) =
       status: String(paper.status || 'draft'), active: paper.active === true,
       published: Boolean(published), editionId: published?.editionId || null,
       currentVersion: published?.currentVersion || null,
-      answerReleasePolicy: published?.answerReleasePolicy
+      answerReleasePolicy: published?.edition?.answerReleasePolicy
         || (published?.editionId === paper.currentEditionId ? paper.answerReleasePolicy : null)
         || 'admin_manual',
-      answersReleased: published?.answersReleased === true
+      answersReleased: published?.edition?.answersReleased === true
         || (published?.editionId === paper.currentEditionId && paper.answersReleased === true) };
   }).sort((a,b) => a.title.localeCompare(b.title));
   return { papers };
