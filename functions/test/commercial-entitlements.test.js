@@ -154,6 +154,8 @@ test('Paid payment snapshot repairs incomplete legacy entitlement mappings witho
   assert.match(source, /payment\.uid === uid && payment\.seriesId === seriesId/);
   assert.match(source, /payment\.razorpayPaymentId === paymentId/);
   assert.match(source, /const testsSnapshot = currentTestsSnapshot/);
+  assert.match(source, /const snapshotChanged = JSON\.stringify\(prepared\.existing\?\.testsSnapshot \|\| \[\]\)/);
+  assert.match(source, /action: prepared\.samePayment \? 'payment_snapshot_repaired' : 'payment_grant'/);
   const dashboard = source.slice(source.indexOf('exports.getMyCommercialTestSeries'), source.indexOf('exports.adminListCommercialEntitlements'));
   assert.match(dashboard, /await getVerifiedEntitlementMappings/);
   assert.match(source, /await getVerifiedEntitlementMappings/);
