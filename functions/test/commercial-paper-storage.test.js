@@ -54,6 +54,8 @@ test('answer release state is isolated per edition while legacy current-edition 
   assert.match(source, /answerReleasePolicy: 'admin_manual'/);
   assert.match(source, /answersReleased: false/);
   assert.match(source, /const useLegacyPaperSettings = !editionHasReleaseSettings && editionId === paper\.currentEditionId/);
+  assert.match(source, /Preserve legacy paper-level release settings on the previous edition before switching editions/);
+  assert.match(source, /answerReleaseAt: paper\.answerReleaseAt \|\| null/);
   assert.match(source, /edition\.answersReleased === true/);
   assert.match(source, /paper\.answersReleased === true/);
   assert.match(source, /editions\.\$\{editionId\}\.answersReleased/);
