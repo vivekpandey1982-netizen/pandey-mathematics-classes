@@ -2795,12 +2795,17 @@ exports.verifyRazorpayPayment = onCall({ region: REGION, secrets: [RAZORPAY_KEY_
       const paidPaymentId = String(latest.data().razorpayPaymentId || paymentGatewayId);
       if (!paidPaymentId) throw new HttpsError('failed-precondition', 'The verified payment reference is missing.');
       const prepared = await preparePaymentEntitlement(tx, ref, latest.data(), paidPaymentId, 'checkout');
-      if (!prepared.samePayment) {
+      const snapshotChanged = JSON.stringify(prepared.existing?.testsSnapshot || [])
+        !== JSON.stringify(prepared.entitlement.testsSnapshot || []);
+      if (!prepared.samePayment || snapshotChanged) {
+        // Always persist the verified purchase snapshot, including for a same-payment
+        // legacy entitlement. preparePaymentEntitlement preserves its active/revoked state.
         tx.set(prepared.entitlementRef, prepared.entitlement, { merge: true });
         tx.create(db.collection('commercialEntitlementAuditLogs').doc(), {
           entitlementId: prepared.entitlementRef.id, uid: prepared.uid, seriesId: prepared.seriesId,
-          action: 'payment_grant', actorUid: uid, source: 'checkout',
-          paymentId: paidPaymentId, previousStatus: prepared.existing?.status || null,
+          action: prepared.samePayment ? 'payment_snapshot_repaired' : 'payment_grant',
+          actorUid: uid, source: 'checkout', paymentId: paidPaymentId,
+          previousStatus: prepared.existing?.status || null,
           newStatus: prepared.entitlement.status, createdAt: prepared.now
         });
       }
@@ -2828,12 +2833,15 @@ exports.verifyRazorpayPayment = onCall({ region: REGION, secrets: [RAZORPAY_KEY_
         throw new HttpsError('failed-precondition', 'A different payment has already been recorded for this order. Contact the institute if you were charged more than once.');
       }
       const prepared = await preparePaymentEntitlement(tx, ref, latest.data(), paymentGatewayId, 'checkout');
-      if (!prepared.samePayment) {
+      const snapshotChanged = JSON.stringify(prepared.existing?.testsSnapshot || [])
+        !== JSON.stringify(prepared.entitlement.testsSnapshot || []);
+      if (!prepared.samePayment || snapshotChanged) {
         tx.set(prepared.entitlementRef, prepared.entitlement, { merge: true });
         tx.create(db.collection('commercialEntitlementAuditLogs').doc(), {
           entitlementId: prepared.entitlementRef.id, uid: prepared.uid, seriesId: prepared.seriesId,
-          action: 'payment_grant', actorUid: uid, source: 'checkout',
-          paymentId: paymentGatewayId, previousStatus: prepared.existing?.status || null,
+          action: prepared.samePayment ? 'payment_snapshot_repaired' : 'payment_grant',
+          actorUid: uid, source: 'checkout', paymentId: paymentGatewayId,
+          previousStatus: prepared.existing?.status || null,
           newStatus: prepared.entitlement.status, createdAt: prepared.now
         });
       }
