@@ -2348,8 +2348,8 @@ exports.getMyCommercialTestSeries = onCall({ region: REGION }, async (request) =
     const entitlement = doc.data();
     const seriesSnap = await db.doc('testSeries/' + String(entitlement.seriesId)).get();
     const series = seriesSnap.exists ? seriesSnap.data() : {};
-    const mappings = normalizeEntitlementTestSnapshot(Array.isArray(entitlement.testsSnapshot)
-      ? entitlement.testsSnapshot : (Array.isArray(series.tests) ? series.tests : []));
+    const mappings = await getVerifiedEntitlementMappings(uid, entitlement,
+      Array.isArray(series.tests) ? series.tests : []);
     if (!seriesSnap.exists && !Array.isArray(entitlement.testsSnapshot)) return null;
     const tests = await Promise.all(mappings.map(async item => {
       if (item.type === 'pdf') {
@@ -2538,6 +2538,29 @@ function commercialEntitlementId(uid, seriesId) {
   return crypto.createHash('sha256').update(String(uid) + ':' + String(seriesId)).digest('hex');
 }
 
+// Resolve a purchase snapshot from the verified paid payment record when an older
+// entitlement snapshot is incomplete. The payment record is authoritative only
+// when all ownership and capture references match the active entitlement.
+async function getVerifiedEntitlementMappings(uid, entitlement, fallbackMappings) {
+  const paymentId = String(entitlement.paymentId || '').trim();
+  const seriesId = String(entitlement.seriesId || '').trim();
+  if (paymentId && seriesId) {
+    const paymentSnap = await db.collection('commercialPayments')
+      .where('uid', '==', uid).where('seriesId', '==', seriesId)
+      .where('razorpayPaymentId', '==', paymentId).limit(1).get();
+    const paymentDoc = paymentSnap.docs[0];
+    if (paymentDoc) {
+      const payment = paymentDoc.data();
+      if (payment.status === 'paid' && payment.uid === uid && payment.seriesId === seriesId
+        && payment.razorpayPaymentId === paymentId && Array.isArray(payment.testsSnapshot)) {
+        return normalizeEntitlementTestSnapshot(payment.testsSnapshot);
+      }
+    }
+  }
+  return normalizeEntitlementTestSnapshot(Array.isArray(entitlement.testsSnapshot)
+    ? entitlement.testsSnapshot : fallbackMappings);
+}
+
 function commercialCheckoutLockId(uid, seriesId) {
   return crypto.createHash('sha256').update('checkout:' + String(uid) + ':' + String(seriesId)).digest('hex');
 }
@@ -2561,8 +2584,9 @@ async function preparePaymentEntitlement(tx, paymentRef, paymentRecord, paymentI
   const currentTestsSnapshot = normalizeEntitlementTestSnapshot(
     Array.isArray(paymentRecord.testsSnapshot) ? paymentRecord.testsSnapshot : series.tests
   );
-  const testsSnapshot = samePayment && Array.isArray(existing.testsSnapshot)
-    ? existing.testsSnapshot : currentTestsSnapshot;
+  // The verified payment snapshot is immutable purchase evidence. Do not preserve
+  // a malformed legacy entitlement snapshot for the same captured payment.
+  const testsSnapshot = currentTestsSnapshot;
   const entitlement = {
     uid, seriesId, seriesTitle: String(samePayment && existing.seriesTitle
       ? existing.seriesTitle : (paymentRecord.seriesTitle || series.title || 'Test Series')),
@@ -3100,12 +3124,10 @@ exports.getCommercialTestPaperDownload = onCall({ region: REGION }, async (reque
   let purchased = null;
   for (const entitlementDoc of entitlementSnap.docs) {
     const entitlement = entitlementDoc.data();
-    let mappings = Array.isArray(entitlement.testsSnapshot) ? entitlement.testsSnapshot : null;
-    if (!mappings) {
-      const seriesSnap = await db.doc('testSeries/' + String(entitlement.seriesId || '')).get();
-      mappings = seriesSnap.exists ? seriesSnap.data().tests : [];
-    }
-    const match = normalizeEntitlementTestSnapshot(mappings || []).find(item =>
+    const seriesSnap = await db.doc('testSeries/' + String(entitlement.seriesId || '')).get();
+    const mappings = await getVerifiedEntitlementMappings(uid, entitlement,
+      seriesSnap.exists ? seriesSnap.data().tests : []);
+    const match = mappings.find(item =>
       item.type === 'pdf' && item.paperId === paperId && item.editionId === editionId);
     if (match) { purchased = match; break; }
   }
