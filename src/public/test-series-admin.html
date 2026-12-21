@@ -112,7 +112,6 @@ function renderPaperLibrary(){
   const names=usedBy.get(p.id)||[];usageTitle.textContent=names.length?"Used in "+names.length+" series":"Not yet assigned";
   usageMeta.className="meta";usageMeta.textContent=names.length?[...new Set(names)].join(", "):"Available to add to a series";
   usage.append(usageTitle,usageMeta);
-  const id=document.createElement("div"),idText=document.createElement("span");idText.className="meta";idText.textContent="Paper ID: "+p.id;id.append(idText);
   const actions=document.createElement("div");actions.className="paper-library-actions";
   const add=document.createElement("button");add.type="button";add.textContent="Add to series";add.disabled=!(p.published&&p.active);
   add.addEventListener("click",()=>{
@@ -132,7 +131,7 @@ function renderPaperLibrary(){
    $("paperAssetType").value="questionPaper";$("paperChangeType").value="correction";$("paperEditionId").value="";
    $("paperUploadPanel").scrollIntoView({behavior:"smooth"});
   });
-  actions.append(add,release,update);row.append(details,usage,id,actions);host.append(row);
+  actions.append(add,release,update);row.append(details,usage,actions);host.append(row);
  });
 }
 $("paperLibrarySearch").addEventListener("input",renderPaperLibrary);
