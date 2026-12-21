@@ -2041,9 +2041,44 @@ exports.adminListTestSeriesPapers = onCall({ region: REGION }, async (request) =
         || (published?.editionId === paper.currentEditionId ? paper.answerReleasePolicy : null)
         || 'admin_manual',
       answersReleased: published?.edition?.answersReleased === true
-        || (published?.editionId === paper.currentEditionId && paper.answersReleased === true) };
+        || (published?.editionId === paper.currentEditionId && paper.answersReleased === true),
+      hasQuestionPaper: Boolean(published?.edition?.versions?.[String(published?.currentVersion)]?.questionPaperPath),
+      hasAnswerKey: Boolean(published?.edition?.versions?.[String(published?.currentVersion)]?.answerKeyPath),
+      hasSolution: Boolean(published?.edition?.versions?.[String(published?.currentVersion)]?.solutionPath) };
   }).sort((a,b) => a.title.localeCompare(b.title));
   return { papers };
+});
+
+// Admin-only preview for private PDF assets; no student entitlement is used.
+exports.adminGetTestPaperPreview = onCall({ region: REGION }, async (request) => {
+  requireAdmin(request);
+  const paperId = String(request.data?.paperId || '').trim();
+  const editionId = String(request.data?.editionId || '').trim();
+  const assetType = String(request.data?.assetType || 'questionPaper');
+  if (!validPaperId(paperId) || !validPaperId(editionId) || !PAPER_ASSET_TYPES.has(assetType)) {
+    throw new HttpsError('invalid-argument', 'Invalid PDF preview request.');
+  }
+  const paperSnap = await db.doc('testPapers/' + paperId).get();
+  if (!paperSnap.exists) throw new HttpsError('not-found', 'PDF paper not found.');
+  const edition = paperSnap.data().editions?.[editionId];
+  if (!edition) throw new HttpsError('not-found', 'PDF edition not found.');
+  const versionNumber = Number(edition.currentVersion);
+  if (!Number.isSafeInteger(versionNumber) || versionNumber < 1) {
+    throw new HttpsError('failed-precondition', 'This edition has no uploaded PDF version.');
+  }
+  const version = edition.versions?.[String(versionNumber)] || {};
+  const objectPath = version[assetType + 'Path'];
+  if (typeof objectPath !== 'string'
+    || !objectPath.startsWith('test-papers/' + paperId + '/' + editionId + '/')
+    || !objectPath.endsWith('.pdf')) {
+    throw new HttpsError('not-found', 'This PDF asset has not been uploaded for this edition.');
+  }
+  const expiresAt = Date.now() + SIGNED_PDF_URL_TTL_MS;
+  const [url] = await getStorage().bucket().file(objectPath).getSignedUrl({
+    version: 'v4', action: 'read', expires: expiresAt,
+    responseDisposition: 'inline', responseType: 'application/pdf'
+  });
+  return { url, expiresAt, paperId, editionId, assetType, version: versionNumber };
 });
 
 exports.adminListTestSeries = onCall({ region: REGION }, async (request) => {
