@@ -6,7 +6,7 @@ import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebase
 import { getAuth, connectAuthEmulator } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
 import { getFirestore, connectFirestoreEmulator } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
 import { getFunctions, connectFunctionsEmulator } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
-import { getStorage } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-storage.js";
+import { getStorage, connectStorageEmulator } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-storage.js";
 import { firebaseConfig, environment, emulators, functionsRegion } from "./firebase-env.js";
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
@@ -26,6 +26,7 @@ if (environment === "emulator") {
   connectAuthEmulator(auth, `http://${emulatorHost}:${emulators.auth.port}`, { disableWarnings: true });
   connectFirestoreEmulator(db, emulatorHost, emulators.firestore.port);
   connectFunctionsEmulator(functions, emulatorHost, emulators.functions.port);
+  if (emulators.storage?.port) connectStorageEmulator(storage, emulatorHost, emulators.storage.port);
 }
 
 export { app, auth, db, functions, storage, environment, emulators, functionsRegion };
