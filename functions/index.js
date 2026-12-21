@@ -2142,7 +2142,7 @@ exports.getPublicTestSeries = onCall({ region: REGION }, async () => {
         scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null,
         attemptsAllowed: exam.attemptsAllowed === 'unlimited' ? 'unlimited' : Math.max(1, Number(exam.attemptsAllowed || 1)) };
     }).filter(Boolean).sort((x,y) => x.category.localeCompare(y.category) || x.order-y.order);
-    if (!tests.length) return null;
+    if (!tests.length || tests.length !== (Array.isArray(record.tests) ? record.tests.length : 0)) return null;
     return { id: doc.id, title: String(record.title || 'Test Series'),
       description: String(record.description || ''), subject: String(record.subject || ''),
       pricePaise: Number.isSafeInteger(record.pricePaise) ? record.pricePaise : 0, tests };
@@ -2394,11 +2394,20 @@ exports.adminGrantCommercialEntitlement = onCall({ region: REGION }, async (requ
     if (previous?.status === 'active') throw new HttpsError('already-exists', 'This student already has active access to this series.');
     const now = FieldValue.serverTimestamp();
     const series = seriesSnap.data();
+    const mappedItems = normalizeEntitlementTestSnapshot(Array.isArray(series.tests) ? series.tests : []);
+    const paperItems = mappedItems.filter(item => item.type === 'pdf');
+    const paperSnaps = await Promise.all(paperItems.map(item => tx.get(db.doc('testPapers/' + item.paperId))));
+    const paperById = new Map(paperItems.map((item,index) => [item.paperId, paperSnaps[index]]));
     const testsSnapshot = Array.isArray(previous?.testsSnapshot)
       ? previous.testsSnapshot
-      : (Array.isArray(series.tests) ? series.tests.map(item => ({
-        examId: String(item.examId || ''), category: String(item.category || 'Other'), order: Number(item.order || 1)
-      })) : []);
+      : mappedItems.map(item => {
+        if (item.type !== 'pdf') return item;
+        const paperSnap = paperById.get(item.paperId);
+        const edition = paperSnap?.exists ? getPublishedPaperEdition(paperSnap.data()) : null;
+        if (!edition) throw new HttpsError('failed-precondition', 'A mapped PDF paper is not ready for protected delivery.');
+        return { ...item, editionId: edition.editionId, purchasedVersion: edition.currentVersion,
+          correctionPolicy: 'latest_corrections' };
+      });
     tx.set(entitlementRef, {
       uid, seriesId, seriesTitle: String(previous?.seriesTitle || series.title || 'Test Series'),
       seriesDescription: String(previous?.seriesDescription || series.description || ''),
@@ -2552,8 +2561,13 @@ exports.createRazorpayOrder = onCall({ region: REGION, secrets: [RAZORPAY_KEY_ID
   const nowMillis = Date.now();
   const hasAvailableExam = mappedExamSnapshots.some(snapshot => snapshot.exists && isCommercialExamEligible(snapshot.data(), nowMillis));
   const hasAvailablePaper = mappedPaperSnapshots.some(snapshot => snapshot.exists && Boolean(getPublishedPaperEdition(snapshot.data())));
-  if (!hasAvailableExam && !hasAvailablePaper) {
-    throw new HttpsError('failed-precondition', 'This test series has no currently available CBT examinations or PDF papers.');
+  const allMappedItemsAvailable = mappedExamSnapshots.every(snapshot =>
+    snapshot.exists && isCommercialExamEligible(snapshot.data(), nowMillis)
+  ) && mappedPaperSnapshots.every(snapshot =>
+    snapshot.exists && Boolean(getPublishedPaperEdition(snapshot.data()))
+  );
+  if (!allMappedItemsAvailable || (!hasAvailableExam && !hasAvailablePaper)) {
+    throw new HttpsError('failed-precondition', 'One or more items in this test series are not currently available. Please contact PMC before purchasing.');
   }
   const papersById = new Map(pdfItems.map((item,index) => [item.paperId, mappedPaperSnapshots[index]]));
   const purchaseSnapshot = mappedTests.map(item => {
