@@ -2323,7 +2323,10 @@ exports.getMyCommercialTestSeries = onCall({ region: REGION }, async (request) =
           order: Number(item.order || 1), title: String(paper.title || 'PDF paper'),
           targetClass: String(paper.targetClass || ''), format: 'PDF', correctionPolicy: 'latest_corrections',
           answerReleasePolicy: String(paper.answerReleasePolicy || 'immediate'),
-          answersReleased: paper.answersReleased === true,
+          answersReleased: paper.answersReleased === true
+            || String(paper.answerReleasePolicy || 'immediate') === 'immediate'
+            || (String(paper.answerReleasePolicy || '') === 'after_scheduled_end'
+              && Number(paper.answerReleaseAt?.toMillis?.()) <= Date.now()),
           hasAnswerKey: Boolean(paper.editions?.[resolved.editionId]?.versions?.[String(resolved.availableVersion)]?.answerKeyPath),
           hasSolution: Boolean(paper.editions?.[resolved.editionId]?.versions?.[String(resolved.availableVersion)]?.solutionPath) };
       }
