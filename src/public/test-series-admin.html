@@ -125,7 +125,7 @@ $("savePaperRelease").addEventListener("click",async()=>{
  const button=$("savePaperRelease");button.disabled=true;message.textContent="Saving release settings…";
  try{
   await setPaperRelease({paperId,answerReleasePolicy:policy,
-   answerReleaseAt:$("paperReleaseAt").value||null,releaseNow:$("paperReleaseNow").checked});
+   answerReleaseAt:$("paperReleaseAt").value?new Date($("paperReleaseAt").value).toISOString():null,releaseNow:$("paperReleaseNow").checked});
   message.textContent="Answer release settings saved.";
  }catch(error){message.textContent=error.message||"Unable to save release settings.";}
  finally{button.disabled=false;}
