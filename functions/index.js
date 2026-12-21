@@ -3011,13 +3011,31 @@ exports.adminFinalizeTestPaperUpload = onCall({ region: REGION }, async (request
       ? nextEdition : (paper.editions?.[currentEditionId] || {});
     const currentVersion = currentEdition.versions?.[String(currentEdition.currentVersion)] || {};
     const deliveryReady = Boolean(currentVersion.questionPaperPath);
+    const editions = { ...(paper.editions || {}) };
+    // Preserve legacy paper-level release settings on the previous edition before switching editions.
+    if (isNewEdition && paper.currentEditionId && editions[paper.currentEditionId]) {
+      const previous = editions[paper.currentEditionId];
+      const previousHasReleaseSettings = Object.prototype.hasOwnProperty.call(previous, 'answerReleasePolicy')
+        || Object.prototype.hasOwnProperty.call(previous, 'answersReleased')
+        || Object.prototype.hasOwnProperty.call(previous, 'answerReleaseAt');
+      if (!previousHasReleaseSettings) {
+        editions[paper.currentEditionId] = {
+          ...previous,
+          answerReleasePolicy: paper.answerReleasePolicy || 'admin_manual',
+          answerReleaseAt: paper.answerReleaseAt || null,
+          answersReleased: paper.answersReleased === true,
+          answersReleasedAt: paper.answersReleasedAt || null
+        };
+      }
+    }
+    editions[latest.editionId] = nextEdition;
     tx.set(paperRef, {
       title: latest.title, subject: latest.subject, targetClass: latest.targetClass,
       status: deliveryReady ? 'published' : 'draft',
       active: deliveryReady,
       currentEditionId,
       deliveryReady,
-      editions: { ...(paper.editions || {}), [latest.editionId]: nextEdition },
+      editions,
       updatedAt: FieldValue.serverTimestamp(), updatedBy: adminUid
     }, { merge: true });
     tx.update(uploadRef, { status: 'finalized', finalizedAt: FieldValue.serverTimestamp() });
