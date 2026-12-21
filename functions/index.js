@@ -2321,7 +2321,11 @@ exports.getMyCommercialTestSeries = onCall({ region: REGION }, async (request) =
           purchasedVersion: resolved.purchasedVersion, availableVersion: resolved.availableVersion,
           updatedSincePurchase: resolved.updatedSincePurchase, category: String(item.category || 'Other'),
           order: Number(item.order || 1), title: String(paper.title || 'PDF paper'),
-          targetClass: String(paper.targetClass || ''), format: 'PDF', correctionPolicy: 'latest_corrections' };
+          targetClass: String(paper.targetClass || ''), format: 'PDF', correctionPolicy: 'latest_corrections',
+          answerReleasePolicy: String(paper.answerReleasePolicy || 'immediate'),
+          answersReleased: paper.answersReleased === true,
+          hasAnswerKey: Boolean(paper.editions?.[resolved.editionId]?.versions?.[String(resolved.availableVersion)]?.answerKeyPath),
+          hasSolution: Boolean(paper.editions?.[resolved.editionId]?.versions?.[String(resolved.availableVersion)]?.solutionPath) };
       }
       const examSnap = await db.doc('exams/' + String(item.examId || '')).get();
       if (!examSnap.exists) return null;
