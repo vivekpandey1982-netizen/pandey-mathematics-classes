@@ -17,10 +17,11 @@ test('commercial PDF Storage objects deny direct client reads and non-admin writ
 });
 
 test('Firebase CLI staging and production configs both deploy the private Storage rules', () => {
-  for (const name of ['firebase.staging.template.json', 'firebase.production.template.json']) {
+  for (const name of ['firebase.staging.template.json', 'firebase.production.template.json', 'firebase.emulator.json']) {
     const config = JSON.parse(fs.readFileSync(path.join(root, name), 'utf8'));
     assert.equal(config.storage.rules, 'storage.rules');
     assert.equal(config.firestore.rules, 'firestore.rules');
+    if (name === 'firebase.emulator.json') assert.equal(config.emulators.storage.port, 9199);
   }
 });
 
@@ -34,4 +35,11 @@ test('PDF access endpoints require admin upload finalization and entitlement-che
   assert.match(source, /commercialEntitlements/);
   assert.match(source, /getSignedUrl/);
   assert.match(source, /SIGNED_PDF_URL_TTL_MS = 5 \* 60 \* 1000/);
+});
+
+test('browser Firebase client connects Storage to the local emulator when enabled', () => {
+  const client = fs.readFileSync(path.join(root, 'src', 'public', 'js', 'firebase-client.js'), 'utf8');
+  const env = JSON.parse(fs.readFileSync(path.join(root, 'config', 'firebase.emulator.json'), 'utf8'));
+  assert.equal(env.emulators.storage.port, 9199);
+  assert.match(client, /connectStorageEmulator\(storage, emulatorHost, emulators\.storage\.port\)/);
 });
