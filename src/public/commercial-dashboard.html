@@ -70,8 +70,8 @@ onAuthStateChanged(auth,async user=>{
        li.append(button);
       };
       addDownload("questionPaper","Download Question Paper");
-      if(test.hasAnswerKey)addDownload("answerKey","Answer Key");
-      if(test.hasSolution)addDownload("solution","Detailed Solution");
+      if(test.answersReleased&&test.hasAnswerKey)addDownload("answerKey","Answer Key");
+      if(test.answersReleased&&test.hasSolution)addDownload("solution","Detailed Solution");
       list.append(li);return;
      }
      const schedule=[];
