@@ -2545,8 +2545,9 @@ async function getVerifiedEntitlementMappings(uid, entitlement, fallbackMappings
   const paymentId = String(entitlement.paymentId || '').trim();
   const seriesId = String(entitlement.seriesId || '').trim();
   if (paymentId && seriesId) {
+    // Razorpay payment IDs are globally unique; validate owner and series below
+    // to avoid requiring a new composite Firestore index for this repair path.
     const paymentSnap = await db.collection('commercialPayments')
-      .where('uid', '==', uid).where('seriesId', '==', seriesId)
       .where('razorpayPaymentId', '==', paymentId).limit(1).get();
     const paymentDoc = paymentSnap.docs[0];
     if (paymentDoc) {
