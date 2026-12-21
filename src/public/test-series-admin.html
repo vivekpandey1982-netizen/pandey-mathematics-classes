@@ -115,7 +115,7 @@ function renderPaperLibrary(){
   usageMeta.className="meta";usageMeta.textContent=names.length?[...new Set(names)].join(", "):"Available to add to a series";
   usage.append(usageTitle,usageMeta);
   const actions=document.createElement("div");actions.className="paper-library-actions";
-  const preview=document.createElement("button");preview.type="button";preview.className="secondary";preview.textContent="Preview PDF";preview.addEventListener("click",()=>openPaperPreview(p));
+  const preview=document.createElement("button");preview.type="button";preview.className="secondary";preview.textContent="Preview paper";preview.disabled=p.hasQuestionPaper===false;preview.addEventListener("click",()=>openPaperPreview(p,"questionPaper"));
   const add=document.createElement("button");add.type="button";add.textContent="Add to series";add.disabled=!(p.published&&p.active);
   add.addEventListener("click",()=>{
    $("subject").value=p.subject||"Mathematics";addMapping({type:"pdf",paperId:p.id,category:"PDF Papers",order:$("mappings").querySelectorAll(".row").length+1});
@@ -134,15 +134,16 @@ function renderPaperLibrary(){
    $("paperAssetType").value="questionPaper";$("paperChangeType").value="correction";$("paperEditionId").value="";
    $("paperUploadPanel").scrollIntoView({behavior:"smooth"});
   });
-  actions.append(preview,add,release,update);row.append(details,usage,actions);host.append(row);
+  actions.append(preview);if(p.hasAnswerKey){const keyPreview=document.createElement("button");keyPreview.type="button";keyPreview.className="secondary";keyPreview.textContent="Preview answer key";keyPreview.addEventListener("click",()=>openPaperPreview(p,"answerKey"));actions.append(keyPreview);}if(p.hasSolution){const solutionPreview=document.createElement("button");solutionPreview.type="button";solutionPreview.className="secondary";solutionPreview.textContent="Preview solution";solutionPreview.addEventListener("click",()=>openPaperPreview(p,"solution"));actions.append(solutionPreview);}actions.append(add,release,update);row.append(details,usage,actions);host.append(row);
  });
 }
-async function openPaperPreview(p){
+async function openPaperPreview(p,assetType){
  const dialog=$("paperPreviewDialog"),frame=$("paperPreviewFrame");
- $("paperPreviewTitle").textContent=(p.title||"PDF paper")+" · Question paper";
+ const assetLabels={questionPaper:"Question paper",answerKey:"Answer key",solution:"Detailed solution"};
+ $("paperPreviewTitle").textContent=(p.title||"PDF paper")+" · "+assetLabels[assetType];
  frame.src="about:blank";dialog.showModal();
  try{
-  const result=await getAdminPaperPreview({paperId:p.id,editionId:p.editionId,assetType:"questionPaper"});
+  const result=await getAdminPaperPreview({paperId:p.id,editionId:p.editionId,assetType});
   frame.src=result.data.url;
  }catch(error){
   dialog.close();$("paperUploadMessage").textContent=error.message||"Unable to preview this PDF.";
