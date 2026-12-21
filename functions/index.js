@@ -2322,9 +2322,9 @@ exports.getMyCommercialTestSeries = onCall({ region: REGION }, async (request) =
           updatedSincePurchase: resolved.updatedSincePurchase, category: String(item.category || 'Other'),
           order: Number(item.order || 1), title: String(paper.title || 'PDF paper'),
           targetClass: String(paper.targetClass || ''), format: 'PDF', correctionPolicy: 'latest_corrections',
-          answerReleasePolicy: String(paper.answerReleasePolicy || 'immediate'),
+          answerReleasePolicy: String(paper.answerReleasePolicy || 'admin_manual'),
           answersReleased: paper.answersReleased === true
-            || String(paper.answerReleasePolicy || 'immediate') === 'immediate'
+            || String(paper.answerReleasePolicy || 'admin_manual') === 'immediate'
             || (String(paper.answerReleasePolicy || '') === 'after_scheduled_end'
               && Number(paper.answerReleaseAt?.toMillis?.()) <= Date.now()),
           hasAnswerKey: Boolean(paper.editions?.[resolved.editionId]?.versions?.[String(resolved.availableVersion)]?.answerKeyPath),
@@ -3076,7 +3076,7 @@ exports.getCommercialTestPaperDownload = onCall({ region: REGION }, async (reque
 exports.adminSetTestPaperRelease = onCall({ region: REGION }, async (request) => {
   const adminUid = requireAdmin(request);
   const paperId = String(request.data?.paperId || '').trim();
-  const policy = String(request.data?.answerReleasePolicy || 'immediate');
+  const policy = String(request.data?.answerReleasePolicy || 'admin_manual');
   const releaseAt = request.data?.answerReleaseAt || null;
   if (!validPaperId(paperId) || !['immediate', 'after_scheduled_end', 'admin_manual'].includes(policy)) {
     throw new HttpsError('invalid-argument', 'Choose a valid paper and answer release policy.');
