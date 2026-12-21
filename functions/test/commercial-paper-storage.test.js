@@ -35,7 +35,10 @@ test('PDF access endpoints require admin upload finalization and entitlement-che
   assert.match(source, /commercialEntitlements/);
   assert.match(source, /getSignedUrl/);
   assert.match(source, /SIGNED_PDF_URL_TTL_MS = 5 \* 60 \* 1000/);
-  assert.match(source, /paperSnap\.data\(\)\.answerReleasePolicy \|\| 'admin_manual'/);
+  assert.match(source, /edition\.answerReleasePolicy/);
+  assert.match(source, /editionId === paper\.currentEditionId/);
+  assert.match(source, /editions\.\$\{editionId\}\.answerReleasePolicy/);
+  assert.match(source, /answerReleasePolicy: 'admin_manual'/);
 });
 
 test('browser Firebase client connects Storage to the local emulator when enabled', () => {
@@ -43,4 +46,15 @@ test('browser Firebase client connects Storage to the local emulator when enable
   const env = JSON.parse(fs.readFileSync(path.join(root, 'config', 'firebase.emulator.json'), 'utf8'));
   assert.equal(env.emulators.storage.port, 9199);
   assert.match(client, /connectStorageEmulator\(storage, emulatorHost, emulators\.storage\.port\)/);
+});
+
+test('answer release state is isolated per edition while legacy current-edition settings remain compatible', () => {
+  const source = fs.readFileSync(path.join(root, 'functions', 'index.js'), 'utf8');
+  assert.match(source, /const isNewEdition = latest\.assetType === 'questionPaper' && latest\.changeType === 'new_edition'/);
+  assert.match(source, /answerReleasePolicy: 'admin_manual'/);
+  assert.match(source, /answersReleased: false/);
+  assert.match(source, /const useLegacyPaperSettings = !editionHasReleaseSettings && editionId === paper\.currentEditionId/);
+  assert.match(source, /edition\.answersReleased === true/);
+  assert.match(source, /paper\.answersReleased === true/);
+  assert.match(source, /editions\.\$\{editionId\}\.answersReleased/);
 });
