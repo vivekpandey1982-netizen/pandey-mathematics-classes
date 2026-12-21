@@ -2036,7 +2036,12 @@ exports.adminListTestSeriesPapers = onCall({ region: REGION }, async (request) =
       subject: String(paper.subject || ''), targetClass: String(paper.targetClass || ''),
       status: String(paper.status || 'draft'), active: paper.active === true,
       published: Boolean(published), editionId: published?.editionId || null,
-      currentVersion: published?.currentVersion || null };
+      currentVersion: published?.currentVersion || null,
+      answerReleasePolicy: published?.answerReleasePolicy
+        || (published?.editionId === paper.currentEditionId ? paper.answerReleasePolicy : null)
+        || 'admin_manual',
+      answersReleased: published?.answersReleased === true
+        || (published?.editionId === paper.currentEditionId && paper.answersReleased === true) };
   }).sort((a,b) => a.title.localeCompare(b.title));
   return { papers };
 });
@@ -2985,8 +2990,15 @@ exports.adminFinalizeTestPaperUpload = onCall({ region: REGION }, async (request
       versionRecord.uploadedAt = FieldValue.serverTimestamp();
     }
     versions[key] = versionRecord;
+    const isNewEdition = latest.assetType === 'questionPaper' && latest.changeType === 'new_edition';
     const nextEdition = {
       ...edition,
+      ...(isNewEdition ? {
+        answerReleasePolicy: 'admin_manual',
+        answerReleaseAt: null,
+        answersReleased: false,
+        answersReleasedAt: null
+      } : {}),
       currentVersion: latest.assetType === 'questionPaper'
         ? Math.max(Number(edition.currentVersion) || 0, Number(latest.version))
         : Number(edition.currentVersion),
@@ -3051,10 +3063,18 @@ exports.getCommercialTestPaperDownload = onCall({ region: REGION }, async (reque
   if (assetType === 'questionPaper') {
     objectPath = resolved.questionPaperPath;
   } else {
-    const policy = String(paperSnap.data().answerReleasePolicy || 'admin_manual');
-    const releaseAt = paperSnap.data().answerReleaseAt;
+    const paper = paperSnap.data();
+    const editionHasReleaseSettings = Object.prototype.hasOwnProperty.call(edition, 'answerReleasePolicy')
+      || Object.prototype.hasOwnProperty.call(edition, 'answersReleased')
+      || Object.prototype.hasOwnProperty.call(edition, 'answerReleaseAt');
+    const useLegacyPaperSettings = !editionHasReleaseSettings && editionId === paper.currentEditionId;
+    const policy = String(edition.answerReleasePolicy
+      || (useLegacyPaperSettings ? paper.answerReleasePolicy : null) || 'admin_manual');
+    const releaseAt = edition.answerReleaseAt
+      || (useLegacyPaperSettings ? paper.answerReleaseAt : null);
     const releaseMillis = releaseAt?.toMillis?.() || (releaseAt ? new Date(releaseAt).getTime() : NaN);
-    const released = paperSnap.data().answersReleased === true
+    const released = edition.answersReleased === true
+      || (useLegacyPaperSettings && paper.answersReleased === true)
       || policy === 'immediate'
       || (policy === 'after_scheduled_end' && Number.isFinite(releaseMillis) && Date.now() >= releaseMillis);
     if (!released) throw new HttpsError('failed-precondition', 'The answer key and solutions have not been released yet.');
@@ -3084,6 +3104,11 @@ exports.adminSetTestPaperRelease = onCall({ region: REGION }, async (request) =>
   const paperRef = db.doc('testPapers/' + paperId);
   const paperSnap = await paperRef.get();
   if (!paperSnap.exists) throw new HttpsError('not-found', 'PDF paper not found.');
+  const paper = paperSnap.data();
+  const editionId = String(request.data?.editionId || paper.currentEditionId || '').trim();
+  if (!validPaperId(editionId) || !paper.editions?.[editionId]) {
+    throw new HttpsError('failed-precondition', 'Choose an existing paper edition before saving release settings.');
+  }
   let timestamp = null;
   if (policy === 'after_scheduled_end') {
     const date = new Date(releaseAt);
@@ -3092,13 +3117,14 @@ exports.adminSetTestPaperRelease = onCall({ region: REGION }, async (request) =>
     }
     timestamp = Timestamp.fromDate(date);
   }
+  const released = policy === 'immediate' || request.data?.releaseNow === true;
   await paperRef.update({
-    answerReleasePolicy: policy,
-    answerReleaseAt: timestamp,
-    answersReleased: policy === 'immediate' || request.data?.releaseNow === true,
-    answersReleasedAt: policy === 'immediate' || request.data?.releaseNow === true ? FieldValue.serverTimestamp() : null,
-    releaseUpdatedAt: FieldValue.serverTimestamp(),
-    releaseUpdatedBy: adminUid
+    [`editions.${editionId}.answerReleasePolicy`]: policy,
+    [`editions.${editionId}.answerReleaseAt`]: timestamp,
+    [`editions.${editionId}.answersReleased`]: released,
+    [`editions.${editionId}.answersReleasedAt`]: released ? FieldValue.serverTimestamp() : null,
+    [`editions.${editionId}.releaseUpdatedAt`]: FieldValue.serverTimestamp(),
+    [`editions.${editionId}.releaseUpdatedBy`]: adminUid
   });
-  return { updated: true, answerReleasePolicy: policy, answersReleased: policy === 'immediate' };
+  return { updated: true, editionId, answerReleasePolicy: policy, answersReleased: released };
 });
