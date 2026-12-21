@@ -2900,7 +2900,8 @@ exports.adminPrepareTestPaperUpload = onCall({ region: REGION }, async (request)
       || !/^(6|7|8|9|10|11|12|all)$/.test(targetClass)) {
       throw new HttpsError('invalid-argument', 'Enter a paper title, subject and target class.');
     }
-    let editionId = String(data.editionId || existing.currentEditionId || '').trim();
+    const requestedChangeType = String(data.changeType || (existing.currentEditionId ? 'correction' : 'original'));
+    let editionId = String(data.editionId || (requestedChangeType === 'new_edition' ? '' : existing.currentEditionId) || '').trim();
     if (!editionId) editionId = 'edition-' + crypto.randomUUID();
     if (!/^[A-Za-z0-9_-]{1,150}$/.test(editionId)) {
       throw new HttpsError('invalid-argument', 'Invalid edition ID.');
@@ -2908,7 +2909,7 @@ exports.adminPrepareTestPaperUpload = onCall({ region: REGION }, async (request)
     const edition = existing.editions?.[editionId] || null;
     let version;
     if (assetType === 'questionPaper') {
-      const changeType = String(data.changeType || (edition ? 'correction' : 'original'));
+      const changeType = requestedChangeType;
       if (!['original', 'correction', 'new_edition'].includes(changeType)) {
         throw new HttpsError('invalid-argument', 'Choose original, correction or new edition.');
       }
@@ -3060,4 +3061,34 @@ exports.getCommercialTestPaperDownload = onCall({ region: REGION }, async (reque
   });
   return { url, expiresAt, assetType, version: resolved.availableVersion,
     updatedSincePurchase: resolved.updatedSincePurchase };
+});
+
+
+exports.adminSetTestPaperRelease = onCall({ region: REGION }, async (request) => {
+  const adminUid = requireAdmin(request);
+  const paperId = String(request.data?.paperId || '').trim();
+  const policy = String(request.data?.answerReleasePolicy || 'immediate');
+  const releaseAt = request.data?.answerReleaseAt || null;
+  if (!validPaperId(paperId) || !['immediate', 'after_scheduled_end', 'admin_manual'].includes(policy)) {
+    throw new HttpsError('invalid-argument', 'Choose a valid paper and answer release policy.');
+  }
+  const paperRef = db.doc('testPapers/' + paperId);
+  const paperSnap = await paperRef.get();
+  if (!paperSnap.exists) throw new HttpsError('not-found', 'PDF paper not found.');
+  let timestamp = null;
+  if (policy === 'after_scheduled_end') {
+    const date = new Date(releaseAt);
+    if (!releaseAt || Number.isNaN(date.getTime())) {
+      throw new HttpsError('invalid-argument', 'Set a valid answer release date and time.');
+    }
+    timestamp = Timestamp.fromDate(date);
+  }
+  await paperRef.update({
+    answerReleasePolicy: policy,
+    answerReleaseAt: timestamp,
+    answersReleased: policy === 'immediate',
+    releaseUpdatedAt: FieldValue.serverTimestamp(),
+    releaseUpdatedBy: adminUid
+  });
+  return { updated: true, answerReleasePolicy: policy, answersReleased: policy === 'immediate' };
 });
