@@ -42,6 +42,13 @@
     "hub": {
       "host": "127.0.0.1",
       "port": 5502
+    },
+    "storage": {
+      "port": 9199,
+      "host": "0.0.0.0"
     }
+  },
+  "storage": {
+    "rules": "storage.rules"
   }
 }
