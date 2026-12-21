@@ -115,6 +115,9 @@ $("paperUploadForm").addEventListener("submit",async event=>{
 });
 
 
+$("paperChangeType").addEventListener("change",()=>{
+ if($("paperChangeType").value==="new_edition")$("paperEditionId").value="";
+});
 $("savePaperRelease").addEventListener("click",async()=>{
  const paperId=$("paperId").value.trim(),policy=$("paperReleasePolicy").value;
  const message=$("paperReleaseMessage");
