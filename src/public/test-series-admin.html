@@ -19,6 +19,19 @@
 <div><button type="submit" id="save">Save series</button><button type="button" class="secondary" id="reset">Clear form</button></div><p id="message" class="message" role="status"></p>
 </form></section>
 <section class="panel"><h2>Existing series</h2><div id="seriesList" class="meta">Loading…</div></section>
+<section class="panel" id="paperUploadPanel"><h2>PDF Paper Library</h2>
+<p class="hint">Upload a question paper, correction, new edition, answer key or solution. Files remain private; students receive time-limited access only after entitlement checks. PDF size limit: 25 MB.</p>
+<form id="paperUploadForm">
+<label for="paperId">Existing paper ID (leave blank to create a new paper)</label><input id="paperId" maxlength="150" placeholder="Optional existing paper ID">
+<label for="paperTitle">Paper title</label><input id="paperTitle" maxlength="160" required placeholder="e.g. Class 12 Calculus Practice Paper 1">
+<label for="paperSubject">Subject</label><select id="paperSubject"><option>Mathematics</option><option>Physics</option><option>Chemistry</option></select>
+<label for="paperClass">Target class</label><select id="paperClass"><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option selected>12</option><option>all</option></select>
+<label for="paperAssetType">PDF type</label><select id="paperAssetType"><option value="questionPaper">Question paper</option><option value="answerKey">Answer key</option><option value="solution">Detailed solution</option></select>
+<label for="paperEditionId">Edition ID (optional; use an existing ID for a correction)</label><input id="paperEditionId" maxlength="150" placeholder="Leave blank for current/new edition">
+<label for="paperChangeType">Question paper change type</label><select id="paperChangeType"><option value="original">Original</option><option value="correction">Correction to current edition</option><option value="new_edition">Create a new edition</option></select>
+<label for="paperPdf">PDF file</label><input id="paperPdf" type="file" accept="application/pdf,.pdf" required>
+<button type="submit" id="paperUploadButton">Upload private PDF</button><p id="paperUploadMessage" class="message" role="status"></p>
+</form></section>
 <section class="panel" id="entitlementPanel"><h2>Commercial Student Access</h2>
 <p class="hint">Grant lifetime access manually, or review and revoke/restore existing entitlements. Every action requires a reason and is recorded in the audit history. Payment records are never changed here.</p>
 <form id="grantEntitlementForm">
@@ -35,13 +48,16 @@
 </div>
 </main>
 <script type="module">
-import {auth,functions} from "./js/firebase-client.js";
+import {auth,functions,storage} from "./js/firebase-client.js";
+import {ref as storageRef,uploadBytes} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-storage.js";
 import {browserSessionPersistence,onAuthStateChanged,setPersistence,signInWithEmailAndPassword,signOut} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
 import {httpsCallable} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
 const $=id=>document.getElementById(id);
 const listExams=httpsCallable(functions,"adminListTestSeriesExams");
 const listSeries=httpsCallable(functions,"adminListTestSeries");
 const saveSeries=httpsCallable(functions,"adminSaveTestSeries");
+const preparePaperUpload=httpsCallable(functions,"adminPrepareTestPaperUpload");
+const finalizePaperUpload=httpsCallable(functions,"adminFinalizeTestPaperUpload");
 const listEntitlements=httpsCallable(functions,"adminListCommercialEntitlements");
 const grantEntitlement=httpsCallable(functions,"adminGrantCommercialEntitlement");
 const revokeEntitlement=httpsCallable(functions,"adminRevokeCommercialEntitlement");
@@ -67,6 +83,31 @@ $("addMapping").addEventListener("click",()=>addMapping());
 $("subject").addEventListener("change",refreshMappingOptions);
 $("reset").addEventListener("click",clearForm);
 $("seriesForm").addEventListener("submit",async event=>{event.preventDefault();const rows=[...$("mappings").querySelectorAll(".row")];const tests=rows.map(row=>{const type=row.querySelector(".itemType").value,id=row.querySelector(".itemId").value;return {type,...(type==="pdf"?{paperId:id}:{examId:id}),category:row.querySelector(".category").value.trim(),order:Number(row.querySelector(".order").value)};});$("save").disabled=true;try{const payload={seriesId:$("seriesId").value||undefined,title:$("title").value.trim(),subject:$("subject").value,description:$("description").value.trim(),pricePaise:Math.round(Number($("price").value)*100),active:$("active").checked,tests};const result=await saveSeries(payload);setMessage("Saved. "+result.data.mappedTests+" examination(s) mapped.");clearForm();await refresh();}catch(error){setMessage(error.message||"Unable to save this series.",true);}finally{$("save").disabled=false;}});
+
+$("paperUploadForm").addEventListener("submit",async event=>{
+ event.preventDefault();
+ const button=$("paperUploadButton"),message=$("paperUploadMessage"),file=$("paperPdf").files[0];
+ if(!file){message.textContent="Choose a PDF file.";return;}
+ if(file.type!=="application/pdf"||file.size<1||file.size>25*1024*1024){message.textContent="Choose a valid PDF no larger than 25 MB.";return;}
+ button.disabled=true;message.textContent="Preparing secure upload…";
+ try{
+  const prepared=await preparePaperUpload({
+   paperId:$("paperId").value.trim()||undefined,title:$("paperTitle").value.trim(),
+   subject:$("paperSubject").value,targetClass:$("paperClass").value,
+   assetType:$("paperAssetType").value,editionId:$("paperEditionId").value.trim()||undefined,
+   changeType:$("paperChangeType").value
+  });
+  message.textContent="Uploading PDF securely…";
+  await uploadBytes(storageRef(storage,prepared.data.uploadPath),file,{contentType:"application/pdf"});
+  message.textContent="Verifying and publishing file…";
+  await finalizePaperUpload({uploadId:prepared.data.uploadId});
+  message.textContent="PDF uploaded and verified. Paper ID: "+prepared.data.paperId+" · Edition: "+prepared.data.editionId+" · Version: "+prepared.data.version;
+  $("paperId").value=prepared.data.paperId;$("paperEditionId").value=prepared.data.editionId;
+  $("paperPdf").value="";await refresh();
+ }catch(error){message.textContent=error.message||"Unable to upload this PDF.";}
+ finally{button.disabled=false;}
+});
+
 async function openAdminWorkspace(user){if(!user||user.uid!==ADMIN_UID){loginSection.hidden=false;dashboardSection.hidden=true;return;}loginSection.hidden=true;dashboardSection.hidden=false;try{await user.getIdToken();await refresh();}catch(error){setMessage(error.message||"Unable to load Test Series Manager.",true);}}
 $("adminLoginForm").addEventListener("submit",async event=>{event.preventDefault();const email=$("adminEmail").value.trim(),password=$("adminPassword").value;const message=$("loginMessage");message.textContent="Checking admin account...";try{await setPersistence(auth,browserSessionPersistence);const result=await signInWithEmailAndPassword(auth,email,password);if(result.user.uid!==ADMIN_UID){await signOut(auth);message.textContent="Access denied. This account is not an administrator.";return;}$("adminLoginForm").reset();$("loginMessage").textContent="Admin verified. Opening Test Series Manager…";}catch(error){console.error(error);message.textContent="Login failed. Please check your email and password.";}});
 $("logoutButton").addEventListener("click",async()=>{await signOut(auth);dashboardSection.hidden=true;loginSection.hidden=false;});
