@@ -19,6 +19,10 @@ on:
       - "firestore.rules"
       - "firestore.indexes.json"
       - "firebase.staging.deploy.json"
+      - "firebase.production.template.json"
+      - "firebase.staging.template.json"
+      - "firebase.emulator.json"
+      - "storage.rules"
       - ".github/workflows/cloud-functions-tests.yml"
   push:
     branches-ignore:
@@ -31,6 +35,10 @@ on:
       - "firestore.rules"
       - "firestore.indexes.json"
       - "firebase.staging.deploy.json"
+      - "firebase.production.template.json"
+      - "firebase.staging.template.json"
+      - "firebase.emulator.json"
+      - "storage.rules"
       - ".github/workflows/cloud-functions-tests.yml"
 
 permissions:
