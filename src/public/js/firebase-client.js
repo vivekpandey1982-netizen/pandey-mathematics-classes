@@ -6,12 +6,14 @@ import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebase
 import { getAuth, connectAuthEmulator } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
 import { getFirestore, connectFirestoreEmulator } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
 import { getFunctions, connectFunctionsEmulator } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
+import { getStorage } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-storage.js";
 import { firebaseConfig, environment, emulators, functionsRegion } from "./firebase-env.js";
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 const functions = getFunctions(app, functionsRegion);
+const storage = getStorage(app);
 
 if (environment === "emulator") {
   // Use the hostname serving this page. On the laptop this is localhost/127.0.0.1;
@@ -26,4 +28,4 @@ if (environment === "emulator") {
   connectFunctionsEmulator(functions, emulatorHost, emulators.functions.port);
 }
 
-export { app, auth, db, functions, environment, emulators, functionsRegion };
+export { app, auth, db, functions, storage, environment, emulators, functionsRegion };
