@@ -7,6 +7,7 @@ const { getFirestore, Timestamp, FieldValue } = require('firebase-admin/firestor
 const { prepareV2ExamQuestions, assertV2PublishCompatibility } = require('./cbt-exam-publisher');
 const { requireVerifiedCommercialIdentity } = require('./commercial-identity');
 const { isCommercialExamEligible } = require('./commercial-series-eligibility');
+const { normalizeTestSeriesItems, normalizeEntitlementTestSnapshot, getPublishedPaperEdition, resolvePurchasedPaperVersion } = require('./commercial-test-series');
 const {
   countSubmittedAttemptsByExam,
   resolveParticipationCandidateType,
@@ -1999,21 +2000,7 @@ exports.adminGetExamAttemptAudit = onCall({ region: REGION }, async (request) =>
 // Client access to these collections remains denied by the default Firestore rule;
 // all reads/writes below use trusted callable functions.
 function normalizeTestSeriesTests(input) {
-  if (!Array.isArray(input) || input.length < 1 || input.length > 200) {
-    throw new HttpsError('invalid-argument', 'Add between 1 and 200 examination mappings.');
-  }
-  const seen = new Set();
-  return input.map((item, index) => {
-    const examId = String(item?.examId || '').trim();
-    const category = String(item?.category || '').trim();
-    const order = Number(item?.order ?? index + 1);
-    if (!examId || !category || category.length > 80 || !Number.isInteger(order) || order < 1 || order > 500) {
-      throw new HttpsError('invalid-argument', 'Each mapped test needs an examination, category and valid order.');
-    }
-    if (seen.has(examId)) throw new HttpsError('invalid-argument', 'An examination can appear only once in a test series.');
-    seen.add(examId);
-    return { examId, category, order };
-  }).sort((a, b) => a.category.localeCompare(b.category) || a.order - b.order);
+  return normalizeTestSeriesItems(input, HttpsError);
 }
 
 exports.adminListTestSeriesExams = onCall({ region: REGION }, async (request) => {
@@ -2036,6 +2023,21 @@ exports.adminListTestSeriesExams = onCall({ region: REGION }, async (request) =>
     };
   }).sort((a, b) => a.title.localeCompare(b.title));
   return { exams };
+});
+
+exports.adminListTestSeriesPapers = onCall({ region: REGION }, async (request) => {
+  requireAdmin(request);
+  const snapshot = await db.collection('testPapers').get();
+  const papers = snapshot.docs.map(doc => {
+    const paper = doc.data();
+    const published = getPublishedPaperEdition(paper);
+    return { id: doc.id, title: String(paper.title || 'Untitled PDF paper'),
+      subject: String(paper.subject || ''), targetClass: String(paper.targetClass || ''),
+      status: String(paper.status || 'draft'), active: paper.active === true,
+      published: Boolean(published), editionId: published?.editionId || null,
+      currentVersion: published?.currentVersion || null };
+  }).sort((a,b) => a.title.localeCompare(b.title));
+  return { papers };
 });
 
 exports.adminListTestSeries = onCall({ region: REGION }, async (request) => {
@@ -2061,22 +2063,36 @@ exports.adminSaveTestSeries = onCall({ region: REGION }, async (request) => {
     throw new HttpsError('invalid-argument', 'Enter a title, subject and a description under 1,000 characters.');
   }
   const tests = normalizeTestSeriesTests(data.tests);
-  const examSnapshots = await Promise.all(tests.map(test => db.doc('exams/' + test.examId).get()));
+  const examItems = tests.filter(item => item.type === 'cbt');
+  const paperItems = tests.filter(item => item.type === 'pdf');
+  const [examSnapshots, paperSnapshots] = await Promise.all([
+    Promise.all(examItems.map(item => db.doc('exams/' + item.examId).get())),
+    Promise.all(paperItems.map(item => db.doc('testPapers/' + item.paperId).get()))
+  ]);
   examSnapshots.forEach((snapshot, index) => {
-    if (!snapshot.exists) throw new HttpsError('not-found', 'Mapped examination ' + tests[index].examId + ' was not found.');
+    const item = examItems[index];
+    if (!snapshot.exists) throw new HttpsError('not-found', 'Mapped examination ' + item.examId + ' was not found.');
     const exam = snapshot.data();
-    if (exam.status !== 'published') {
-      throw new HttpsError('failed-precondition', 'Only published examinations can be mapped into a commercial Test Series. Publish the examination first.');
-    }
-    if (exam.manuallyClosed === true) {
-      throw new HttpsError('failed-precondition', 'A manually closed examination cannot be mapped into a commercial Test Series.');
+    if (exam.status !== 'published' || exam.manuallyClosed === true) {
+      throw new HttpsError('failed-precondition', 'Only published and open examinations can be mapped into a commercial Test Series.');
     }
     const audience = ['pmc', 'commercial', 'both'].includes(exam.accessType) ? exam.accessType : 'pmc';
     if (audience !== 'commercial' && audience !== 'both') {
-      throw new HttpsError('failed-precondition', 'Only Commercial or Both-audience examinations can be mapped into a commercial Test Series. Duplicate an internal PMC examination for commercial use.');
+      throw new HttpsError('failed-precondition', 'Only Commercial or Both-audience examinations can be mapped into a commercial Test Series.');
     }
     if (!Array.isArray(exam.subjects) || !exam.subjects.includes(subject)) {
-      throw new HttpsError('failed-precondition', 'Mapped examination "' + String(exam.title || tests[index].examId) + '" does not include the selected subject.');
+      throw new HttpsError('failed-precondition', 'Mapped examination "' + String(exam.title || item.examId) + '" does not include the selected subject.');
+    }
+  });
+  paperSnapshots.forEach((snapshot, index) => {
+    const item = paperItems[index];
+    if (!snapshot.exists) throw new HttpsError('not-found', 'Mapped PDF paper ' + item.paperId + ' was not found.');
+    const paper = snapshot.data();
+    if (String(paper.subject || '') !== subject) {
+      throw new HttpsError('failed-precondition', 'Mapped PDF paper "' + String(paper.title || item.paperId) + '" does not match the selected subject.');
+    }
+    if (!getPublishedPaperEdition(paper)) {
+      throw new HttpsError('failed-precondition', 'Only active, published PDF papers with a valid uploaded version can be mapped into a commercial Test Series.');
     }
   });
   const seriesRef = data.seriesId
@@ -2096,17 +2112,29 @@ exports.adminSaveTestSeries = onCall({ region: REGION }, async (request) => {
 
 // Public catalogue returns metadata only; question papers and answer keys remain private.
 exports.getPublicTestSeries = onCall({ region: REGION }, async () => {
-  const [seriesSnapshot, examSnapshot] = await Promise.all([
+  const [seriesSnapshot, examSnapshot, paperSnapshot] = await Promise.all([
     db.collection('testSeries').where('active', '==', true).get(),
-    db.collection('exams').where('status', '==', 'published').get()
+    db.collection('exams').where('status', '==', 'published').get(),
+    db.collection('testPapers').where('status', '==', 'published').get()
   ]);
   const exams = new Map(examSnapshot.docs.map(doc => [doc.id, doc.data()]));
+  const papers = new Map(paperSnapshot.docs.map(doc => [doc.id, doc.data()]));
   const series = seriesSnapshot.docs.map(doc => {
     const record = doc.data();
-    const tests = (Array.isArray(record.tests) ? record.tests : []).map(item => {
-      const exam = exams.get(String(item.examId));
+    const tests = (Array.isArray(record.tests) ? record.tests : []).map(rawItem => {
+      const type = rawItem?.type == null || rawItem.type === '' ? 'cbt' : String(rawItem.type).toLowerCase();
+      const base = { type, category: String(rawItem.category || 'Other'), order: Number(rawItem.order || 1) };
+      if (type === 'pdf') {
+        const paper = papers.get(String(rawItem.paperId || ''));
+        const edition = getPublishedPaperEdition(paper);
+        if (!edition || String(paper.subject || '') !== String(record.subject || '')) return null;
+        return { ...base, paperId: String(rawItem.paperId), title: String(paper.title || 'PDF paper'),
+          targetClass: String(paper.targetClass || ''), editionId: edition.editionId,
+          currentVersion: edition.currentVersion, format: 'PDF' };
+      }
+      const exam = exams.get(String(rawItem.examId || ''));
       if (!isCommercialExamEligible(exam)) return null;
-      return { category: String(item.category || 'Other'), order: Number(item.order || 1),
+      return { ...base, type: 'cbt', examId: String(rawItem.examId),
         title: String(exam.title || 'Secure examination'), targetClass: String(exam.targetClass || ''),
         totalQuestions: Number(exam.totalQuestions || exam.questions?.length || 0),
         durationMinutes: Number(exam.durationMinutes || 0),
@@ -2116,7 +2144,8 @@ exports.getPublicTestSeries = onCall({ region: REGION }, async () => {
     }).filter(Boolean).sort((x,y) => x.category.localeCompare(y.category) || x.order-y.order);
     if (!tests.length) return null;
     return { id: doc.id, title: String(record.title || 'Test Series'),
-      description: String(record.description || ''), subject: String(record.subject || ''), pricePaise: Number.isSafeInteger(record.pricePaise) ? record.pricePaise : 0, tests };
+      description: String(record.description || ''), subject: String(record.subject || ''),
+      pricePaise: Number.isSafeInteger(record.pricePaise) ? record.pricePaise : 0, tests };
   }).filter(Boolean);
   return { series };
 });
@@ -2255,18 +2284,14 @@ function normalizeEntitlementReason(value, action) {
 exports.getMyCommercialTestSeries = onCall({ region: REGION }, async (request) => {
   const { uid, email } = requireVerifiedCommercialIdentity(request, HttpsError, requireAuth);
   const profileSnap = await db.doc('commercialStudents/' + uid).get();
-  if (!profileSnap.exists || profileSnap.data().accountStatus !== 'active') {
-    throw new HttpsError('permission-denied', 'Your active commercial student profile is required.');
-  }
+  if (!profileSnap.exists || profileSnap.data().accountStatus !== 'active') throw new HttpsError('permission-denied', 'Your active commercial student profile is required.');
   requireVerifiedCommercialIdentity(request, HttpsError, requireAuth, profileSnap.data().email || email);
   const [entitlementSnap, attemptsSnap, participationSnap] = await Promise.all([
     db.collection('commercialEntitlements').where('uid', '==', uid).where('status', '==', 'active').get(),
     db.collection('examAttempts').where('studentUid', '==', uid).get(),
     db.collection('examParticipation').where('studentUid', '==', uid).get()
   ]);
-  const legacySessionIds = [...new Set(attemptsSnap.docs
-    .filter(doc => !doc.data().candidateType && doc.data().sessionId)
-    .map(doc => String(doc.data().sessionId)))];
+  const legacySessionIds = [...new Set(attemptsSnap.docs.filter(doc => !doc.data().candidateType && doc.data().sessionId).map(doc => String(doc.data().sessionId)))];
   const legacySessionSnaps = await Promise.all(legacySessionIds.map(id => db.doc('examSessions/' + id).get()));
   const sessionsById = new Map(legacySessionSnaps.filter(snap => snap.exists).map(snap => [snap.id, snap.data()]));
   const submittedByExam = countSubmittedAttemptsByExam(attemptsSnap.docs, 'commercial', sessionsById);
@@ -2281,44 +2306,47 @@ exports.getMyCommercialTestSeries = onCall({ region: REGION }, async (request) =
     const entitlement = doc.data();
     const seriesSnap = await db.doc('testSeries/' + String(entitlement.seriesId)).get();
     const series = seriesSnap.exists ? seriesSnap.data() : {};
-    const mappings = Array.isArray(entitlement.testsSnapshot)
-      ? entitlement.testsSnapshot
-      : (Array.isArray(series.tests) ? series.tests : []);
+    const mappings = normalizeEntitlementTestSnapshot(Array.isArray(entitlement.testsSnapshot)
+      ? entitlement.testsSnapshot : (Array.isArray(series.tests) ? series.tests : []));
     if (!seriesSnap.exists && !Array.isArray(entitlement.testsSnapshot)) return null;
-    const exams = await Promise.all(mappings.map(async item => {
+    const tests = await Promise.all(mappings.map(async item => {
+      if (item.type === 'pdf') {
+        const paperSnap = await db.doc('testPapers/' + String(item.paperId || '')).get();
+        if (!paperSnap.exists) return null;
+        const paper = paperSnap.data();
+        const resolved = resolvePurchasedPaperVersion(paper, item);
+        if (!resolved) return null;
+        return { type: 'pdf', paperId: String(item.paperId), editionId: resolved.editionId,
+          purchasedVersion: resolved.purchasedVersion, availableVersion: resolved.availableVersion,
+          updatedSincePurchase: resolved.updatedSincePurchase, category: String(item.category || 'Other'),
+          order: Number(item.order || 1), title: String(paper.title || 'PDF paper'),
+          targetClass: String(paper.targetClass || ''), format: 'PDF', correctionPolicy: 'latest_corrections' };
+      }
       const examSnap = await db.doc('exams/' + String(item.examId || '')).get();
       if (!examSnap.exists) return null;
       const exam = examSnap.data();
-      // This list is derived from the buyer's entitlement snapshot. The current
-      // exam audience is descriptive for new access, not a retroactive revocation.
       if (exam.status !== 'published') return null;
-      return {
-        examId: examSnap.id, category: String(item.category || 'Other'), order: Number(item.order || 1),
-        title: String(exam.title || 'Secure examination'), targetClass: String(exam.targetClass || ''),
+      return { type: 'cbt', examId: examSnap.id, category: String(item.category || 'Other'),
+        order: Number(item.order || 1), title: String(exam.title || 'Secure examination'),
+        targetClass: String(exam.targetClass || ''),
         totalQuestions: Number(exam.totalQuestions || exam.questions?.length || 0),
-        durationMinutes: Number(exam.durationMinutes || 0),
-        instructions: String(exam.instructions || ''),
+        durationMinutes: Number(exam.durationMinutes || 0), instructions: String(exam.instructions || ''),
         markingScheme: exam.markingScheme || { correct: 4, incorrect: -1, unattempted: 0 },
         scheduledStart: exam.scheduledStart?.toDate?.()?.toISOString?.() || null,
         scheduledEnd: exam.scheduledEnd?.toDate?.()?.toISOString?.() || null,
         manuallyClosed: exam.manuallyClosed === true,
         attemptsUsed: effectiveAttemptUsage(startedByExam.get(examSnap.id), submittedByExam.get(examSnap.id)),
-        attemptsAllowed: exam.attemptsAllowed === 'unlimited'
-          ? 'unlimited' : Math.max(1, Number(exam.attemptsAllowed) || 1)
-      };
+        attemptsAllowed: exam.attemptsAllowed === 'unlimited' ? 'unlimited' : Math.max(1, Number(exam.attemptsAllowed) || 1) };
     }));
-    return {
-      id: String(entitlement.seriesId), entitlementId: doc.id,
+    return { id: String(entitlement.seriesId), entitlementId: doc.id,
       title: String(entitlement.seriesTitle || series.title || 'Test Series'),
       description: String(entitlement.seriesDescription || series.description || ''),
       subject: String(entitlement.seriesSubject || series.subject || ''),
       purchasedAt: entitlement.purchasedAt?.toDate?.()?.toISOString?.() || null,
-      tests: exams.filter(Boolean).sort((a,b) => a.category.localeCompare(b.category) || a.order-b.order)
-    };
+      tests: tests.filter(Boolean).sort((a,b) => a.category.localeCompare(b.category) || a.order-b.order) };
   }));
   return { series: entries.filter(Boolean) };
 });
-
 exports.adminListCommercialEntitlements = onCall({ region: REGION }, async (request) => {
   requireAdmin(request);
   const uidFilter = String(request.data?.uid || '').trim();
@@ -2469,13 +2497,9 @@ async function preparePaymentEntitlement(tx, paymentRef, paymentRecord, paymentI
   const existing = entitlementSnap.exists ? entitlementSnap.data() : null;
   const samePayment = existing && existing.paymentId === paymentId;
   const now = FieldValue.serverTimestamp();
-  const currentTestsSnapshot = Array.isArray(paymentRecord.testsSnapshot)
-    ? paymentRecord.testsSnapshot.map(item => ({
-      examId: String(item.examId || ''), category: String(item.category || 'Other'), order: Number(item.order || 1)
-    }))
-    : (Array.isArray(series.tests) ? series.tests.map(item => ({
-      examId: String(item.examId || ''), category: String(item.category || 'Other'), order: Number(item.order || 1)
-    })) : []);
+  const currentTestsSnapshot = normalizeEntitlementTestSnapshot(
+    Array.isArray(paymentRecord.testsSnapshot) ? paymentRecord.testsSnapshot : series.tests
+  );
   const testsSnapshot = samePayment && Array.isArray(existing.testsSnapshot)
     ? existing.testsSnapshot : currentTestsSnapshot;
   const entitlement = {
@@ -2517,14 +2541,29 @@ exports.createRazorpayOrder = onCall({ region: REGION, secrets: [RAZORPAY_KEY_ID
   if (series.active !== true || !Number.isSafeInteger(amountPaise) || amountPaise < 100 || amountPaise > MAX_SERIES_PRICE_PAISE) {
     throw new HttpsError('failed-precondition', 'This test series is not currently available for online purchase.');
   }
-  const mappedTests = Array.isArray(series.tests) ? series.tests : [];
-  if (!mappedTests.length) throw new HttpsError('failed-precondition', 'This test series has no available examinations.');
-  const mappedSnapshots = await Promise.all(mappedTests.map(item => db.doc('exams/' + String(item.examId || '')).get()));
+  const mappedTests = normalizeEntitlementTestSnapshot(Array.isArray(series.tests) ? series.tests : []);
+  if (!mappedTests.length) throw new HttpsError('failed-precondition', 'This test series has no available items.');
+  const cbtItems = mappedTests.filter(item => item.type === 'cbt');
+  const pdfItems = mappedTests.filter(item => item.type === 'pdf');
+  const [mappedExamSnapshots, mappedPaperSnapshots] = await Promise.all([
+    Promise.all(cbtItems.map(item => db.doc('exams/' + String(item.examId || '')).get())),
+    Promise.all(pdfItems.map(item => db.doc('testPapers/' + String(item.paperId || '')).get()))
+  ]);
   const nowMillis = Date.now();
-  const hasAvailableExam = mappedSnapshots.some(snapshot =>
-    snapshot.exists && isCommercialExamEligible(snapshot.data(), nowMillis)
-  );
-  if (!hasAvailableExam) throw new HttpsError('failed-precondition', 'This test series has no currently available examinations.');
+  const hasAvailableExam = mappedExamSnapshots.some(snapshot => snapshot.exists && isCommercialExamEligible(snapshot.data(), nowMillis));
+  const hasAvailablePaper = mappedPaperSnapshots.some(snapshot => snapshot.exists && Boolean(getPublishedPaperEdition(snapshot.data())));
+  if (!hasAvailableExam && !hasAvailablePaper) {
+    throw new HttpsError('failed-precondition', 'This test series has no currently available CBT examinations or PDF papers.');
+  }
+  const papersById = new Map(pdfItems.map((item,index) => [item.paperId, mappedPaperSnapshots[index]]));
+  const purchaseSnapshot = mappedTests.map(item => {
+    if (item.type !== 'pdf') return item;
+    const paperSnap = papersById.get(item.paperId);
+    const edition = paperSnap?.exists ? getPublishedPaperEdition(paperSnap.data()) : null;
+    if (!edition) throw new HttpsError('failed-precondition', 'A mapped PDF paper is no longer available for purchase.');
+    return { ...item, editionId: edition.editionId, purchasedVersion: edition.currentVersion,
+      correctionPolicy: 'latest_corrections' };
+  });
 
   // Reserve one stable receipt/payment ID per student + series before calling
   // Razorpay. Razorpay enforces receipt uniqueness, so concurrent retries can
@@ -2598,8 +2637,13 @@ exports.createRazorpayOrder = onCall({ region: REGION, secrets: [RAZORPAY_KEY_ID
   const paymentRecord = {
     uid, email, seriesId, seriesTitle: String(series.title || 'Test Series'),
     seriesDescription: String(series.description || ''), seriesSubject: String(series.subject || ''),
-    testsSnapshot: mappedTests.map(item => ({
-      examId: String(item.examId || ''), category: String(item.category || 'Other'), order: Number(item.order || 1)
+    testsSnapshot: purchaseSnapshot.map(item => ({
+      type: item.type === 'pdf' ? 'pdf' : 'cbt',
+      ...(item.type === 'pdf'
+        ? { paperId: String(item.paperId), editionId: String(item.editionId),
+          purchasedVersion: Number(item.purchasedVersion), correctionPolicy: 'latest_corrections' }
+        : { examId: String(item.examId || '') }),
+      category: String(item.category || 'Other'), order: Number(item.order || 1)
     })),
     amountPaise, currency: 'INR', razorpayOrderId: String(order.id),
     status: 'created', mode, receipt: reservation.receipt,
