@@ -52,6 +52,17 @@ onAuthStateChanged(auth,async user=>{
     const list=document.createElement("ul");
     (item.tests||[]).forEach(test=>{
      const li=document.createElement("li");li.style.margin="8px 0";
+     if(test.type==="pdf"){
+      const titleLine=document.createElement("span");
+      titleLine.textContent=test.title+" · PDF paper · Version "+test.availableVersion+(test.updatedSincePurchase?" · Corrected version available":"");
+      li.append(titleLine);
+      const notice=document.createElement("p");notice.className="muted";
+      notice.textContent="Secure PDF delivery will be enabled with the next content-access update.";
+      li.append(notice);
+      const pending=document.createElement("button");pending.type="button";pending.disabled=true;
+      pending.textContent="PDF access setup pending";li.append(pending);
+      list.append(li);return;
+     }
      const schedule=[];
      if(test.scheduledStart)schedule.push("Starts "+new Date(test.scheduledStart).toLocaleString());
      if(test.scheduledEnd)schedule.push("Ends "+new Date(test.scheduledEnd).toLocaleString());

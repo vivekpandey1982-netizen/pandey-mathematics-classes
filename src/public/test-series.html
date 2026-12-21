@@ -201,7 +201,7 @@
             if(test.scheduledStart)schedule.push("Starts: "+formatDate(test.scheduledStart));
             if(test.scheduledEnd)schedule.push("Closes: "+formatDate(test.scheduledEnd));
             const attempts=test.attemptsAllowed==="unlimited"?"Unlimited attempts":(Number(test.attemptsAllowed||1)+" attempt"+(Number(test.attemptsAllowed||1)===1?"":"s"));
-            const details=test.title+" · Intended level: "+test.targetClass+" · "+test.totalQuestions+" questions · "+test.durationMinutes+" min · "+attempts+(schedule.length?" · "+schedule.join(" · "):" · Schedule to be announced");
+            const details=test.type==="pdf" ? test.title+" · PDF paper · Intended level: "+(test.targetClass||"All levels") : test.title+" · Intended level: "+test.targetClass+" · "+test.totalQuestions+" questions · "+test.durationMinutes+" min · "+attempts+(schedule.length?" · "+schedule.join(" · "):" · Schedule to be announced");
             list.append(make("li",details));
           });
           card.append(list);

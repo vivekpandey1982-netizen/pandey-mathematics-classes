@@ -69,12 +69,15 @@ test('Audience restrictions are applied to both V1 and V2 saves and locked after
   assert.match(source, /audience !== 'commercial' && isPmcExamIdentity/);
 });
 
-test('Commercial mapping rejects duplicate exam IDs and mismatched subjects', () => {
+test('Hybrid mapping rejects duplicate typed references and mismatched subjects', () => {
   const source = read('functions/index.js');
   const mappingCode = source.slice(source.indexOf('function normalizeTestSeriesTests'), source.indexOf('exports.getPublicTestSeries'));
-  assert.match(mappingCode, /seen\.has\(examId\)/);
+  const helper = read('functions/commercial-test-series.js');
+  assert.match(mappingCode, /normalizeTestSeriesItems\(input, HttpsError\)/);
+  assert.match(helper, /seen\.has\(key\)/);
   assert.match(mappingCode, /exam\.subjects\.includes\(subject\)/);
-  assert.match(mappingCode, /between 1 and 200 examination mappings/);
+  assert.match(helper, /between 1 and 200 test items/);
+  assert.match(helper, /item\?\.type == null.*'cbt'/);
 });
 
 test('PMC student Test Series exposure is limited to Both-audience exams and assigned students', () => {

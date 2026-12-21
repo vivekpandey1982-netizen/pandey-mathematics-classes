@@ -157,7 +157,7 @@ test('New payment and admin entitlements preserve the test mapping purchased or 
 
 test('Razorpay order captures the exact advertised series mapping before payment confirmation', () => {
   const create = source.slice(source.indexOf('exports.createRazorpayOrder'), source.indexOf('exports.verifyRazorpayPayment'));
-  assert.match(create, /testsSnapshot: mappedTests\.map/);
+  assert.match(create, /testsSnapshot: purchaseSnapshot\.map/);
   assert.match(source, /Array\.isArray\(paymentRecord\.testsSnapshot\)/);
   assert.match(source, /!seriesSnap\.exists && !Array\.isArray\(paymentRecord\.testsSnapshot\)/);
 });
@@ -205,7 +205,7 @@ test('Available PMC discovery excludes exhausted exams while preserving authorit
   assert.match(source, /examParticipation\/\$\{session\.examId\}_\$\{uid\}_\$\{session\.candidateType \|\| 'pmc'\}/);
   // A completed purchased exam remains in the owned series; only the PMC available list is filtered.
   const commercial = source.slice(source.indexOf('exports.getMyCommercialTestSeries'), source.indexOf('exports.adminListCommercialEntitlements'));
-  assert.match(commercial, /tests: exams\.filter\(Boolean\)/);
+  assert.match(commercial, /tests: tests\.filter\(Boolean\)/);
 });
 
 test('PMC exam portal uses backend attempt usage rather than result-history availability', () => {
