@@ -29,6 +29,11 @@
 <label for="paperAssetType">PDF type</label><select id="paperAssetType"><option value="questionPaper">Question paper</option><option value="answerKey">Answer key</option><option value="solution">Detailed solution</option></select>
 <label for="paperEditionId">Edition ID (optional; use an existing ID for a correction)</label><input id="paperEditionId" maxlength="150" placeholder="Leave blank for current/new edition">
 <label for="paperChangeType">Question paper change type</label><select id="paperChangeType"><option value="original">Original</option><option value="correction">Correction to current edition</option><option value="new_edition">Create a new edition</option></select>
+<label for="paperReleasePolicy">Answer key / solution release policy</label><select id="paperReleasePolicy"><option value="immediate">Immediately</option><option value="after_scheduled_end">At a specified date and time</option><option value="admin_manual">Manual release</option></select>
+<label for="paperReleaseAt">Release date/time (only for scheduled release)</label><input id="paperReleaseAt" type="datetime-local">
+<label><input type="checkbox" id="paperReleaseNow" style="width:auto"> Release answer key and solution now</label>
+<button type="button" id="savePaperRelease" class="secondary">Save release settings</button>
+<p id="paperReleaseMessage" class="message" role="status"></p>
 <label for="paperPdf">PDF file</label><input id="paperPdf" type="file" accept="application/pdf,.pdf" required>
 <button type="submit" id="paperUploadButton">Upload private PDF</button><p id="paperUploadMessage" class="message" role="status"></p>
 </form></section>
@@ -58,6 +63,7 @@ const listSeries=httpsCallable(functions,"adminListTestSeries");
 const saveSeries=httpsCallable(functions,"adminSaveTestSeries");
 const preparePaperUpload=httpsCallable(functions,"adminPrepareTestPaperUpload");
 const finalizePaperUpload=httpsCallable(functions,"adminFinalizeTestPaperUpload");
+const setPaperRelease=httpsCallable(functions,"adminSetTestPaperRelease");
 const listEntitlements=httpsCallable(functions,"adminListCommercialEntitlements");
 const grantEntitlement=httpsCallable(functions,"adminGrantCommercialEntitlement");
 const revokeEntitlement=httpsCallable(functions,"adminRevokeCommercialEntitlement");
@@ -105,6 +111,20 @@ $("paperUploadForm").addEventListener("submit",async event=>{
   $("paperId").value=prepared.data.paperId;$("paperEditionId").value=prepared.data.editionId;
   $("paperPdf").value="";await refresh();
  }catch(error){message.textContent=error.message||"Unable to upload this PDF.";}
+ finally{button.disabled=false;}
+});
+
+
+$("savePaperRelease").addEventListener("click",async()=>{
+ const paperId=$("paperId").value.trim(),policy=$("paperReleasePolicy").value;
+ const message=$("paperReleaseMessage");
+ if(!paperId){message.textContent="Enter an existing paper ID first.";return;}
+ const button=$("savePaperRelease");button.disabled=true;message.textContent="Saving release settings…";
+ try{
+  await setPaperRelease({paperId,answerReleasePolicy:policy,
+   answerReleaseAt:$("paperReleaseAt").value||null,releaseNow:$("paperReleaseNow").checked});
+  message.textContent="Answer release settings saved.";
+ }catch(error){message.textContent=error.message||"Unable to save release settings.";}
  finally{button.disabled=false;}
 });
 
