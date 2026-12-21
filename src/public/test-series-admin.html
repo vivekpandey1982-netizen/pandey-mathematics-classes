@@ -28,7 +28,7 @@
 <div id="paperLibraryList" aria-live="polite"></div>
 </div>
 <form id="paperUploadForm">
-<label for="paperId">Existing paper ID (leave blank to create a new paper)</label><input id="paperId" maxlength="150" placeholder="Optional existing paper ID">
+<label for="paperId">Existing paper ID (leave blank to create a new paper)</label><input id="paperId" maxlength="150" placeholder="Optional existing paper ID"><input type="hidden" id="paperReleaseEditionId">
 <label for="paperTitle">Paper title</label><input id="paperTitle" maxlength="160" required placeholder="e.g. Class 12 Calculus Practice Paper 1">
 <label for="paperSubject">Subject</label><select id="paperSubject"><option>Mathematics</option><option>Physics</option><option>Chemistry</option></select>
 <label for="paperClass">Target class</label><select id="paperClass"><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option selected>12</option><option>all</option></select>
@@ -119,13 +119,20 @@ function renderPaperLibrary(){
    $("subject").value=p.subject||"Mathematics";addMapping({type:"pdf",paperId:p.id,category:"PDF Papers",order:$("mappings").querySelectorAll(".row").length+1});
    refreshMappingOptions();$("seriesForm").scrollIntoView({behavior:"smooth"});
   });
+  const release=document.createElement("button");release.type="button";release.className="secondary";release.textContent="Manage answers";
+  release.addEventListener("click",()=>{
+   $("paperId").value=p.id;$("paperReleaseEditionId").value=p.editionId||"";
+   $("paperReleasePolicy").value=p.answerReleasePolicy||"admin_manual";$("paperReleaseNow").checked=p.answersReleased===true;
+   $("paperReleaseMessage").textContent="Managing answer release for "+(p.title||"this paper")+" · current edition.";
+   $("paperUploadPanel").scrollIntoView({behavior:"smooth"});
+  });
   const update=document.createElement("button");update.type="button";update.className="secondary";update.textContent="Upload correction";
   update.addEventListener("click",()=>{
    $("paperId").value=p.id;$("paperTitle").value=p.title||"";$("paperSubject").value=p.subject||"Mathematics";$("paperClass").value=String(p.targetClass||"12");
    $("paperAssetType").value="questionPaper";$("paperChangeType").value="correction";$("paperEditionId").value="";
    $("paperUploadPanel").scrollIntoView({behavior:"smooth"});
   });
-  actions.append(add,update);row.append(details,usage,id,actions);host.append(row);
+  actions.append(add,release,update);row.append(details,usage,id,actions);host.append(row);
  });
 }
 $("paperLibrarySearch").addEventListener("input",renderPaperLibrary);
@@ -167,14 +174,14 @@ $("paperChangeType").addEventListener("change",()=>{
  if($("paperChangeType").value==="new_edition")$("paperEditionId").value="";
 });
 $("savePaperRelease").addEventListener("click",async()=>{
- const paperId=$("paperId").value.trim(),policy=$("paperReleasePolicy").value;
+ const paperId=$("paperId").value.trim(),editionId=$("paperReleaseEditionId").value.trim(),policy=$("paperReleasePolicy").value;
  const message=$("paperReleaseMessage");
- if(!paperId){message.textContent="Enter an existing paper ID first.";return;}
+ if(!paperId||!editionId){message.textContent="Choose a paper from the PDF Library first.";return;}
  const button=$("savePaperRelease");button.disabled=true;message.textContent="Saving release settings…";
  try{
-  await setPaperRelease({paperId,answerReleasePolicy:policy,
+  await setPaperRelease({paperId,editionId,answerReleasePolicy:policy,
    answerReleaseAt:$("paperReleaseAt").value?new Date($("paperReleaseAt").value).toISOString():null,releaseNow:$("paperReleaseNow").checked});
-  message.textContent="Answer release settings saved.";
+  message.textContent="Answer release settings saved for this edition.";await refresh();
  }catch(error){message.textContent=error.message||"Unable to save release settings.";}
  finally{button.disabled=false;}
 });
