@@ -2916,8 +2916,14 @@ exports.adminPrepareTestPaperUpload = onCall({ region: REGION }, async (request)
       if (!['original', 'correction', 'new_edition'].includes(changeType)) {
         throw new HttpsError('invalid-argument', 'Choose original, correction or new edition.');
       }
-      if (changeType === 'new_edition' && editionId === existing.currentEditionId) {
-        throw new HttpsError('failed-precondition', 'A new edition must use a new edition ID.');
+      if (changeType === 'original' && edition) {
+        throw new HttpsError('failed-precondition', 'An existing edition cannot be replaced as an original upload. Choose correction or new edition.');
+      }
+      if (changeType === 'correction' && (!edition || Number(edition.currentVersion) < 1)) {
+        throw new HttpsError('failed-precondition', 'A correction must target an existing edition. Use original or new edition instead.');
+      }
+      if (changeType === 'new_edition' && (edition || editionId === existing.currentEditionId)) {
+        throw new HttpsError('failed-precondition', 'A new edition must use a fresh edition ID.');
       }
       version = Math.max(0, Number(edition?.currentVersion) || 0) + 1;
     } else {
