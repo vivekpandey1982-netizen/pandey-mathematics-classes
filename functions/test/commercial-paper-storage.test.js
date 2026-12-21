@@ -35,6 +35,7 @@ test('PDF access endpoints require admin upload finalization and entitlement-che
   assert.match(source, /commercialEntitlements/);
   assert.match(source, /getSignedUrl/);
   assert.match(source, /SIGNED_PDF_URL_TTL_MS = 5 \* 60 \* 1000/);
+  assert.match(source, /paperSnap\.data\(\)\.answerReleasePolicy \|\| 'admin_manual'/);
 });
 
 test('browser Firebase client connects Storage to the local emulator when enabled', () => {
