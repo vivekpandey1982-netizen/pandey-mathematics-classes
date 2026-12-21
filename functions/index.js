@@ -9,6 +9,7 @@ const { prepareV2ExamQuestions, assertV2PublishCompatibility } = require('./cbt-
 const { requireVerifiedCommercialIdentity } = require('./commercial-identity');
 const { isCommercialExamEligible } = require('./commercial-series-eligibility');
 const { normalizeTestSeriesItems, normalizeEntitlementTestSnapshot, getPublishedPaperEdition, resolvePurchasedPaperVersion } = require('./commercial-test-series');
+const { getPaperAnswerReleaseState } = require('./commercial-paper-release');
 const {
   countSubmittedAttemptsByExam,
   resolveParticipationCandidateType,
@@ -2357,16 +2358,14 @@ exports.getMyCommercialTestSeries = onCall({ region: REGION }, async (request) =
         const paper = paperSnap.data();
         const resolved = resolvePurchasedPaperVersion(paper, item);
         if (!resolved) return null;
+        const releaseState = getPaperAnswerReleaseState(paper, resolved.editionId);
         return { type: 'pdf', paperId: String(item.paperId), editionId: resolved.editionId,
           purchasedVersion: resolved.purchasedVersion, availableVersion: resolved.availableVersion,
           updatedSincePurchase: resolved.updatedSincePurchase, category: String(item.category || 'Other'),
           order: Number(item.order || 1), title: String(paper.title || 'PDF paper'),
           targetClass: String(paper.targetClass || ''), format: 'PDF', correctionPolicy: 'latest_corrections',
-          answerReleasePolicy: String(paper.answerReleasePolicy || 'admin_manual'),
-          answersReleased: paper.answersReleased === true
-            || String(paper.answerReleasePolicy || 'admin_manual') === 'immediate'
-            || (String(paper.answerReleasePolicy || '') === 'after_scheduled_end'
-              && Number(paper.answerReleaseAt?.toMillis?.()) <= Date.now()),
+          answerReleasePolicy: releaseState.answerReleasePolicy,
+          answersReleased: releaseState.answersReleased,
           hasAnswerKey: Boolean(paper.editions?.[resolved.editionId]?.versions?.[String(resolved.availableVersion)]?.answerKeyPath),
           hasSolution: Boolean(paper.editions?.[resolved.editionId]?.versions?.[String(resolved.availableVersion)]?.solutionPath) };
       }
