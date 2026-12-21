@@ -2369,7 +2369,12 @@ exports.getMyCommercialTestSeries = onCall({ region: REGION }, async (request) =
           hasAnswerKey: Boolean(paper.editions?.[resolved.editionId]?.versions?.[String(resolved.availableVersion)]?.answerKeyPath),
           hasSolution: Boolean(paper.editions?.[resolved.editionId]?.versions?.[String(resolved.availableVersion)]?.solutionPath) };
       }
-      const examSnap = await db.doc('exams/' + String(item.examId || '')).get();
+      // Older entitlement snapshots can contain incomplete PDF mappings that were
+      // normalized as CBT. Never build an invalid Firestore path or fail the
+      // student's entire dashboard because one legacy mapping is malformed.
+      const examId = String(item.examId || '').trim();
+      if (!examId) return null;
+      const examSnap = await db.doc('exams/' + examId).get();
       if (!examSnap.exists) return null;
       const exam = examSnap.data();
       if (exam.status !== 'published') return null;
