@@ -1,0 +1,20 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Commercial test papers are private. Students must obtain short-lived
+    // signed URLs from an entitlement-checking Cloud Function.
+    match /test-papers/{paperId}/{allPaths=**} {
+      allow read: if false;
+      allow create, update: if request.auth != null
+        && request.auth.uid == "6Z7MBdLK3HT4HDlXGiCXmQFron42"
+        && request.resource != null
+        && request.resource.contentType == "application/pdf"
+        && request.resource.size > 0
+        && request.resource.size <= 25 * 1024 * 1024;
+      allow delete: if false;
+    }
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
