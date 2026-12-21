@@ -57,7 +57,7 @@ function normalizeEntitlementTestSnapshot(items) {
 }
 
 function getPublishedPaperEdition(paper) {
-  if (!paper || paper.active !== true || paper.status !== 'published') return null;
+  if (!paper || paper.active !== true || paper.status !== 'published' || paper.deliveryReady !== true) return null;
   const editionId = String(paper.currentEditionId || '').trim();
   const edition = editionId && paper.editions && paper.editions[editionId];
   const currentVersion = Number(edition?.currentVersion);
