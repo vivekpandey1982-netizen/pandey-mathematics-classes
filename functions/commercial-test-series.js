@@ -3,8 +3,9 @@
 const VALID_TYPES = new Set(['cbt', 'pdf']);
 
 function normalizeTestSeriesItems(input, ErrorClass = Error) {
+  const fail = (code, message) => { throw ErrorClass === Error ? new Error(message) : new ErrorClass(code, message); };
   if (!Array.isArray(input) || input.length < 1 || input.length > 200) {
-    throw new ErrorClass('invalid-argument', 'Add between 1 and 200 test items.');
+    fail('invalid-argument', 'Add between 1 and 200 test items.');
   }
   const seen = new Set();
   return input.map((item, index) => {
@@ -15,15 +16,15 @@ function normalizeTestSeriesItems(input, ErrorClass = Error) {
       ? String(item?.paperId || '').trim()
       : String(item?.examId || '').trim();
     if (!VALID_TYPES.has(type)) {
-      throw new ErrorClass('invalid-argument', 'Each test item must be either CBT or PDF.');
+      fail('invalid-argument', 'Each test item must be either CBT or PDF.');
     }
     if (!referenceId || !/^[A-Za-z0-9_-]{1,150}$/.test(referenceId)
       || !category || category.length > 80 || !Number.isInteger(order) || order < 1 || order > 500) {
-      throw new ErrorClass('invalid-argument', 'Each mapped item needs a valid reference, category and order.');
+      fail('invalid-argument', 'Each mapped item needs a valid reference, category and order.');
     }
     const key = type + ':' + referenceId;
     if (seen.has(key)) {
-      throw new ErrorClass('invalid-argument', 'A test item can appear only once in a test series.');
+      fail('invalid-argument', 'A test item can appear only once in a test series.');
     }
     seen.add(key);
     return type === 'pdf'
