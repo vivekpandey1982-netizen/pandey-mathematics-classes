@@ -3051,7 +3051,7 @@ exports.getCommercialTestPaperDownload = onCall({ region: REGION }, async (reque
   if (assetType === 'questionPaper') {
     objectPath = resolved.questionPaperPath;
   } else {
-    const policy = String(paperSnap.data().answerReleasePolicy || 'immediate');
+    const policy = String(paperSnap.data().answerReleasePolicy || 'admin_manual');
     const releaseAt = paperSnap.data().answerReleaseAt;
     const releaseMillis = releaseAt?.toMillis?.() || (releaseAt ? new Date(releaseAt).getTime() : NaN);
     const released = paperSnap.data().answersReleased === true
