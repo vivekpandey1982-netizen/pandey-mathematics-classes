@@ -8,6 +8,7 @@
 <form id="loginForm">
 <label for="email">Email address</label><input id="email" type="email" autocomplete="username" required>
 <label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required>
+<p class="note" style="text-align:right;margin:8px 0 0"><a href="#" id="forgotPassword">Forgot password?</a></p>
 <div id="profileFields" hidden>
 <p class="note">Complete your commercial profile. This does not change your PMC enrolment record.</p>
 <label for="name">Full name</label><input id="name" autocomplete="name" minlength="2" maxlength="100">
@@ -19,9 +20,10 @@
 </section><footer>PMC · Rohtak, Haryana</footer></main>
 <script type="module">
 import {auth,functions} from "./js/firebase-client.js";
-import {signInWithEmailAndPassword,sendEmailVerification,signOut} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
+import {signInWithEmailAndPassword,sendEmailVerification,sendPasswordResetEmail,signOut} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
 import {httpsCallable} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-functions.js";
 const form=document.getElementById("loginForm"),message=document.getElementById("message"),button=document.getElementById("submit"),fields=document.getElementById("profileFields");
+const forgotPasswordLink=document.getElementById("forgotPassword");
 const emailInput=document.getElementById("email"),passwordInput=document.getElementById("password"),nameInput=document.getElementById("name"),classInput=document.getElementById("class");
 const getProfile=httpsCallable(functions,"getCommercialStudentProfile"),completeProfile=httpsCallable(functions,"completeCommercialStudentRegistration");
 const selectedSeriesKey="pmc-commercial-selected-series";
@@ -29,6 +31,21 @@ const requestedSeries=new URLSearchParams(location.search).get("seriesId");
 if(requestedSeries){try{localStorage.setItem(selectedSeriesKey,requestedSeries);}catch(_){}}
 function continueAfterProfile(){let id=requestedSeries||"";try{id=id||localStorage.getItem(selectedSeriesKey)||"";}catch(_){}location.href=id?"test-series.html?selectedSeries="+encodeURIComponent(id):"commercial-dashboard.html";}
 let pendingProfileUser=null;
+forgotPasswordLink.addEventListener("click",async event=>{
+ event.preventDefault();
+ const email=emailInput.value.trim();
+ if(!email){message.textContent="Enter your registered email address first.";emailInput.focus();return;}
+ if(!emailInput.checkValidity()){message.textContent="Enter a valid email address.";emailInput.focus();return;}
+ forgotPasswordLink.setAttribute("aria-disabled","true");
+ message.textContent="Sending password reset email…";
+ try{
+  await sendPasswordResetEmail(auth,email);
+  message.textContent="If an account exists for this email, a password reset link has been sent. Please check your inbox and spam folder.";
+ }catch(error){
+  console.error(error);
+  message.textContent=error.code==="auth/invalid-email"?"Enter a valid email address.":"Unable to send the reset email right now. Please try again.";
+ }finally{forgotPasswordLink.removeAttribute("aria-disabled");}
+});
 form.addEventListener("submit",async event=>{
  event.preventDefault();button.disabled=true;
  try{
