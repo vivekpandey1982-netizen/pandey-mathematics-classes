@@ -148,11 +148,19 @@ test('Commercial exam access is based on an active purchased series, not the buy
   assert.match(source, /academic level or leave it blank/i);
 });
 
-test('New payment and admin entitlements preserve the test mapping purchased or granted', () => {
-  assert.match(source, /const testsSnapshot = samePayment && Array\.isArray\(existing\.testsSnapshot\)/);
-  assert.match(source, /const testsSnapshot = Array\.isArray\(previous\?\.testsSnapshot\)/);
-  assert.match(source, /Array\.isArray\(entitlement\.testsSnapshot\)/);
+test('Paid payment snapshot repairs incomplete legacy entitlement mappings without trusting another purchase', () => {
+  assert.match(source, /async function getVerifiedEntitlementMappings\(uid, entitlement, fallbackMappings\)/);
+  assert.match(source, /payment\.status === 'paid'/);
+  assert.match(source, /payment\.uid === uid && payment\.seriesId === seriesId/);
+  assert.match(source, /payment\.razorpayPaymentId === paymentId/);
+  assert.match(source, /const testsSnapshot = currentTestsSnapshot/);
+  assert.match(source, /const snapshotChanged = JSON\.stringify\(prepared\.existing\?\.testsSnapshot \|\| \[\]\)/);
+  assert.match(source, /action: prepared\.samePayment \? 'payment_snapshot_repaired' : 'payment_grant'/);
+  const dashboard = source.slice(source.indexOf('exports.getMyCommercialTestSeries'), source.indexOf('exports.adminListCommercialEntitlements'));
+  assert.match(dashboard, /await getVerifiedEntitlementMappings/);
+  assert.match(source, /await getVerifiedEntitlementMappings/);
   assert.match(source, /hasCommercialExamEntitlementInTransaction/);
+  assert.match(source, /const testsSnapshot = Array\.isArray\(previous\?\.testsSnapshot\)/);
 });
 
 test('Razorpay order captures the exact advertised series mapping before payment confirmation', () => {
