@@ -45,6 +45,7 @@ else
     "feature/hybrid-test-series-pr2-secure-pdf"
     "fix/commercial-dashboard-legacy-entitlement"
     "feature/seo-pmclearning-cloudflare-v1"
+    "integration/test-series-page-branding-cta-prod"
   )
 
   if [[ ! " ${ALLOWED_STAGING_BRANCHES[*]} " =~ " ${BRANCH} " ]]; then
