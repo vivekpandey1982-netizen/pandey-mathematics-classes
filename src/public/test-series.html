@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Explore online mathematics and JEE test series from Pandey Mathematics Classes.">
+  <meta name="description" content="Explore quality online test series and practice papers from Pandey Mathematics Classes.">
   <title>Online Test Series | Pandey Mathematics Classes</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -219,12 +219,12 @@
           const actions=make("div",undefined,"test-series-card-actions");
           if (Number(item.pricePaise) > 0) {
             const acknowledgement = make("p", undefined, "purchase-acknowledgement");
-            acknowledgement.append(document.createTextNode("By purchasing, you agree to our "));
-            [["Terms & Conditions","terms-and-conditions.html"],["Refund Policy","refund-policy.html"]].forEach(([label,href],index) => {
+            acknowledgement.append(document.createTextNode("By continuing to checkout, you agree to our "));
+            [["Terms & Conditions","terms-and-conditions.html"],["Refund & Cancellation Policy","refund-policy.html"]].forEach(([label,href],index) => {
               if (index) acknowledgement.append(document.createTextNode(" and "));
               const a=make("a",label); a.href=href; acknowledgement.append(a);
             });
-            acknowledgement.append(document.createTextNode(". Read our "));
+            acknowledgement.append(document.createTextNode(". Please read our "));
             const privacyLink = make("a", "Privacy Policy"); privacyLink.href = "privacy-policy.html";
             acknowledgement.append(privacyLink, document.createTextNode("."));
             const priceLabel = "₹" + (Number(item.pricePaise) / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 });
