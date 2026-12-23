@@ -719,3 +719,85 @@ footer a { color: #fff; text-decoration: underline; text-underline-offset: 3px; 
   font-size: 13px;
   font-weight: 700;
 }
+
+/* Public test-series page: educator credentials and clear product actions */
+.test-series-educators {
+    margin: 24px auto 0;
+    max-width: 850px;
+    padding-top: 19px;
+    border-top: 1px solid rgba(225, 234, 247, .28);
+    color: #fff;
+    line-height: 1.6;
+}
+.test-series-educators > strong {
+    display: block;
+    margin-bottom: 9px;
+    color: #fff;
+    font-size: 17px;
+}
+.test-series-educators p {
+    margin: 5px auto;
+    color: #e1eaf7;
+    font-size: 14px;
+}
+.test-series-educators span {
+    display: block;
+    margin-top: 10px;
+    color: #fff;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: .2px;
+}
+.test-series-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    margin-top: auto;
+    padding-top: 10px;
+}
+.test-series-card-actions .main-button,
+.test-series-card-actions .secondary-button {
+    margin: 0;
+    min-height: 46px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    cursor: pointer;
+    font: inherit;
+    font-weight: 700;
+    text-align: center;
+    text-decoration: none;
+}
+.test-series-card-actions .main-button {
+    border: 1px solid #102a56;
+}
+.test-series-card-actions .secondary-button {
+    padding: 13px 18px;
+    border: 1px solid #b8c7dc;
+    border-radius: 8px;
+    background: #fff;
+    color: #173c70;
+    transition: .3s;
+}
+.test-series-card-actions .secondary-button:hover {
+    border-color: #d49a20;
+    background: #fff8e8;
+    color: #102a56;
+    transform: translateY(-2px);
+}
+.test-series-card-actions .purchase-acknowledgement,
+.test-series-card-actions .policy-consent-links,
+.test-series-card-actions .test-series-intro {
+    flex-basis: 100%;
+}
+@media (max-width: 600px) {
+    .test-series-educators { margin-top: 19px; padding-top: 15px; }
+    .test-series-educators p { font-size: 13px; }
+    .test-series-card-actions { align-items: stretch; }
+    .test-series-card-actions .main-button,
+    .test-series-card-actions .secondary-button { width: 100%; }
+}
+
