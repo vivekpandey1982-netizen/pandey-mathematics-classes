@@ -202,9 +202,7 @@
           const pdfCount=item.tests.filter(test=>test.type==="pdf").length;
           const contents=[cbtCount?cbtCount+" Secure CBT test"+(cbtCount===1?"":"s"):null,pdfCount?pdfCount+" PDF paper"+(pdfCount===1?"":"s"):null].filter(Boolean).join(" · ");
           if(contents)card.append(make("p",contents,"test-series-intro"));
-          const access=make("p","Lifetime access to the examinations included in this purchase, subject to the published schedules and these policies.","test-series-intro");
-          card.append(access);
-          if (Number(item.pricePaise) > 0) card.append(make("p","Price: ₹"+(Number(item.pricePaise)/100).toFixed(2)+" · Secure Razorpay checkout","test-series-intro"));
+          if (Number(item.pricePaise) > 0) card.append(make("p","Price: ₹"+(Number(item.pricePaise)/100).toLocaleString("en-IN",{maximumFractionDigits:2}),"test-series-intro"));
           const list=make("ul");
           const formatDate=value=>value?new Date(value).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"Not scheduled";
           item.tests.forEach(test=>{
@@ -227,7 +225,6 @@
             acknowledgement.append(document.createTextNode(". Please read our "));
             const privacyLink = make("a", "Privacy Policy"); privacyLink.href = "privacy-policy.html";
             acknowledgement.append(privacyLink, document.createTextNode("."));
-            const priceLabel = "₹" + (Number(item.pricePaise) / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 });
             const buy=make("button","Buy Now","main-button");
             buy.type="button"; buy.disabled=false;
             const paymentMessage=make("p","","test-series-intro");
