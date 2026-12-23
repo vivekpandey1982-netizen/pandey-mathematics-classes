@@ -219,22 +219,20 @@
           const actions=make("div",undefined,"test-series-card-actions");
           if (Number(item.pricePaise) > 0) {
             const acknowledgement = make("p", undefined, "purchase-acknowledgement");
-            acknowledgement.append(document.createTextNode("By continuing to secure checkout, you agree to our "));
-            [["Terms & Conditions","terms-and-conditions.html"],["Refund & Cancellation Policy","refund-policy.html"]].forEach(([label,href],index) => {
+            acknowledgement.append(document.createTextNode("By purchasing, you agree to our "));
+            [["Terms & Conditions","terms-and-conditions.html"],["Refund Policy","refund-policy.html"]].forEach(([label,href],index) => {
               if (index) acknowledgement.append(document.createTextNode(" and "));
               const a=make("a",label); a.href=href; acknowledgement.append(a);
             });
-            acknowledgement.append(document.createTextNode("."));
-            const privacyNotice = make("p", undefined, "policy-consent-links");
-            privacyNotice.append(document.createTextNode("Please read our "));
+            acknowledgement.append(document.createTextNode(". Read our "));
             const privacyLink = make("a", "Privacy Policy"); privacyLink.href = "privacy-policy.html";
-            privacyNotice.append(privacyLink, document.createTextNode(" to understand how your information is used."));
+            acknowledgement.append(privacyLink, document.createTextNode("."));
             const priceLabel = "₹" + (Number(item.pricePaise) / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 });
             const buy=make("button","Buy Now – " + priceLabel,"main-button");
             buy.type="button"; buy.disabled=false;
             const paymentMessage=make("p","","test-series-intro");
             buy.addEventListener("click",()=>{ rememberSelectedSeries(item.id); beginTestCheckout(item,buy,paymentMessage); });
-            actions.append(buy,acknowledgement,privacyNotice,paymentMessage);
+            actions.append(buy,acknowledgement,paymentMessage);
           }
           const link=make("a","Enquire About This Series","secondary-button");
           link.href="https://wa.me/919177018610?text="+encodeURIComponent("Hello PMC, I would like to enquire about: "+item.title+".");
