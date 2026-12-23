@@ -1,0 +1,20 @@
+User-agent: *
+Allow: /
+
+# Keep private student and administrative interfaces out of crawler discovery.
+Disallow: /admin-portal.html
+Disallow: /commercial-dashboard.html
+Disallow: /commercial-login.html
+Disallow: /commercial-register.html
+Disallow: /exam-player.html
+Disallow: /institute-admin.html
+Disallow: /my-test-series.html
+Disallow: /practice-admin.html
+Disallow: /practice-dashboard.html
+Disallow: /secure-exam-admin.html
+Disallow: /student-login.html
+Disallow: /student-portal.html
+Disallow: /student-resources.html
+Disallow: /test-series-admin.html
+
+Sitemap: https://pmclearning.in/sitemap.xml
