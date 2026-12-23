@@ -17,4 +17,4 @@ Disallow: /student-portal.html
 Disallow: /student-resources.html
 Disallow: /test-series-admin.html
 
-Sitemap: https://pmclearning.in/sitemap.xml
+Sitemap: https://www.pmclearning.in/sitemap.xml
