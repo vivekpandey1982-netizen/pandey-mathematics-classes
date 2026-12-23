@@ -43,6 +43,7 @@ else
     "review/razorpay-checkout-mode-labels"
     "feature/hybrid-test-series-pr1"
     "feature/hybrid-test-series-pr2-secure-pdf"
+    "feature/test-series-page-branding-cta-v1"
   )
 
   if [[ ! " ${ALLOWED_STAGING_BRANCHES[*]} " =~ " ${BRANCH} " ]]; then
