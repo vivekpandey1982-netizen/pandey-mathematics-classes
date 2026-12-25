@@ -816,4 +816,14 @@ footer a { color: #fff; text-decoration: underline; text-underline-offset: 3px; 
     line-height: 1.3;
     letter-spacing: .35px;
     vertical-align: middle;
+    animation: nav-new-badge-pulse 2s ease-in-out infinite;
+}
+
+@keyframes nav-new-badge-pulse {
+    0%, 100% { opacity: 1; filter: brightness(1); }
+    50% { opacity: .82; filter: brightness(1.08); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .nav-new-badge { animation: none; }
 }
