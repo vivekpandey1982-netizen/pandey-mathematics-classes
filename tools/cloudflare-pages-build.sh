@@ -27,6 +27,7 @@ PY
 else
   ALLOWED_STAGING_BRANCHES=(
     "cloudflare-preproduction"
+    "review/test-series-new-nav-badge-v1"
     "feature/commercial-student-accounts-v1"
     "feature/razorpay-payment-integration-v1"
     "feature/commercial-test-series-entitlements-v1"
