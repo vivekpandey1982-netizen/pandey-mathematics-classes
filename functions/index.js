@@ -1212,6 +1212,7 @@ async function submitExamHandler(request) {
 exports.submitExam = onCall({ region: REGION }, submitExamHandler);
 
 // Server-side backstop: finalize expired sessions even when the student's browser is closed.
+// Staging recovery redeployment marker: 2026-12-31 (no runtime behavior change).
 exports.autoSubmitExpiredExamSessions = onSchedule({
   schedule: 'every 1 minutes',
   timeZone: 'UTC',
