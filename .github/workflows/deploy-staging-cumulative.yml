@@ -6,6 +6,7 @@ on:
       - feature/test-series-legal-policies-v1
       - review/pr28-unified-exam-lifecycle
       - release/pmc-cloudflare-production-v1
+      - feature/cbt-server-side-auto-submit
     paths:
       - "tools/deploy-staging-cumulative.trigger"
 
@@ -80,7 +81,7 @@ jobs:
         run: |
           set -euo pipefail
           case "${GITHUB_REF}" in
-            refs/heads/feature/test-series-legal-policies-v1|refs/heads/review/pr28-unified-exam-lifecycle|refs/heads/release/pmc-cloudflare-production-v1) ;;
+            refs/heads/feature/test-series-legal-policies-v1|refs/heads/review/pr28-unified-exam-lifecycle|refs/heads/release/pmc-cloudflare-production-v1|refs/heads/feature/cbt-server-side-auto-submit) ;;
             *) echo "Refusing deployment from unapproved branch: ${GITHUB_REF}"; exit 1 ;;
           esac
           test "$(python3 -c "import json; print(json.load(open('config/firebase.staging.json'))['firebaseConfig']['projectId'])")" = "pmc-staging-2014"
