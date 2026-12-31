@@ -88,4 +88,4 @@ jobs:
           echo "Deployment target locked to pmc-staging-2014."
 
       - name: Deploy all current Functions, Firestore Rules and Indexes to staging
-        run: firebase deploy --only functions,firestore:rules,firestore:indexes --project pmc-staging-2014 --config firebase.staging.deploy.json --non-interactive
+        run: firebase deploy --only functions:autoSubmitExpiredExamSessions --project pmc-staging-2014 --config firebase.staging.deploy.json --non-interactive
