@@ -1,8 +1,12 @@
-Approved staging-only deployment of the PR29 cumulative production release candidate for verification.
+Approved staging-only deployment for PR #47: server-side automatic submission of expired CBT sessions.
 
-Source branch: release/pmc-cloudflare-production-v1
+Source branch: feature/cbt-server-side-auto-submit
 Target Firebase project: pmc-staging-2014
-Scope: all current Cloud Functions, Firestore Rules and Firestore Indexes.
-No Firebase Hosting deployment. No production resources. No student or payment data migration.
+Deployment scope: functions:autoSubmitExpiredExamSessions only.
+Firestore Rules and Indexes are validated by the workflow but are not deployed by this command.
+No Firebase Hosting deployment. No production resources. No production data migration.
 
-The workflow must rerun the Cloud Functions suite, Firestore Rules Emulator tests and staging configuration checks before it deploys. Deployment is restricted to the pmc-staging-2014 project and the explicitly allow-listed review branches, including this release branch. The push trigger is enabled for release/pmc-cloudflare-production-v1.
+The workflow must rerun the Cloud Functions suite, Firestore Rules Emulator tests and staging configuration checks before deployment. Deployment is restricted to pmc-staging-2014 and explicitly allow-listed review branches.
+
+Deployment command: firebase deploy --only functions:autoSubmitExpiredExamSessions --project pmc-staging-2014.
+This is a targeted function deployment; it does not deploy other Functions, Firestore Rules, Firestore Indexes or Hosting.

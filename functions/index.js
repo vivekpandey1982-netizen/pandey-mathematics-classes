@@ -1,4 +1,5 @@
 const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
+const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { defineSecret } = require('firebase-functions/params');
 const crypto = require('node:crypto');
 const { verifyCheckoutSignature, verifyWebhookSignature, razorpayRequest, razorpayModeFromKeyId, isRazorpayModeMatch } = require('./razorpay');
@@ -79,7 +80,9 @@ async function assertSessionIdentity(request, uid, session, tx) {
   if (type === 'commercial') {
     const ref = db.doc('commercialStudents/' + uid);
     const snap = tx ? await tx.get(ref) : await ref.get();
-    if (!snap.exists || !isCommercialExamIdentity(request, uid, snap.data())) {
+    if (!snap.exists || (request.internalExpiryWorker
+      ? snap.data().accountStatus !== 'active'
+      : !isCommercialExamIdentity(request, uid, snap.data()))) {
       throw new HttpsError('permission-denied', 'This commercial examination session is not active for your account.');
     }
     return { candidateType: 'commercial', profile: snap.data() };
@@ -1031,7 +1034,7 @@ exports.saveExamProgress = onCall({ region: REGION }, async (request) => {
   return { saved: true, progressRevision: revision };
 });
 
-exports.submitExam = onCall({ region: REGION }, async (request) => {
+async function submitExamHandler(request) {
   const uid = requireAuth(request);
   const sessionId = String(request.data?.sessionId || '');
   const finalAnswers = request.data?.answers;
@@ -1204,6 +1207,61 @@ exports.submitExam = onCall({ region: REGION }, async (request) => {
     return studentFacingAttempt({ ...attempt, attemptId: attemptRef.id, alreadySubmitted: false }, exam, now);
   });
   return result;
+}
+
+exports.submitExam = onCall({ region: REGION }, submitExamHandler);
+
+// Server-side backstop: finalize expired sessions even when the student's browser is closed.
+// Staging recovery redeployment marker: 2026-12-31 (no runtime behavior change).
+exports.autoSubmitExpiredExamSessions = onSchedule({
+  schedule: 'every 1 minutes',
+  timeZone: 'UTC',
+  region: REGION,
+  maxInstances: 1
+}, async () => {
+  const now = Timestamp.now();
+  const pageSize = 100;
+  let cursor = null;
+  let scanned = 0;
+  let submitted = 0;
+  let failed = 0;
+
+  // Page through the complete expired backlog. A failed/invalid session must
+  // not occupy the first page forever and prevent later sessions from closing.
+  while (true) {
+    let query = db.collection('examSessions')
+      .where('status', '==', 'in_progress')
+      .where('deadline', '<=', now)
+      .orderBy('deadline', 'asc')
+      .limit(pageSize);
+    if (cursor) query = query.startAfter(cursor);
+    const page = await query.get();
+    if (page.empty) break;
+    scanned += page.size;
+    for (const sessionSnap of page.docs) {
+      const session = sessionSnap.data();
+      try {
+        // This request is constructed only inside the trusted scheduled function.
+        // The existing handler still performs ownership, active-profile, deadline,
+        // grading, transaction and idempotency checks.
+        await submitExamHandler({
+          internalExpiryWorker: true,
+          auth: { uid: session.studentUid, token: {} },
+          data: { sessionId: sessionSnap.id }
+        });
+        submitted++;
+      } catch (error) {
+        failed++;
+        console.error('Expired CBT session auto-submission failed', {
+          sessionId: sessionSnap.id,
+          error: error?.message || String(error)
+        });
+      }
+    }
+    cursor = page.docs[page.docs.length - 1];
+    if (page.size < pageSize) break;
+  }
+  console.info('Expired CBT session sweep completed', { scanned, submitted, failed });
 });
 
 // Student-owned result retrieval. Answer keys remain server-filtered until the exam release policy permits review.
