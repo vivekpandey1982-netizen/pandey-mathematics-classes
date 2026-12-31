@@ -1219,40 +1219,48 @@ exports.autoSubmitExpiredExamSessions = onSchedule({
   maxInstances: 1
 }, async () => {
   const now = Timestamp.now();
-  const expiredSessions = await db.collection('examSessions')
-    .where('status', '==', 'in_progress')
-    .where('deadline', '<=', now)
-    .orderBy('deadline', 'asc')
-    .limit(100)
-    .get();
-
+  const pageSize = 100;
+  let cursor = null;
+  let scanned = 0;
   let submitted = 0;
   let failed = 0;
-  for (const sessionSnap of expiredSessions.docs) {
-    const session = sessionSnap.data();
-    try {
-      // This request is constructed only inside the trusted scheduled function.
-      // The existing handler still performs ownership, active-profile, deadline,
-      // grading, transaction and idempotency checks.
-      await submitExamHandler({
-        internalExpiryWorker: true,
-        auth: { uid: session.studentUid, token: {} },
-        data: { sessionId: sessionSnap.id }
-      });
-      submitted++;
-    } catch (error) {
-      failed++;
-      console.error('Expired CBT session auto-submission failed', {
-        sessionId: sessionSnap.id,
-        error: error?.message || String(error)
-      });
+
+  // Page through the complete expired backlog. A failed/invalid session must
+  // not occupy the first page forever and prevent later sessions from closing.
+  while (true) {
+    let query = db.collection('examSessions')
+      .where('status', '==', 'in_progress')
+      .where('deadline', '<=', now)
+      .orderBy('deadline', 'asc')
+      .limit(pageSize);
+    if (cursor) query = query.startAfter(cursor);
+    const page = await query.get();
+    if (page.empty) break;
+    scanned += page.size;
+    for (const sessionSnap of page.docs) {
+      const session = sessionSnap.data();
+      try {
+        // This request is constructed only inside the trusted scheduled function.
+        // The existing handler still performs ownership, active-profile, deadline,
+        // grading, transaction and idempotency checks.
+        await submitExamHandler({
+          internalExpiryWorker: true,
+          auth: { uid: session.studentUid, token: {} },
+          data: { sessionId: sessionSnap.id }
+        });
+        submitted++;
+      } catch (error) {
+        failed++;
+        console.error('Expired CBT session auto-submission failed', {
+          sessionId: sessionSnap.id,
+          error: error?.message || String(error)
+        });
+      }
     }
+    cursor = page.docs[page.docs.length - 1];
+    if (page.size < pageSize) break;
   }
-  console.info('Expired CBT session sweep completed', {
-    scanned: expiredSessions.size,
-    submitted,
-    failed
-  });
+  console.info('Expired CBT session sweep completed', { scanned, submitted, failed });
 });
 
 // Student-owned result retrieval. Answer keys remain server-filtered until the exam release policy permits review.
