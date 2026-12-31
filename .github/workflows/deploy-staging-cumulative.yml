@@ -87,5 +87,5 @@ jobs:
           test "$(python3 -c "import json; print(json.load(open('config/firebase.staging.json'))['firebaseConfig']['projectId'])")" = "pmc-staging-2014"
           echo "Deployment target locked to pmc-staging-2014."
 
-      - name: Deploy all current Functions, Firestore Rules and Indexes to staging
+      - name: Deploy autoSubmitExpiredExamSessions function to staging
         run: firebase deploy --only functions:autoSubmitExpiredExamSessions --project pmc-staging-2014 --config firebase.staging.deploy.json --non-interactive
