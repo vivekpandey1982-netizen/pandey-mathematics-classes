@@ -47,6 +47,7 @@ else
     "fix/commercial-dashboard-legacy-entitlement"
     "feature/seo-pmclearning-cloudflare-v1"
     "integration/test-series-page-branding-cta-prod"
+    "feature/cbt-server-side-auto-submit"
   )
 
   if [[ ! " ${ALLOWED_STAGING_BRANCHES[*]} " =~ " ${BRANCH} " ]]; then
