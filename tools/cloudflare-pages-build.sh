@@ -48,6 +48,7 @@ else
     "feature/seo-pmclearning-cloudflare-v1"
     "integration/test-series-page-branding-cta-prod"
     "feature/cbt-server-side-auto-submit"
+    "feature/registration-verification-confirmation"
   )
 
   if [[ ! " ${ALLOWED_STAGING_BRANCHES[*]} " =~ " ${BRANCH} " ]]; then
