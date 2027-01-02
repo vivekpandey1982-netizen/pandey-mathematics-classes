@@ -40,7 +40,7 @@ form.addEventListener("submit",async event=>{
   await sendEmailVerification(credential.user,{url:verificationContinueUrl()});
   await signOut(auth);
   form.reset();
-  message.textContent="Account created. Please verify your email, then sign in to continue.";
+  message.textContent="Account created successfully! Please check your inbox and verify your email to continue. If you don't see the email, check your spam folder.";
  }catch(error){
   console.error(error);
   message.textContent=error.code==="auth/email-already-in-use"?"An account already exists for this email. Sign in with that account to add your commercial profile.":"Unable to create the account. Check your details and try again.";
